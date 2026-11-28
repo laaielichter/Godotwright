@@ -14,7 +14,8 @@ interface Value {
 
 /** Godot 3 code that does not exist in Godot 4, with the Godot 4 way. */
 const GODOT3_SYNTAX: [RegExp, string][] = [
-  [/^export\b(?!_)/, "`export var` is `@export var` in Godot 4"],
+  // Only with `var`: `export` is no keyword in Godot 4, so `export("user://x.json")` may call a method of that name.
+  [/^export(?:\s+|\s*\(.*\)\s*)(?:onready\s+)?var\b/, "`export var` is `@export var` in Godot 4"],
   [/^onready\s+var\b/, "`onready var` is `@onready var` in Godot 4"],
   [/^tool\s*$/, "`tool` is `@tool` in Godot 4"],
   [/\bsetget\b/, "`setget` is gone in Godot 4; use `var x: T: set = _set_x, get = _get_x` or set()/get blocks"],
@@ -161,11 +162,25 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     return false;
   };
 
+  /**
+   * Constants declared in the function being checked, with what they hold. One that holds a script or a class
+   * (`const Bullet = preload("res://bullet.gd")`, `const Inner = Sub`) is a type name in the rest of the function.
+   */
+  let localConsts = new Map<string, GType | undefined>();
+  /** The type a local constant names, when it names one (a script, class or enum); undefined when it is not known. */
+  const localTypeName = (name: string): GType | undefined => {
+    const t = localConsts.get(name.split(".")[0]!);
+    return t && (t.kind === "enum" || (t.kind === "script" && t.meta)) && !name.includes(".") ? t : undefined;
+  };
+
   // --- type names -------------------------------------------------------
   const checkTypeName = (raw: string | undefined, line: number, from: ClassModel) => {
     if (!raw) return;
     for (const name of raw.split(/[[\],\s]+/).filter(Boolean)) {
       if (pm.resolveTypeName(name, from) || name === "void" || name === "Variant") continue;
+      // A local constant that holds a script or class, or one whose value is unknown (a broken preload is reported on its own).
+      const head = name.split(".")[0]!;
+      if (localConsts.has(head) && (localConsts.get(head) === undefined || localTypeName(head))) continue;
       if (options.foreignClasses) continue;
       const hint = renameHint(name, "type");
       if (!hint && (isConstAlias(name, from) || unresolvedBase(from))) continue;
@@ -189,7 +204,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       report("api/unknown-type", line, `Cannot extend "${name}": it does not exist in Godot 4.7 or this project.${removedNote(removedClass(name))}${hint}`);
     }
     for (const fn of model.outline.functions) {
-      for (const p of fn.params) checkTypeName(p.type, fn.line, model);
+      for (const p of [...fn.params, ...(fn.rest ? [fn.rest] : [])]) checkTypeName(p.type, fn.line, model);
       checkTypeName(fn.returnType, fn.line, model);
     }
     const checkNodeMembers = !options.foreignClasses && !unresolvedBase(model);
@@ -252,6 +267,8 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
 
   const source = pm.data.sources.get(path) ?? "";
   const duckTyped = new Set([...source.matchAll(/\b(?:has_method|has_signal|has_meta)\s*\(\s*&?"(\w+)"/g)].map((m) => m[1]!));
+  /** Node paths the script tests with has_node() first: they may be missing on purpose. */
+  const testedNodes = new Set([...source.matchAll(/\bhas_node\s*\(\s*[\^&]?"([^"]+)"/g)].map((m) => m[1]!));
   /** Signals that a script adds at runtime with add_user_signal(), in it or in a script it extends. */
   const runtimeSignals = (model: ClassModel): Set<string> =>
     new Set(pm.chain(model).flatMap((c) => [...(pm.data.sources.get(c.path) ?? "").matchAll(ADD_USER_SIGNAL)].map((m) => m[1]!)));
@@ -279,6 +296,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     if (fn !== currentFn) {
       currentFn = fn;
       locals = new Map();
+      localConsts = new Map();
       variants = new Set();
       containers = new Set();
       for (const p of fn?.params ?? []) {
@@ -286,6 +304,11 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         if (!p.type && !p.inferred) variants.add(p.name);
         else if (p.type === "Variant") variants.add(p.name);
         else if (p.type === "Array" || p.type === "Dictionary") containers.add(p.name);
+      }
+      // The rest parameter is always an Array (Godot allows no other type, and no typed Array): its elements are Variant.
+      if (fn?.rest) {
+        locals.set(fn.rest.name, native("Array"));
+        containers.add(fn.rest.name);
       }
     }
 
@@ -337,7 +360,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       const result = analyzeExpr(body, offset + m[0].length);
       if (fn && !annotations.length) {
         checkTypeName(m[3]?.trim() || undefined, ll.line, model);
-        const declared = m[3]?.trim() ? pm.typeFromAnnotation(m[3].trim(), model) : undefined;
+        const declared = m[3]?.trim() ? annotationType(m[3].trim()) : undefined;
         locals.set(m[2]!, declared ?? result ?? pm.literalType(textOf(ll, offset + m[0].length, body.length), model));
       }
       continue;
@@ -346,13 +369,19 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (fn) trackVariant(m[2]!, m[3]?.trim(), undefined, false);
       if (fn) {
         checkTypeName(m[3]?.trim() || undefined, ll.line, model);
-        locals.set(m[2]!, m[3]?.trim() ? pm.typeFromAnnotation(m[3].trim(), model) : undefined);
+        locals.set(m[2]!, m[3]?.trim() ? annotationType(m[3].trim()) : undefined);
       }
       continue;
     }
     if ((m = /^const\s+([A-Za-z_]\w*)\s*(?::\s*([^=]*?))?\s*:?=\s*/.exec(rest))) {
       const result = analyzeExpr(rest.slice(m[0].length), offset + m[0].length);
-      if (fn) locals.set(m[1]!, m[2]?.trim() ? pm.typeFromAnnotation(m[2].trim(), model) : result);
+      if (fn) {
+        const value = ll.text.slice(offset + m[0].length).trim();
+        // `const Bullet = preload("res://bullet.gd")` or `const Inner = Sub`: the constant holds a script or class.
+        const held = m[2]?.trim() ? undefined : constHeld(value);
+        localConsts.set(m[1]!, held);
+        locals.set(m[1]!, m[2]?.trim() ? pm.typeFromAnnotation(m[2].trim(), model) : (result ?? held));
+      }
       continue;
     }
     if ((m = /^for\s+([A-Za-z_]\w*)\s*(?::\s*([\w.[\], ]+?))?\s+in\s+/.exec(rest))) {
@@ -373,6 +402,22 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     statementLevel = true;
     analyze(0);
     statementLevel = false;
+
+    /** The type a type annotation in the function names: as anywhere in the class, or a local constant that holds a script. */
+    function annotationType(annotation: string): GType | undefined {
+      const local = localTypeName(annotation);
+      if (local) return local.kind === "enum" ? native("int") : { ...local, meta: false };
+      return pm.typeFromAnnotation(annotation, model);
+    }
+
+    /** What the value of a local constant holds, as far as it is known. */
+    function constHeld(value: string): GType | undefined {
+      if (!/^[A-Za-z_]\w*$/.test(value)) return pm.literalType(value, model);
+      if (localConsts.has(value)) return localConsts.get(value);
+      const t = pm.resolveTypeName(value, model, true);
+      // An engine class is no constant expression in Godot (`const L = Label` does not compile), so it names no type.
+      return t?.kind === "native" ? { ...t, meta: false } : t;
+    }
 
     function textOf(line: LogicalLine, from: number, length: number): string {
       return line.text.slice(from, from + length);
@@ -475,10 +520,11 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         const tok = tokens[k]!;
         const prev = tokens[k - 1]?.t;
         if (prev === "." || prev === "@") continue;
-        if (tok.t === "func" && tokens[k + 1]?.t === "(") {
-          // Lambda: its parameters are locals of unknown type.
-          const close = closeIndex(tokens, k + 1);
-          for (let p = k + 2; p < close; p++) if (isIdent(tokens[p]!.t) && tokens[p - 1]!.t !== ":") locals.set(tokens[p]!.t, undefined);
+        // Lambda, also a named one (`func doubler(x): ...`, the name is only for debugging): its parameters are locals of unknown type.
+        const lambdaOpen = tok.t !== "func" ? -1 : tokens[k + 1]?.t === "(" ? k + 1 : isIdent(tokens[k + 1]?.t) && tokens[k + 2]?.t === "(" ? k + 2 : -1;
+        if (lambdaOpen >= 0) {
+          const close = closeIndex(tokens, lambdaOpen);
+          for (let p = lambdaOpen + 1; p < close; p++) if (isIdent(tokens[p]!.t) && tokens[p - 1]!.t !== ":") locals.set(tokens[p]!.t, undefined);
           k = close;
           continue;
         }
@@ -655,7 +701,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (n >= args.min && n <= args.max) return;
       const expected = args.min === args.max ? `${args.min}` : args.max === Number.POSITIVE_INFINITY ? `at least ${args.min}` : `${args.min} to ${args.max}`;
       const godot3 = name === "move_and_slide" && n > 0 ? " In Godot 4 set `velocity` and call move_and_slide() without arguments." : "";
-      report("api/wrong-arguments", ll.line, `${name}() takes ${expected} argument${expected === "1" ? "" : "s"}, but ${n} ${n === 1 ? "is" : "are"} given.${godot3}`);
+      report("api/wrong-arguments", ll.line, `${name}() takes ${expected} argument${expected === "1" || expected === "at least 1" ? "" : "s"}, but ${n} ${n === 1 ? "is" : "are"} given.${godot3}`);
     }
 
     function nodeText(tok: Token, base: number): string {
@@ -668,13 +714,15 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (model.owner) return undefined;
       const uses = pm.attachments.get(path) ?? [];
       if (uses.length === 0 || nodePath === "") return undefined;
+      // `if has_node("Optional"): $Optional...`: the script knows the node may be missing.
+      if (testedNodes.has(kind === "%" ? `%${nodePath}` : nodePath)) optional = true;
       const types: (GType | undefined)[] = [];
       for (const use of uses) {
         if (kind === "%" || nodePath.startsWith("%")) {
           const name = nodePath.replace(/^%/, "").split("/")[0]!;
           const node = pm.uniqueNode(use.scene, name);
           if (!node) {
-            if (!optional) report("structure/missing-node", ll.line, `%${name} is not a unique-name node in ${use.scene}.`);
+            if (!optional && node === null) report("structure/missing-node", ll.line, `%${name} is not a unique-name node in ${use.scene}.`);
             return undefined;
           }
           types.push(nodePath.includes("/") ? undefined : (pm.nodeType(node) ?? undefined));

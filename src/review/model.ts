@@ -1,5 +1,5 @@
 import type { GodotApi } from "../api/api.js";
-import type { ClassOutline, FunctionInfo, LogicalLine, ScriptOutline } from "../godot/gdscript.js";
+import { functionArity, type ClassOutline, type FunctionInfo, type LogicalLine, type ScriptOutline } from "../godot/gdscript.js";
 import { resolveResPath } from "../project/files.js";
 import type { ProjectData } from "../scan/scan.js";
 import type { NodeInfo, SceneInfo } from "../scan/types.js";
@@ -364,7 +364,7 @@ export class ProjectModel {
     for (const m of this.chain(type.model)) {
       const o = m.outline;
       const fn = o.functions.find((f) => f.name === name);
-      if (fn) return { kind: "method", type: this.typeFromAnnotation(fn.returnType, m), owner: m.id, args: argRange(fn.params) };
+      if (fn) return { kind: "method", type: this.typeFromAnnotation(fn.returnType, m), owner: m.id, args: functionArity(fn) };
       const v = o.variables.find((x) => x.name === name);
       if (v) return { kind: "property", type: this.varType(m, v.name), owner: m.id };
       const c = o.constants.find((x) => x.name === name);
@@ -529,9 +529,17 @@ export class ProjectModel {
     return [...o.functions, ...o.variables, ...o.constants, ...o.signals].map((x) => x.name).concat(o.enums.flatMap((e) => (e.name ? [e.name] : [])));
   }
 
-  /** Finds a %UniqueName node in a scene. */
-  uniqueNode(scenePath: string, name: string): NodeInfo | undefined {
-    return this.scenes.get(scenePath)?.nodes.find((n) => n.uniqueName && n.name === name);
+  /**
+   * Finds a %UniqueName node in a scene. In an inherited scene the nodes of the base scene belong to the same root, so
+   * their unique names count too. Null when the name is in neither; undefined when the scene is not in the project.
+   */
+  uniqueNode(scenePath: string, name: string, depth = 0): NodeInfo | null | undefined {
+    const scene = this.scenes.get(scenePath);
+    if (!scene || depth > 8) return undefined;
+    const own = scene.nodes.find((n) => n.uniqueName && n.name === name);
+    if (own) return own;
+    const root = scene.nodes[0];
+    return root?.instance ? this.uniqueNode(root.instance, name, depth + 1) : null;
   }
 
   /**

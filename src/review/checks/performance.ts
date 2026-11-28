@@ -88,13 +88,17 @@ export function bodyOf(lines: LogicalLine[], fn: FunctionInfo): LogicalLine[] {
 
 /**
  * True for a lazy cache that runs once: `x = load(...)` or `x = get_node(...)` directly under
- * `if not x:` or `if x == null:`.
+ * `if not x:`, `if !x:`, `if x == null:` or `if not is_instance_valid(x):` (a cache that can be freed).
  */
 function isLazyInit(body: LogicalLine[], ll: LogicalLine): boolean {
   const assign = /^([A-Za-z_]\w*)\s*=(?!=)/.exec(ll.code);
   if (!assign) return false;
+  const x = assign[1]!;
   const parent = [...body].reverse().find((l) => l.line < ll.line && l.indent < ll.indent);
-  return parent !== undefined && new RegExp(`^if\\s+(not\\s+${assign[1]}|${assign[1]}\\s*==\\s*null)\\s*:$`).test(parent.text);
+  return (
+    parent !== undefined &&
+    new RegExp(`^if\\s+(?:not\\s+${x}|!\\s*${x}|${x}\\s*==\\s*null|(?:not\\s+|!\\s*)is_instance_valid\\s*\\(\\s*${x}\\s*\\))\\s*:$`).test(parent.text)
+  );
 }
 
 /** True when the statement sits under an `if` that tests a debug flag, e.g. `if OS.is_debug_build():`. */

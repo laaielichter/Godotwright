@@ -1,8 +1,9 @@
-import type { FunctionInfo } from "../../godot/gdscript.js";
+import type { FunctionInfo, LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
-import type { ProjectModel } from "../model.js";
+import type { ClassModel, ProjectModel } from "../model.js";
 import { splitStatements } from "./api.js";
 import { bodyOf } from "./performance.js";
+import { opensMultilineLambda, withoutInlineLambdaBodies } from "./pitfalls.js";
 
 /**
  * More runtime pitfalls from real projects (data/lessons.json names the lesson behind each): things Godot accepts when
@@ -13,6 +14,8 @@ const TICK_CALLBACKS = new Set(["_physics_process", "_process"]);
 /** Statements that start with a keyword are not expression statements. */
 const KEYWORD_START = /^(?:if|elif|else|for|while|match|return|var|const|func|static|signal|class|class_name|extends|enum|await|pass|break|continue|assert|@)/;
 const DEBUG_ONLY_MONITORS = ["OBJECT_ORPHAN_NODE_COUNT", "MEMORY_STATIC", "MEMORY_STATIC_MAX"];
+/** The start of a lambda, also a named one: `func(`, `func name(`. */
+const LAMBDA = /\bfunc\b(?:\s+[A-Za-z_]\w*)?\s*\(/;
 
 /** The index of a top-level assignment in a statement (`=`, `:=`, `+=`, ...; not `==`, `!=`, `<=`, `>=`), or -1. */
 function assignmentAt(code: string): number {
@@ -27,24 +30,35 @@ function assignmentAt(code: string): number {
   return -1;
 }
 
-/** Functions of the script (and the scripts it extends) whose own body awaits: Godot treats them as coroutines. */
-function coroutines(pm: ProjectModel, path: string): Set<string> {
+/**
+ * Functions of a class (and the classes it extends) whose own body awaits, anywhere in it: Godot treats them as
+ * coroutines. An `await` inside a lambda makes the lambda a coroutine, not the function around it.
+ */
+function coroutines(pm: ProjectModel, model: ClassModel): Set<string> {
   const out = new Set<string>();
-  const model = pm.modelsOf(path).find((m) => !m.owner);
-  if (!model) return out;
   const seen = new Set<string>();
   for (const m of pm.chain(model)) {
     const lines = pm.data.scripts.get(m.path)?.logicalLines ?? [];
     for (const fn of m.outline.functions) {
       if (seen.has(fn.name)) continue;
       seen.add(fn.name);
-      const body = bodyOf(lines, fn);
-      const top = Math.min(...body.map((l) => l.indent));
-      // An `await` inside a lambda makes the lambda a coroutine, not the function around it.
-      if (body.some((l) => l.indent === top && /(?:^|[^\w.])await\b/.test(l.code) && !/\bfunc\s*\(/.test(l.code))) out.add(fn.name);
+      if (awaits(bodyOf(lines, fn))) out.add(fn.name);
     }
   }
   return out;
+}
+
+/** True when a body awaits outside its lambdas: the lines of a lambda over several lines and inline lambda bodies are left out. */
+function awaits(body: LogicalLine[]): boolean {
+  const lambdaIndents: number[] = [];
+  for (const l of body) {
+    while (lambdaIndents.length > 0 && l.indent <= lambdaIndents[lambdaIndents.length - 1]!) lambdaIndents.pop();
+    const inLambda = lambdaIndents.length > 0;
+    if (opensMultilineLambda(l.code)) lambdaIndents.push(l.indent);
+    if (inLambda) continue;
+    if (/(?:^|[^\w.])await\b/.test(withoutInlineLambdaBodies(l.code))) return true;
+  }
+  return false;
 }
 
 function functionsOf(pm: ProjectModel, path: string): FunctionInfo[] {
@@ -60,11 +74,13 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
   const functions = functionsOf(pm, path);
 
   // A coroutine whose result is used without await: Godot stops with an error when it loads the script.
-  const co = coroutines(pm, path);
-  if (co.size) {
+  // A call without a receiver runs a function of the class it is written in, so each class is checked on its own.
+  for (const model of pm.modelsOf(path)) {
+    const co = coroutines(pm, model);
+    if (!co.size) continue;
     const names = [...co].join("|");
     const call = new RegExp(`(?<![\\w.]|\\.\\s)(?:self\\s*\\.\\s*)?\\b(${names})\\s*\\(`, "g");
-    for (const fn of functions) {
+    for (const fn of model.outline.functions) {
       for (const st of splitStatements(bodyOf(lines, fn))) {
         if (!st.code.includes("(")) continue;
         for (const m of st.code.matchAll(call)) {
@@ -72,9 +88,9 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
           if (/\bawait\s*(?:self\s*\.\s*)?$/.test(before)) continue;
           // A call that is the whole statement (also after `if x:`, after `;` or in a one-line lambda) may drop its result.
           if (/^\s*$/.test(before) || /[:;]\s*$/.test(before)) continue;
-          if (/\bfunc\s*\([^)]*\)\s*(?:->\s*\w+\s*)?:\s*$/.test(before)) continue;
+          if (/\bfunc\b(?:\s+[A-Za-z_]\w*)?\s*\([^)]*\)\s*(?:->\s*\w+\s*)?:\s*$/.test(before)) continue;
           // A lambda over several lines is joined into one line here, so where its statements start is unknown.
-          if (st.endLine > st.line && /\bfunc\s*\(/.test(before)) continue;
+          if (st.endLine > st.line && LAMBDA.test(before)) continue;
           out.push(
             finding(
               "api/coroutine-without-await",
@@ -171,7 +187,7 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
       if (!/\sif\s/.test(st.code) || !/\selse\s/.test(st.code)) continue;
       const code = afterHeader(st.code.trim());
       if (!code || KEYWORD_START.test(code) || assignmentAt(code) >= 0 || /:\s*$/.test(code)) continue;
-      if (!/\S\s+if\s+\S.*\s+else\s+\S/.test(topLevel(code)) || /\bfunc\s*\(/.test(code)) continue;
+      if (!/\S\s+if\s+\S.*\s+else\s+\S/.test(topLevel(code)) || LAMBDA.test(code)) continue;
       out.push(
         finding(
           "quality/standalone-ternary",

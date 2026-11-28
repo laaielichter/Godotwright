@@ -1,12 +1,19 @@
 import type { LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
-import type { ProjectModel } from "../model.js";
+import type { ClassModel, GType, ProjectModel } from "../model.js";
 import { bodyOf } from "./performance.js";
+import { isIdent, tokenize, type Token } from "../tokens.js";
 
 /** Signals Godot emits while it flushes physics queries; changing the physics state inside them fails. */
 const OVERLAP_SIGNAL = /^(?:body|area)(?:_shape)?_(?:entered|exited)$/;
 const HANDLER_NAME = /^_on_\w*(?:body|area)(?:_shape)?_(?:entered|exited)$/;
 const COLLISION_OBJECTS = ["CollisionObject2D", "CollisionObject3D"];
+/** The classes whose property of this name Godot locks while it flushes queries (BaseButton.disabled is not one). */
+const LOCKED: Record<string, string[]> = {
+  disabled: ["CollisionShape2D", "CollisionShape3D", "CollisionPolygon2D", "CollisionPolygon3D"],
+  monitoring: ["Area2D", "Area3D"],
+  monitorable: ["Area2D", "Area3D"],
+};
 
 /**
  * Setters whose first argument is a name: `bind()` adds its arguments after the ones the caller passes,
@@ -68,6 +75,99 @@ function addsCollisionObject(pm: ProjectModel, path: string, source: string, bod
   return scene ? sceneHasPhysics(scene) : false;
 }
 
+/**
+ * False when the object whose `prop` a statement sets is known, and is none of the classes that lock it: a Button's
+ * `disabled` can change at any time. An object of unknown type may be one, so it counts.
+ */
+function mayBeLocked(pm: ProjectModel, path: string, model: ClassModel, body: LogicalLine[], ll: LogicalLine, prop: string): boolean {
+  const tokens = tokenize(ll.code);
+  const at = tokens.findIndex((t, i) => t.t === prop && tokens[i + 1]?.t === "=" && tokens[i + 2]?.t !== "=");
+  if (at < 0) return true;
+  const types = receiverTypes(pm, path, model, body, ll, tokens, at);
+  if (!types) return true;
+  const api = pm.api;
+  const could = (cls: string) => !api.getClass(cls) || LOCKED[prop]!.some((c) => api.inheritsFrom(c, cls) || api.inheritsFrom(cls, c));
+  return types.some((t) => could(t.kind === "native" ? t.name : t.kind === "script" ? (t.node ?? pm.nativeOf(t.model)) : "Object"));
+}
+
+/** The possible types of the receiver of tokens[at] (`receiver.prop`, or the script itself); undefined when not known. */
+function receiverTypes(pm: ProjectModel, path: string, model: ClassModel, body: LogicalLine[], ll: LogicalLine, tokens: Token[], at: number): GType[] | undefined {
+  const self: GType = { kind: "script", model, meta: false };
+  if (tokens[at - 1]?.t !== ".") return at === 0 ? [self] : undefined;
+  const start = at - 2;
+  const first = tokens[start];
+  // Only a receiver of one token, or get_node("Path"): `$A/B.disabled`, `shape.disabled`, `self.disabled`.
+  let node: string | undefined;
+  if (first && first.t !== ")" && tokens[start - 1]?.t !== ".") {
+    if (first.t === "self") return [self];
+    if (first.t.startsWith("$") || first.t.startsWith("%")) node = nodeText(ll, first);
+    else if (isIdent(first.t)) return identType(pm, model, body, ll, first.t);
+  } else if (first?.t === ")") {
+    const open = openIndex(tokens, start);
+    const call = tokens[open - 1];
+    const arg = tokens[open + 1];
+    if ((call?.t === "get_node" || call?.t === "get_node_or_null") && open + 2 === start && arg?.t.startsWith('"') && tokens[open - 2]?.t !== ".") {
+      node = ll.text.slice(arg.i + 1, arg.i + arg.t.length - 1);
+    }
+  }
+  if (node === undefined || model.owner) return undefined;
+  return nodeTypes(pm, path, node);
+}
+
+/** The text of a `$Path` or `%Name` token, without the sigil (and the quotes of `$"A B"`). */
+function nodeText(ll: LogicalLine, tok: Token): string {
+  const raw = ll.text.slice(tok.i, tok.i + tok.t.length);
+  return raw.startsWith("%") ? raw : raw.slice(1).replace(/^"(.*)"$/, "$1");
+}
+
+/** The types of a node path in every scene the script is attached to; undefined when one is not known. */
+function nodeTypes(pm: ProjectModel, path: string, nodePath: string): GType[] | undefined {
+  const uses = pm.attachments.get(path) ?? [];
+  if (!uses.length) return undefined;
+  const out: GType[] = [];
+  for (const use of uses) {
+    const found = nodePath.startsWith("%")
+      ? (() => {
+          const n = pm.uniqueNode(use.scene, nodePath.slice(1).split("/")[0]!);
+          return n && !nodePath.includes("/") ? { node: n } : undefined;
+        })()
+      : pm.resolveNode(use.scene, use.node, nodePath);
+    const type = found ? pm.nodeType(found.node) : undefined;
+    if (!type) return undefined;
+    out.push(type);
+  }
+  return out;
+}
+
+/** The static type of a name in a statement: a local declared in the function, or a member of the class. */
+function identType(pm: ProjectModel, model: ClassModel, body: LogicalLine[], ll: LogicalLine, name: string): GType[] | undefined {
+  const decl = [...body]
+    .filter((l) => l.line < ll.line)
+    .reverse()
+    .map((l) => new RegExp(`^var\\s+${name}\\s*(?::\\s*([A-Za-z_][\\w.]*)\\s*)?:?=?\\s*(.*)$`).exec(l.code))
+    .find(Boolean);
+  if (decl) {
+    const type = decl[1] ? pm.typeFromAnnotation(decl[1], model) : /^[A-Z]\w*\s*\.\s*new\s*\(\s*\)$/.test(decl[2]!.trim()) ? pm.typeFromAnnotation(decl[2]!.split(".")[0]!.trim(), model) : undefined;
+    return type ? [type] : undefined;
+  }
+  const member = pm.memberOf({ kind: "script", model, meta: false }, name);
+  return member?.kind === "property" && member.type ? [member.type] : undefined;
+}
+
+/** Index of the bracket that opens the one that closes at `close`. */
+function openIndex(tokens: Token[], close: number): number {
+  let depth = 0;
+  for (let j = close; j >= 0; j--) {
+    const t = tokens[j]!.t;
+    if (t === ")" || t === "]" || t === "}") depth++;
+    else if (t === "(" || t === "[" || t === "{") {
+      depth--;
+      if (depth === 0) return j;
+    }
+  }
+  return 0;
+}
+
 /** Physics changes Godot refuses while it is reporting overlaps, and tweens that call a setter with its arguments swapped. */
 export function checkScriptPhysics(pm: ProjectModel, path: string): Finding[] {
   const script = pm.data.scripts.get(path);
@@ -93,7 +193,7 @@ export function checkScriptPhysics(pm: ProjectModel, path: string): Finding[] {
           );
         }
         const flag = /(?:^|[^\w.]|\.)\s*(monitoring|monitorable|disabled)\s*=(?!=)/.exec(ll.code);
-        if (flag) {
+        if (flag && mayBeLocked(pm, path, model, body, ll, flag[1]!)) {
           out.push(
             finding(
               "api/physics-change-in-callback",
