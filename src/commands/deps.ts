@@ -1,10 +1,11 @@
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import { DepsFileError, depsOf, formatCycles, formatDepsOf, formatUnused, formatWhy, sceneCycles, unusedFiles, whyUsed, whyUsedDetails } from "../deps/deps.js";
+import { depsGraph } from "../deps/graph.js";
 import { ProjectNotFoundError } from "../scan/scan.js";
-import { writeOut } from "./output.js";
+import { parseNumber, writeOut } from "./output.js";
 
 export function depsCommand(): Command {
-  const deps = new Command("deps").description("the project as a graph of files: unused files with their size, why a file is used, what a scene loads, and scene loops Godot cannot load");
+  const deps = new Command("deps").description("the project as a graph of files: unused files with their size, why a file is used, what a scene loads, Mermaid diagrams, and scene loops Godot cannot load");
   const path = (c: Command) => (c.optsWithGlobals() as { path?: string }).path ?? ".";
   deps.option("--path <dir>", "project directory (default: the current one)");
   const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
@@ -58,6 +59,19 @@ export function depsCommand(): Command {
         return { output: o.json ? json({ cycles }) : formatCycles(cycles), failed: cycles.length > 0 };
       // The text command previously let the top-level CLI report missing projects.
       }, o.json ? "" : "error: "),
+    );
+  deps
+    .command("graph")
+    .description("draw what a file loads as a Mermaid flowchart")
+    .argument("[file]", "res:// path, project-relative path or uid:// (default: main scene)")
+    .option("--depth <n>", "maximum dependency depth (0 shows only the start)", (value: string) => {
+      const depth = parseNumber(value);
+      if (!Number.isSafeInteger(depth) || depth < 0) throw new InvalidArgumentError("expected a non-negative whole number");
+      return depth;
+    }, 3)
+    .option("--later", "show runtime loads, folders and file names as dotted links")
+    .action((file: string | undefined, o: { depth: number; later?: boolean }, c: Command) =>
+      run(c, () => depsGraph(path(c), file, o)),
     );
   return deps;
 }

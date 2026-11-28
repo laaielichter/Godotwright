@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Tier } from "../src/mcp/server.js";
-import { DEMO, FIXTURES, makeProject, tempFolder } from "./helpers.js";
+import { DEMO, FIXTURES, makeProject, runCli, tempFolder } from "./helpers.js";
 
 async function connect(tier: Tier, root = DEMO) {
   const server = createServer({ tier, root, godot: "/no/such/godot" });
@@ -87,6 +87,39 @@ describe("MCP server (cheap profile)", () => {
     expect(
       tools.find((t) => t.name === "godot_api")?.inputSchema.required,
     ).toEqual(["query"]);
+  });
+
+  it("returns the CLI's untrimmed Mermaid from godot_deps, including successful diagnostics", async () => {
+    const root = makeProject({
+      "project.godot": '[application]\nrun/main_scene="res://main.tscn"\n',
+      "main.tscn": '[gd_scene format=3]\n[ext_resource type="PackedScene" path="res://other.tscn" id="1"]\n[node name="Main" type="Node"]\n',
+      "other.tscn": '[gd_scene format=3]\n[ext_resource type="PackedScene" path="res://main.tscn" id="1"]\n[ext_resource type="Texture2D" path="res://missing.png" id="2"]\n[node name="Other" type="Node"]\n',
+    });
+    const { client, close } = await connect("cheap", root);
+    const call = (args: Record<string, unknown>) => client.callTool({ name: "godot_deps", arguments: { op: "graph", ...args } });
+    try {
+      const defaultGraph = await call({});
+      const cli = await runCli(["deps", "--path", root, "graph"]);
+      expect(cli.exitCode).toBe(0);
+      expect(defaultGraph.isError).toBeFalsy();
+      expect(textOf(defaultGraph)).toBe(cli.output);
+      expect(textOf(defaultGraph)).toContain("res://missing.png (missing)");
+      expect(textOf(defaultGraph)).toContain("  class n0,n1 loop\n");
+
+      const explicit = await call({ file: "./other.tscn", depth: 0, later: true });
+      const start = await runCli(["deps", "--path", root, "graph", "./other.tscn", "--depth", "0", "--later"]);
+      expect(start.exitCode).toBe(0);
+      expect(explicit.isError).toBeFalsy();
+      expect(textOf(explicit)).toBe(start.output);
+
+      for (const depth of [-1, 1.5]) {
+        const invalid = await call({ depth });
+        expect(invalid.isError).toBe(true);
+        expect(textOf(invalid)).toContain("depth");
+      }
+    } finally {
+      await close();
+    }
   });
 
   it("documents setget and @rpc rewrites in the godot_migrate tool description", async () => {
