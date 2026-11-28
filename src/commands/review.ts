@@ -16,7 +16,7 @@ export function reviewCommand(): Command {
     .description("AAA review without Godot: API correctness, performance, code quality and structure, with scores")
     .argument("[paths...]", "project directory (or any path inside it); name .gd/.tscn files to see only their findings (the scores stay for the whole project)")
     .addOption(new Option("-d, --detail <level>", "output detail").choices(["brief", "full"]).default("brief"))
-    .option("--include-addons", "also review scripts in res://addons/")
+    .option("--include-addons", "also review scripts in res://addons/ (a file named there is always reviewed)")
     .option("--base <dir>", BASE_HELP, collect, [])
     .option("--base-files <file>", BASE_FILES_HELP, collect, [])
     .option("--only-new", "show only findings that are new since the last review of this project, the rest as one line each (the memory is in .godot/godotwright/)")
@@ -31,10 +31,13 @@ export function reviewCommand(): Command {
       paths.forEach(assertPathExists);
       const files = paths.filter((p) => statSync(p).isFile());
       const path = paths.find((p) => !files.includes(p)) ?? (files[0] ? dirname(resolve(files[0])) : ".");
-      const full = reviewLearning(path, { includeAddons: options.includeAddons, base: options.base, baseFiles: options.baseFiles, target: options.target, from: options.from });
       // Named files narrow the findings shown, not the review: scores and counts stay for the whole project.
       const root = findProjectRoot(path) ?? path;
       const focus = files.map((f) => toResPath(root, resolve(f)));
+      // A file named in res://addons/ is reviewed even without --include-addons: no findings for a file that was never
+      // looked at would read as a clean bill.
+      const includeAddons = options.includeAddons || focus.some((f) => f.startsWith("res://addons/"));
+      const full = reviewLearning(path, { includeAddons, base: options.base, baseFiles: options.baseFiles, target: options.target, from: options.from });
       const report = focus.length ? { ...full, findings: full.findings.filter((f) => focus.includes(f.file)) } : full;
       if (focus.length && !options.json && !options.sarif && !options.github) writeOut(command, `findings shown only for: ${focus.join(", ")} (scores are for the whole project)\n`);
       const delta = reviewDelta(path, report);

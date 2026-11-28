@@ -36,12 +36,14 @@ export function shaderCommand(): Command {
     .option("--json", "print the result as JSON")
     .action(async (path: string, options: Options, command: Command) => {
       try {
+        const files = options.file.map((f) => (f.startsWith("res://") ? f : `res://${f.replace(/^\.?\/+/, "")}`));
         const report = await shaderReport(path, {
-          ...(options.file.length ? { files: options.file.map((f) => (f.startsWith("res://") ? f : `res://${f.replace(/^\.?\/+/, "")}`)) } : {}),
+          ...(files.length ? { files } : {}),
           ...(options.compile !== undefined ? { compile: options.compile } : {}),
           godot: options.godot,
           timeoutMs: options.timeout * 1000,
-          includeAddons: options.includeAddons,
+          // A shader named in res://addons/ is checked even without --include-addons.
+          includeAddons: options.includeAddons || files.some((f) => f.startsWith("res://addons/")),
           ...(options.gpu ? { gpu: true } : {}),
           base: options.base,
           baseFiles: options.baseFiles,

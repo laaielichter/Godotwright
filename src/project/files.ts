@@ -23,7 +23,8 @@ export function findProjectRoot(start: string): string | undefined {
 }
 
 /**
- * Lists project files as `res://` paths, sorted, skipping ignored directories. Folder links are followed
+ * Lists project files as `res://` paths, sorted, skipping ignored directories (hidden ones, node_modules, those with a
+ * .gdignore and nested projects, folders with their own project.godot). Folder links are followed
  * (Godot does too), each real folder once, so a link loop ends. Real folders are walked first and links
  * after, so a folder inside the project keeps its own path whatever its links are called. A folder that
  * cannot be read is left out and passed to `onError`, so one locked folder does not stop the rest.
@@ -43,7 +44,9 @@ export function listProjectFiles(root: string, onError?: (folder: string, error:
       onError?.(toResPath(root, dir), error);
       return;
     }
-    if (dir !== root && entries.some((e) => e.name === ".gdignore" && e.isFile())) return;
+    // Godot's editor skips a folder with a .gdignore, and a folder that holds another project.godot: that is a project
+    // of its own (EditorFileSystem::_should_skip_directory), so its files are not imported, exported or found by path.
+    if (dir !== root && entries.some((e) => (e.name === ".gdignore" || e.name === "project.godot") && e.isFile())) return;
     for (const entry of entries) {
       const full = join(dir, entry.name);
       let isDir = entry.isDirectory();

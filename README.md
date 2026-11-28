@@ -89,6 +89,9 @@ You get a score from 0 to 100 for api, performance, quality and structure, and e
 /plugin install godotwright --marketplace laaielichter/Godotwright
 ```
 
+On Claude Code older than 2.1.275: `/plugin marketplace add laaielichter/Godotwright`, then
+`/plugin install godotwright@godotwright`.
+
 **3. Ask for something.** For example: *"Review the project and fix what Godotwright finds."* Every Godot file Claude
 edits is now reviewed right after the edit, and its errors go straight back to Claude.
 

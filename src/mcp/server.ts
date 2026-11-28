@@ -422,12 +422,16 @@ export function createServer(options: ServerOptions = {}): McpServer {
           .string()
           .optional()
           .describe("release it comes from (default: the version saved in project.godot)"),
+        include_addons: z
+          .boolean()
+          .optional()
+          .describe("also review res://addons/ (on by itself for files or code there)"),
         detail: detailParam,
       },
       outputSchema: ReviewOutput,
       annotations: writesLearning,
     },
-    async ({ path, files, code, file, only_new, target: targetVersion, from, detail }) =>
+    async ({ path, files, code, file, only_new, target: targetVersion, from, include_addons, detail }) =>
       guard(() => {
         if (code !== undefined && !file)
           return failure("Pass `file` (a res:// path) together with `code`.");
@@ -435,16 +439,19 @@ export function createServer(options: ServerOptions = {}): McpServer {
         const overrides =
           code !== undefined && target ? { [target]: code } : undefined;
         const dir = where(path);
+        const focus = [...(files ?? []), ...(target ? [target] : [])].map(
+          resPath,
+        );
+        // Addons are left out of a project review, but a file named there is reviewed: "no errors" for a file that was
+        // never looked at is a false all-clear.
         const report = reviewLearning(dir, {
           base: options.base,
           baseFiles: options.baseFiles,
           overrides,
+          ...(include_addons === true || focus.some(inAddons) ? { includeAddons: true } : {}),
           ...(targetVersion ? { target: targetVersion } : {}),
           ...(from ? { from } : {}),
         });
-        const focus = [...(files ?? []), ...(target ? [target] : [])].map(
-          resPath,
-        );
         const missing = focus.length
           ? unknownFiles(dir, focus, overrides ?? {})
           : [];
@@ -458,7 +465,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
               cap: profile.findings,
               focus,
               noInfos: !profile.infos && (detail ?? profile.detail) === "brief",
-            })
+            }) +
+            missing.map((f) => `no such file in the project: ${f}\n`).join("")
           : formatReviewFor(
               report,
               detail ?? profile.detail,
@@ -907,6 +915,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
         const focus = [...(files ?? []), ...(target ? [target] : [])].map(resPath);
         const report = await shaderReport(where(path), {
           ...(focus.length ? { files: focus } : {}),
+          // A shader named in res://addons/ is checked, not answered with "no shader at this path".
+          ...(focus.some(inAddons) ? { includeAddons: true } : {}),
           ...(overrides ? { overrides } : {}),
           ...(compile !== undefined ? { compile } : {}),
           ...(gpu ? { gpu: true } : {}),
@@ -1730,6 +1740,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
     },
   );
 
+  // Problems the doctor shows in full: fewer on the cheap tier, which keeps its answers short.
+  const doctorLimit = profile.detail === "brief" ? 8 : 12;
   tool(
     "godot_doctor",
     {
@@ -1741,7 +1753,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         files: z.array(z.string()).optional().describe("only problems in these res:// files"),
         symptom: z.string().optional().describe("what you see going wrong, in plain words"),
         godot: z.boolean().optional().describe("run Godot too when it is installed (default true)"),
-        limit: z.number().int().min(1).max(100).optional().describe("problems shown in full (default 12)"),
+        limit: z.number().int().min(1).max(100).optional().describe(`problems shown in full (default ${doctorLimit})`),
         detail: detailParam,
       },
       outputSchema: DoctorOutput,
@@ -1754,7 +1766,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
           ...(symptom ? { symptom } : {}),
           godot: godot !== false,
           godotPath: options.godot,
-          limit: limit ?? (profile.detail === "brief" ? 8 : 12),
+          limit: limit ?? doctorLimit,
         });
         return result(formatDoctor(report, detail ?? profile.detail), doctorData(report, profile.findings), false);
       } catch (error) {
@@ -2214,7 +2226,9 @@ export function createServer(options: ServerOptions = {}): McpServer {
         if (op === "list") return text(formatScenarioList(chosen));
         if (!chosen.length) return failure(`no scenarios${name ? ` matching "${name}"` : ""} in .godotwright/scenarios; make one with op save`);
         const results = [];
-        for (const { file, scenario } of chosen) results.push(await runScenario(root, file, scenario, run));
+        // A read-only session reports a missing screenshot baseline as missing, as CI does, instead of saving one.
+        const runOptions = options.readOnly ? { ...run, createMissing: false } : run;
+        for (const { file, scenario } of chosen) results.push(await runScenario(root, file, scenario, runOptions));
         const body = formatScenarios(results, { brief: true });
         return results.every((r) => r.ok) ? text(body) : failure(body);
       } catch (error) {
@@ -2370,13 +2384,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
         const shared = bundledLearning();
         if (gaps) return text(formatGaps(findGaps(learning ?? readLearning(), shared, limit ?? 20)));
         const listing = !query?.trim() && !error && !rule;
-        const common = { learning, shared, limit: limit ?? (listing ? 20 : 5) };
+        // `topic` narrows every way of finding lessons, not only words.
+        const common = { learning, shared, limit: limit ?? (listing ? 20 : 5), topic: isTopic(topic) ? topic : undefined };
         let hits: LessonHit[];
         const byId = query ? findLesson(query.trim(), learning) : undefined;
         if (byId) hits = [{ ...byId, score: 1, helped: 0, wrong: 0 }];
         else if (error) hits = lessonsForError(error, common);
         else if (rule) hits = lessonsForRule(rule, common);
-        else hits = searchLessons(query ?? "", { ...common, topic: isTopic(topic) ? topic : undefined });
+        else hits = searchLessons(query ?? "", common);
         if (learning) recordShown(hits.map((h) => h.lesson.id));
         const out = formatLessons(hits, byId ? "full" : (detail ?? profile.detail), query ?? error ?? rule ?? "");
         return hits.length ? text(out) : failure(out);
@@ -2883,6 +2898,9 @@ async function guardAsync<T>(fn: () => Promise<T>): Promise<T | ReturnType<typeo
 function resPath(file: string): string {
   return `res://${posix.normalize(file.replace(/^res:\/\//, "").replace(/^\/+/, ""))}`;
 }
+
+/** Whether a res:// path is inside res://addons/, which a project review leaves out unless asked. */
+const inAddons = (file: string): boolean => file.startsWith("res://addons/");
 
 /** The focus paths that are not files of the project or unsaved code under review (a typo, or a path outside the project). */
 function unknownFiles(

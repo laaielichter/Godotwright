@@ -101,8 +101,9 @@ export function readOnlyRefusal(tool: string, args: Record<string, unknown>): st
   if (tool === "godot_scenario" && args["op"] === "save") return no("op save");
   if (tool === "godot_dream" && args["apply"] !== undefined) return no("with apply") + " Leave apply out to see the proposals.";
   if (tool === "godot_game" && ["set", "call", "eval"].includes(String(args["op"]))) return no(`op ${String(args["op"])}`);
-  if (tool === "godot_screenshot" && (args["model"] !== undefined || args["baseline"] !== undefined))
-    return no("with model or baseline (it writes the picture into the project)");
+  // update_baseline alone writes the "auto" baseline (.godotwright/baselines/) into the project too.
+  if (tool === "godot_screenshot" && (args["model"] !== undefined || args["baseline"] !== undefined || args["update_baseline"] === true))
+    return no("with model, baseline or update_baseline (it writes the picture into the project)");
   return undefined;
 }
 
