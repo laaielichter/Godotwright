@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
+import { posix } from "node:path";
 import { GLOBAL_SCOPES, GodotApi } from "../api/api.js";
 import { JournalWriter } from "../journal/journal.js";
 import { codeMask } from "../migrate/migrate.js";
-import { fromResPath } from "../project/files.js";
+import { fromResPath, isInside, withoutSubResource } from "../project/files.js";
 import { reviewProject } from "../review/review.js";
 import { KEYWORDS } from "../review/tokens.js";
-import { projectRootOf } from "../scan/scan.js";
-import { findUsages, type Usage } from "../usages/usages.js";
+import { loadProject, projectRootOf, type ProjectData } from "../scan/scan.js";
+import { findUsages, type Usage, type UsageKind } from "../usages/usages.js";
+import { renameActionValues, renameNodePaths, renameSavedProperty, renameScriptClass, scriptsWithVariable } from "./scenes.js";
 
 export class RenameError extends Error {}
 
@@ -112,14 +114,94 @@ function replaceInScene(line: string, u: Usage, from: string, to: string): strin
   }
 }
 
-/** Node paths in a scene that run through a renamed node: parent=, from= and to= on [node] and [connection] lines. */
-function renamePathsThrough(lines: string[], from: string, to: string): void {
-  lines.forEach((line, i) => {
-    if (!/^\[(node|connection)\b/.test(line)) return;
-    lines[i] = line.replace(/\b(parent|from|to)="([^"]*)"/g, (m: string, k: string, v: string) =>
-      v.split("/").includes(from) ? `${k}="${swapSegments(v, from, to)}"` : m,
-    );
+/** What a name is in the project; it decides which strings in code are uses of it. */
+interface Roles {
+  /** Declared in GDScript: a function, signal, variable, constant, enum or class. */
+  code: boolean;
+  /** A node in a scene, or an autoload (a node under /root): paths in strings name it. */
+  node: boolean;
+  /** An input action, a group or an autoload: Godot looks the bare name up in any string. */
+  lookedUp: boolean;
+  /** A Godot class or global that the project does not declare itself: code that names it means Godot's. */
+  engine: boolean;
+}
+
+/** Calls whose string arguments Godot looks up as a method, signal or property of the object. */
+const LOOKUP_CALLS = new Set([
+  ..."call callv call_deferred has_method connect disconnect is_connected emit_signal has_signal has_user_signal add_user_signal set get set_deferred get_indexed set_indexed Callable Signal rpc rpc_id tween_property tween_method call_group call_group_flags set_group set_group_flags".split(" "),
+  ..."Call Callv CallDeferred HasMethod Connect Disconnect IsConnected EmitSignal HasSignal HasUserSignal AddUserSignal Set Get SetDeferred GetIndexed SetIndexed Rpc RpcId TweenProperty TweenMethod CallGroup CallGroupFlags SetGroup SetGroupFlags".split(" "),
+]);
+
+/** Whether the string literal that starts at `at` is one of the first arguments of a call in LOOKUP_CALLS. */
+function inLookupCall(line: string, at: number): boolean {
+  let depth = 0;
+  let commas = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    const c = line[i];
+    if (c === '"' || c === "'") {
+      const open = line.lastIndexOf(c, i - 1);
+      if (open < 0) return false;
+      i = open;
+    } else if (c === ")" || c === "]" || c === "}") depth++;
+    else if (c === "(" || c === "[" || c === "{") {
+      if (depth > 0) depth--;
+      else return c === "(" && commas <= 2 && LOOKUP_CALLS.has(/([A-Za-z_]\w*)\s*$/.exec(line.slice(0, i))?.[1] ?? "");
+    } else if (c === "," && depth === 0) commas++;
+  }
+  return false;
+}
+
+/**
+ * Renames the name in the string literals of one line of code where it means what is renamed, and says whether a
+ * literal that may mean it was left as it is (a person must look). A literal equal to the name is a use when Godot looks
+ * that kind of name up in any string (a node, an action, a group, an autoload), or, for something declared in code, when
+ * it is an argument of call(), connect(), emit_signal(), set() and the like; anim.play("attack") is not. A segment of a
+ * path in a string is a use when the name is a node. A res:// or uid:// path is never changed here.
+ */
+function replaceLiterals(line: string, from: string, to: string, roles: Roles): { text: string; left: boolean } {
+  let left = false;
+  const text = line.replace(/(&?)(["'])([^"'\n]*)\2/g, (m: string, amp: string, q: string, body: string, at: number) => {
+    if (body.includes("://")) return m;
+    if (body === from) {
+      if (roles.node || roles.lookedUp || (roles.code && inLookupCall(line, at))) return `${amp}${q}${to}${q}`;
+      left = true;
+      return m;
+    }
+    const parts = body.split("/");
+    if (parts.length < 2 || !parts.some((p) => p === from || p === `%${from}`)) return m;
+    if (!roles.node) {
+      left = true;
+      return m;
+    }
+    return `${amp}${q}${parts.map((p) => (p === from ? to : p === `%${from}` ? `%${to}` : p)).join("/")}${q}`;
   });
+  return { text, left };
+}
+
+/** Whether a script of the project declares the name (an @export var is not a definition to findUsages). */
+function declaredInScripts(data: ProjectData, name: string): boolean {
+  return data.map.scripts.some(
+    (s) => s.className === name || s.functions.some((f) => f.name === name) || s.variables.some((v) => v.name === name) || s.signals.some((g) => g.name === name) || s.constants.includes(name) || s.enums.includes(name) || s.innerClasses.includes(name),
+  );
+}
+
+/** The path to write for `target` in a file at `holder` (both res://): relative when the file wrote it relative, else res://. */
+function pathFor(holder: string, target: string, relative: boolean): string {
+  if (!relative) return target;
+  const rel = posix.relative(posix.dirname(holder.replace(/^res:\/\//, "")), target.replace(/^res:\/\//, ""));
+  return rel === "" ? posix.basename(target) : rel;
+}
+
+/** The `[global_group]` entry of a group in project.godot (Godot 4.3+), as a 1-based line, or undefined. */
+function globalGroupLine(lines: string[], name: string): number | undefined {
+  let section = "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] ?? "").trim();
+    const head = /^\[([^\]]+)\]$/.exec(line);
+    if (head) section = head[1] ?? "";
+    else if (section === "global_group" && new RegExp(`^"?${esc(name)}"?\\s*=`).test(line)) return i + 1;
+  }
+  return undefined;
 }
 
 /**
@@ -142,71 +224,187 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
   if (from === to) throw new RenameError("the new name is the same as the old one");
 
   const report = findUsages(root, from);
+  const data = loadProject(root);
+  const inScope = (file: string): boolean => !data.external.has(withoutSubResource(file)) && !file.startsWith("res://addons/");
+
+  /** The files the rename reads and changes, line for line, by res:// path. */
+  const files = new Map<string, { full: string; original: string[]; lines: string[] }>();
+  const open = (file: string) => {
+    let f = files.get(file);
+    if (f) return f;
+    const full = fromResPath(root, file);
+    if (!existsSync(full)) return undefined;
+    const original = readFileSync(full, "utf8").split("\n");
+    f = { full, original, lines: [...original] };
+    files.set(file, f);
+    return f;
+  };
+  const settingsLines = open("res://project.godot")?.lines ?? [];
+
+  const usages = [...report.usages];
+  let roles: Roles = { code: false, node: false, lookedUp: false, engine: false };
+  let sceneNode = false;
   if (isFile) {
     if (!report.resource?.exists) throw new RenameError(`${from} does not exist in the project`);
+    if (to.split("/").includes("..") || !isInside(root, fromResPath(root, to)) || fromResPath(root, to) === root) throw new RenameError(`${to} is outside the project at ${root}; a file is renamed to a place inside the project`);
     if (existsSync(fromResPath(root, to))) throw new RenameError(`${to} already exists`);
   } else {
-    if (report.usages.length === 0) throw new RenameError(`"${from}" is not used anywhere in the project (see godotwright usages)`);
+    // A global group (Godot 4.3+) is declared in project.godot, used in scenes or not.
+    const group = globalGroupLine(settingsLines, from);
+    if (group !== undefined) usages.push({ file: "res://project.godot", line: group, kind: "group", text: `global group "${from}"` });
+    if (usages.length === 0) throw new RenameError(`"${from}" is not used anywhere in the project (see godotwright usages)`);
     // A C# symbol is renamed by the C# language server (renameAnywhere in csharp.ts), never by replacing text.
-    const declared = report.usages.find((u) => u.kind === "definition" && /\.cs$/i.test(u.file));
+    const declared = usages.find((u) => u.kind === "definition" && /\.cs$/i.test(u.file));
     if (declared) throw new RenameError(`"${from}" is declared in C# (${declared.file}:${declared.line}); a C# symbol is renamed through the C# language server, not as text`);
-    const reserved = reservedName(to, report.usages);
+    const code = usages.some((u) => u.kind === "definition" && !/\.cs$/i.test(u.file)) || declaredInScripts(data, from);
+    const api = GodotApi.load();
+    const engine = !code && (api.getClass(from)?.name === from || GLOBAL_SCOPES.some((scope) => {
+      const cls = api.getClass(scope);
+      return cls !== undefined && api.ownMembers(cls, from).length > 0;
+    }));
+    const kinds = new Set(usages.map((u) => u.kind));
+    roles = { code, node: kinds.has("scene node") || kinds.has("autoload"), lookedUp: kinds.has("input action") || kinds.has("group") || kinds.has("autoload"), engine };
+    sceneNode = kinds.has("scene node");
+    // A node named after its class (Sprite2D, Timer): the class in code stays Godot's, so it is not a name in code to check.
+    const reserved = reservedName(to, engine ? usages.filter((u) => u.kind !== "reference") : usages);
     if (reserved) throw new RenameError(reserved);
     const taken = findUsages(root, to).usages.filter((u) => u.kind === "definition" || u.kind === "autoload" || u.kind === "input action");
     if (taken.length) throw new RenameError(`"${to}" is already defined at ${taken[0]?.file}:${taken[0]?.line}; pick another name`);
+    if (group !== undefined && globalGroupLine(settingsLines, to) !== undefined) throw new RenameError(`"${to}" is already a global group in project.godot; pick another name`);
   }
 
-  const byFile = new Map<string, Usage[]>();
-  for (const u of report.usages) byFile.set(u.file, [...(byFile.get(u.file) ?? []), u]);
-  const edits: RenameEdit[] = [];
   const skipped: Usage[] = [];
-  const newText = new Map<string, string>();
-  for (const [file, uses] of byFile) {
+  const byLine = new Map<string, Map<number, Usage[]>>();
+  for (const u of usages) {
+    const lines = byLine.get(u.file) ?? new Map<number, Usage[]>();
+    lines.set(u.line, [...(lines.get(u.line) ?? []), u]);
+    byLine.set(u.file, lines);
+  }
+  /** Where a renamed scene node is, by file: the [node] lines whose name= changes (another scene's node keeps its name). */
+  const nodeRenames = new Map<string, Set<number>>();
+  if (!isFile && sceneNode) {
+    const trees = new Map<string, Map<string, boolean>>();
+    for (const [file] of data.resources) {
+      if (!inScope(file) || !/\.(tscn|tres)$/.test(file)) continue;
+      const f = open(file);
+      if (!f) continue;
+      const done = renameNodePaths(data, file, f.lines, from, to, inScope, trees);
+      skipped.push(...done.skipped);
+      nodeRenames.set(file, done.renamedAt);
+    }
+  }
+  /** `from` as a whole quoted res:// path (or one with ::sub_resource, or an autoload's "*res://..."). */
+  const resPath = () => new RegExp(`(["']\\*?)${esc(from)}(?=["']|::)`, "g");
+  const uids = isFile ? [...data.uids].filter(([, p]) => p === from).map(([u]) => u) : [];
+
+  for (const [file, lines] of byLine) {
     // A built-in script lives inside its scene; its lines are not lines of the .tscn, so leave it to a person.
-    if (file.includes("::")) {
-      skipped.push(...uses);
+    const f = file.includes("::") ? undefined : open(file);
+    if (!f) {
+      for (const uses of lines.values()) skipped.push(...uses);
       continue;
     }
-    const full = fromResPath(root, file);
-    if (!existsSync(full)) {
-      skipped.push(...uses);
-      continue;
-    }
-    const original = readFileSync(full, "utf8").split("\n");
-    const lines = [...original];
-    const isScene = /\.(tscn|tres)$/.test(full);
+    const isScene = /\.(tscn|tres)$/.test(file);
     const isSettings = file === "res://project.godot";
     const isCSharp = /\.cs$/i.test(file);
-    for (const u of uses) {
-      const before = lines[u.line - 1];
-      // In C# only strings Godot looks up (an input action, a group, a node path) are renamed here; code is the
-      // language server's.
-      if (before === undefined || (isCSharp && !isFile && u.kind !== "string" && u.kind !== "node path")) {
-        skipped.push(u);
+    for (const [line, uses] of lines) {
+      const before = f.lines[line - 1];
+      if (before === undefined) {
+        skipped.push(...uses);
         continue;
       }
-      let after: string;
-      if (isFile) after = before.split(from).join(to);
-      else if (isScene) after = replaceInScene(before, u, from, to);
-      else if (isSettings) after = before.replace(new RegExp(`^(\\s*)${esc(from)}(\\s*=)`), `$1${to}$2`);
-      else if (u.kind === "string" || isCSharp) after = replaceInStrings(before, from, to);
-      else if (u.kind === "node path") after = replaceInNodePaths(replaceInStrings(before, from, to), from, to);
-      else after = replaceInNodePaths(replaceInStrings(replaceInCode(before, from, to), from, to), from, to);
-      if (after === before) skipped.push(u);
-      else lines[u.line - 1] = after;
+      const kinds = new Set<UsageKind>(uses.map((u) => u.kind));
+      let after = before;
+      let left = false;
+      if (isFile) {
+        after = before.replace(resPath(), `$1${to}`);
+        // An ext_resource path written relative to the scene stays relative (#248).
+        if (isScene) after = after.replace(/(\[ext_resource\b[^\n]*?\bpath=")([^"]*)(")/, (m: string, a: string, p: string, b: string) => (p.includes("://") || p === "" ? m : `${a}${pathFor(file, to, true)}${b}`));
+      } else if (isScene) {
+        for (const u of uses) {
+          // A node of another scene that keeps its name (an addon's) is not renamed where this scene changes it.
+          if (u.kind === "scene node" && nodeRenames.has(file) && !nodeRenames.get(file)!.has(u.line)) continue;
+          after = replaceInScene(after, u, from, to);
+        }
+        if (after === before && uses.every((u) => u.kind === "scene node" && nodeRenames.has(file) && !nodeRenames.get(file)!.has(u.line))) continue;
+      } else if (isSettings) after = before.replace(new RegExp(`^(\\s*"?)${esc(from)}("?\\s*=)`), `$1${to}$2`);
+      else if (isCSharp) {
+        if (kinds.has("string") || kinds.has("node path")) ({ text: after, left } = replaceLiterals(before, from, to, roles));
+        else if (roles.engine) continue;
+      } else {
+        const inCode = [...kinds].some((k) => k !== "string" && k !== "node path");
+        if (inCode && !roles.engine) after = replaceInCode(after, from, to);
+        if (inCode || kinds.has("node path")) after = replaceInNodePaths(after, from, to);
+        ({ text: after, left } = replaceLiterals(after, from, to, roles));
+        // Godot's own class on a line that does not name the node: not a use of what is renamed.
+        if (after === before && !left && roles.engine && [...kinds].every((k) => k === "reference")) continue;
+      }
+      // A file named by its uid only (run/main_scene="uid://...") is still found there after the move.
+      if (isFile && after === before && uids.some((u) => before.includes(`"${u}"`)) && !before.includes(from)) continue;
+      if (after !== before) f.lines[line - 1] = after;
+      if (after === before) skipped.push(uses[0]!);
+      else if (left) skipped.push({ ...uses[0]!, kind: "string" });
     }
-    // A renamed scene node also changes the paths of its children and of connections that pass through it.
-    if (isScene && !isFile && uses.some((u) => u.kind === "scene node")) renamePathsThrough(lines, from, to);
-    lines.forEach((l, i) => {
-      if (l !== original[i]) edits.push({ file, line: i + 1, before: (original[i] ?? "").trim(), after: l.trim() });
-    });
-    if (lines.some((l, i) => l !== original[i])) newText.set(full, lines.join("\n"));
   }
+
+  if (!isFile) {
+    // What scenes and resources store about the name beyond what usages lists.
+    const variables = roles.code ? scriptsWithVariable(data, from) : new Set<string>();
+    const classDeclared = usages.some((u) => u.kind === "definition" && new RegExp(`^\\s*class_name\\s+${esc(from)}\\b`).test(u.text));
+    const action = usages.some((u) => u.kind === "input action");
+    if (variables.size || classDeclared || action) {
+      for (const [file, res] of data.resources) {
+        if (!inScope(file)) continue;
+        const props = [...res.nodes.map((n) => n.props), ...res.subResources.map((r) => r.props), ...(res.resource ? [res.resource.props] : [])];
+        const mentions = props.some((p) => (variables.size && from in p) || (action && p["action"] === from)) || (classDeclared && res.kind === "resource");
+        if (!mentions) continue;
+        const f = open(file);
+        if (!f) continue;
+        if (variables.size) renameSavedProperty(data, file, f.lines, from, to, variables);
+        if (action) renameActionValues(data, file, f.lines, from, to);
+        if (classDeclared) renameScriptClass(data, file, f.lines, from, to);
+      }
+    }
+  } else {
+    // res:// paths saved as strings in scenes and resources (an @export_file value), not only in ext_resource lines.
+    for (const [file] of data.resources) {
+      if (!inScope(file)) continue;
+      const f = open(file);
+      if (!f || !f.lines.some((l) => l.includes(from))) continue;
+      f.lines = f.lines.map((l) => (l.includes(from) ? l.replace(resPath(), `$1${to}`) : l));
+    }
+    // A scene or resource that moves: the ext_resource paths it writes relative to its folder must start from the new one.
+    const moving = data.resources.get(from);
+    const f = moving ? open(from) : undefined;
+    if (moving && f) {
+      for (const ext of moving.extResources) {
+        if (!ext.pathAsWritten || !ext.path || ext.path === from) continue;
+        const i = ext.line - 1;
+        f.lines[i] = (f.lines[i] ?? "").replace(/(\bpath=")([^"]*)(")/, (m: string, a: string, p: string, b: string) => (p === ext.pathAsWritten ? `${a}${pathFor(to, ext.path!, true)}${b}` : m));
+      }
+    }
+  }
+
+  const edits: RenameEdit[] = [];
+  const newText = new Map<string, string>();
+  for (const [file, f] of files) {
+    f.lines.forEach((l, i) => {
+      if (l !== f.original[i]) edits.push({ file, line: i + 1, before: (f.original[i] ?? "").trim(), after: l.trim() });
+    });
+    if (f.lines.some((l, i) => l !== f.original[i])) newText.set(f.full, f.lines.join("\n"));
+  }
+  edits.sort((a, b) => fileOrder(usages, a.file) - fileOrder(usages, b.file) || a.file.localeCompare(b.file) || a.line - b.line);
 
   const moves: { from: string; to: string }[] = [];
   if (isFile) for (const ext of ["", ".uid", ".import"]) if (existsSync(fromResPath(root, from) + ext)) moves.push({ from: from + ext, to: to + ext });
 
   return { plan: { from, to, kind: isFile ? "file" : "symbol", edits, moves, skipped, written: false }, newText };
+}
+
+/** Files in the order usages lists them (definitions first), then the others. */
+function fileOrder(usages: Usage[], file: string): number {
+  const at = usages.findIndex((u) => u.file === file);
+  return at < 0 ? usages.length : at;
 }
 
 /** Writes a planned rename through the journal: every file or none (godot_undo reverts it), with the review errors before and after. */

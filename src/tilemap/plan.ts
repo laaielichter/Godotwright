@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { blocksOf, contentEnd, propSpan, type Block, type Splice } from "../godot/blocks.js";
 import { parseResourceText, type ResourceFile } from "../godot/scene.js";
 import { JournalWriter } from "../journal/journal.js";
@@ -46,7 +46,11 @@ export interface Doc {
 }
 
 export interface OpenOptions {
-  /** Project directory, for a res:// path (default: the current directory). */
+  /**
+   * Project directory, for a res:// path (default: the current directory). A path below it that is not there is also
+   * looked for from the project's root: the MCP tools take a scene relative to the project, and the server's folder
+   * can be a folder inside it.
+   */
   project?: string;
 }
 
@@ -54,7 +58,12 @@ export interface OpenOptions {
 export function openDoc(path: string, options: OpenOptions, extensions: string[], fail: (message: string) => TextEditError): Doc {
   const start = options.project ?? (path.startsWith("res://") ? process.cwd() : dirname(resolve(path)));
   const root = projectRootOf(start);
-  const full = path.startsWith("res://") ? fromResPath(root, path) : isAbsolute(path) ? path : resolve(path);
+  let full = path.startsWith("res://") ? fromResPath(root, path) : isAbsolute(path) ? path : resolve(path);
+  if (!existsSync(full) && options.project && !path.startsWith("res://")) {
+    const rel = relative(resolve(options.project), full);
+    const fromRoot = rel && !rel.startsWith("..") && !isAbsolute(rel) ? join(root, rel) : undefined;
+    if (fromRoot && existsSync(fromRoot)) full = fromRoot;
+  }
   if (!existsSync(full)) throw fail(`${path} does not exist`);
   if (!extensions.some((e) => full.endsWith(e))) throw fail(`${path} is not a text ${extensions.includes(".tres") ? "scene or resource" : "scene"} (${extensions.join(", ")})`);
   const original = readFileSync(full, "utf8");

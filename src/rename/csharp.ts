@@ -3,7 +3,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { JournalWriter } from "../journal/journal.js";
 import { allClasses, maskCSharp, scriptClass, type CsClass } from "../godot/csharp.js";
 import { parseResourceFile } from "../godot/resource-file.js";
-import { refId, type ResourceFile, type SceneNode } from "../godot/scene.js";
+import { refId } from "../godot/scene.js";
 import { sharedCSharpPool, syncCSharpFiles } from "../lsp/csharp.js";
 import { LanguageServerError, pathOfUri, uriOf, type LanguageServer, type LanguageServerPool, type LspDiagnostic } from "../lsp/server.js";
 import { fromResPath, toResPath } from "../project/files.js";
@@ -11,6 +11,7 @@ import { reviewProject } from "../review/review.js";
 import { csharpClassIndex, resolveClass } from "../scan/csharp.js";
 import { loadProject, projectRootOf, type ProjectData } from "../scan/scan.js";
 import { findUsages, type Usage } from "../usages/usages.js";
+import { scriptOfNode } from "./scenes.js";
 import { RenameError, planRename, renameInProject, replaceInCode, replaceInStrings, type RenameEdit, type RenamePlan } from "./rename.js";
 
 /**
@@ -125,32 +126,6 @@ function workspaceEdits(edit: unknown): Map<string, TextEdit[]> | undefined {
   }
   for (const [uri, edits] of Object.entries(e.changes ?? {})) if (!add(uri, edits)) return undefined;
   return out;
-}
-
-/** The script of a node: its own, or the one on the root of the scene it is an instance of or lives in. */
-function scriptOfNode(data: ProjectData, res: ResourceFile, path: string, depth = 0): string | undefined {
-  if (depth > 8) return undefined;
-  const resolve = (id: string | undefined): string | undefined => {
-    const ext = res.extResources.find((x) => x.id === id);
-    if (!ext) return undefined;
-    return ext.path && (data.resources.has(ext.path) || data.csharp.has(ext.path) || data.sources.has(ext.path)) ? ext.path : ((ext.uid ? data.uids.get(ext.uid) : undefined) ?? ext.path);
-  };
-  const inInstance = (node: SceneNode, rest: string): string | undefined => {
-    const scene = resolve(node.instanceRef);
-    const sub = scene ? data.resources.get(scene) : undefined;
-    return sub ? scriptOfNode(data, sub, rest, depth + 1) : undefined;
-  };
-  const node = res.nodes.find((n) => n.path === path);
-  if (node?.scriptRef) return resolve(node.scriptRef);
-  if (node?.instanceRef) return inInstance(node, ".");
-  if (node?.type) return undefined;
-  // A node of an instanced scene (changed here, or only named by a connection): look it up in that scene.
-  const parts = path === "." ? [] : path.split("/");
-  for (let i = parts.length - 1; i >= 0; i--) {
-    const ancestor = res.nodes.find((n) => n.path === (i === 0 ? "." : parts.slice(0, i).join("/")));
-    if (ancestor?.instanceRef) return inInstance(ancestor, parts.slice(i).join("/"));
-  }
-  return undefined;
 }
 
 interface LineEdit {

@@ -6,13 +6,14 @@ import { blocksOf, contentEnd, propSpan, type Block, type Splice } from "../godo
 import { outlineCSharp, sameGodotName, scriptClass } from "../godot/csharp.js";
 import { csharpClassIndex, godotTypeOf, resolveCSharpClass } from "../scan/csharp.js";
 import { parseResourceText, type SceneNode } from "../godot/scene.js";
-import { typedValue } from "../godot/typed-value.js";
+import { tryParse, typedValue } from "../godot/typed-value.js";
+import { formatVariant, isCall, type Variant } from "../godot/variant.js";
 import { fromResPath, readResourceAt, toResPath, withLoadPaths } from "../project/files.js";
 import { reviewProject } from "../review/review.js";
 import { lockedInstances } from "../review/checks/integrity.js";
 import { loadProject, projectRootOf } from "../scan/scan.js";
-import { findUsages } from "../usages/usages.js";
-import { NODE_NAME, joinPath, lineHunks, structureEdit, type StructureEdit, type StructureResult } from "./structure.js";
+import { findUsages, type Usage } from "../usages/usages.js";
+import { BEFORE_NODE_PATHS, NODE_NAME, headerAttrText, joinPath, lineHunks, structureEdit, withHeaderAttr, type StructureEdit, type StructureResult } from "./structure.js";
 import { generateUid, uidOf } from "./uid.js";
 
 export class SceneError extends Error {}
@@ -76,6 +77,8 @@ export interface ScriptFacts {
   signals: Map<string, string>;
   funcs: Map<string, { min: number; max: number }>;
   exports: Map<string, string | undefined>;
+  /** Exports that are typed arrays (`@export var targets: Array[Node2D]`): the element type. */
+  arrays?: Map<string, string>;
   /** Set for a C# script: names in scenes are the C# names (PascalCase), and what is wrong with the class, if anything. */
   csharp?: { className?: string; partial: boolean; complete: boolean };
 }
@@ -143,8 +146,12 @@ export function scriptInfo(source: string): ScriptFacts {
     const params = (m[2] ?? "").split(",").map((p) => p.trim()).filter(Boolean);
     funcs.set(m[1] ?? "", { min: params.filter((p) => !p.includes("=")).length, max: params.length });
   }
-  for (const m of source.matchAll(/^\s*@export\w*(?:\([^)]*\))?\s+(?:@\w+(?:\([^)]*\))?\s+)*var\s+(\w+)\s*(?::\s*([\w.]+))?/gm)) exports.set(m[1] ?? "", m[2]);
-  return { extends: /^\s*extends\s+([A-Za-z_]\w*)/m.exec(source)?.[1], signals, funcs, exports };
+  const arrays = new Map<string, string>();
+  for (const m of source.matchAll(/^\s*@export\w*(?:\([^)]*\))?\s+(?:@\w+(?:\([^)]*\))?\s+)*var\s+(\w+)\s*(?::\s*([\w.]+)(?:\[\s*([\w.]+)\s*\])?)?/gm)) {
+    exports.set(m[1] ?? "", m[2]);
+    if (m[2] === "Array" && m[3]) arrays.set(m[1] ?? "", m[3]);
+  }
+  return { extends: /^\s*extends\s+([A-Za-z_]\w*)/m.exec(source)?.[1], signals, funcs, exports, ...(arrays.size ? { arrays } : {}) };
 }
 
 /** Signal parameters written `name: Type` as a C# parameter list (Godot's int and float are long and double in C#). */
@@ -212,6 +219,84 @@ function finish(root: string, full: string, resPath: string, planned: Planned, w
   journal.write(full, text);
   const id = journal.commit();
   return { ...plan, written: true, ...(id ? { journal: id } : {}), review: { before, after: errors() } };
+}
+
+/**
+ * Where scripts name a node: node paths and strings, and lines findUsages calls a reference because they name a class
+ * of that name first (`@onready var sprite: Sprite2D = $Sprite2D`), when they also hold $Name, %Name or a path string.
+ */
+function nodeUsages(root: string, name: string): Usage[] {
+  const n = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const path = new RegExp(`[$%]"?(?:[\\w./]*/)?${n}(?![\\w])|["'](?:[^"'\\n]*/)?${n}(?:/[^"'\\n]*)?["']`);
+  const lines = new Map<string, string[]>();
+  const lineOf = (u: Usage): string => {
+    if (u.file.includes("::")) return u.text;
+    if (!lines.has(u.file)) {
+      try {
+        lines.set(u.file, readFileSync(fromResPath(root, u.file), "utf8").split("\n"));
+      } catch {
+        lines.set(u.file, []);
+      }
+    }
+    return lines.get(u.file)?.[u.line - 1] ?? u.text;
+  };
+  return findUsages(root, name).usages.filter((u) => u.kind === "node path" || u.kind === "string" || (u.kind === "reference" && path.test(lineOf(u))));
+}
+
+/** The Godot class an exported node property takes, and whether it is an Array of them; undefined for any other export. */
+function nodeExportOf(api: GodotApi, root: string, type: string | undefined, element: string | undefined): { cls: string; array: boolean } | undefined {
+  const nativeOf = (name: string | undefined): string | undefined => {
+    let at = name;
+    let scripts: { className?: string; extends?: string; path: string }[] | undefined;
+    for (let depth = 0; at && depth < 8; depth++) {
+      if (api.getClass(at)?.name === at) return at;
+      try {
+        scripts ??= loadProject(root).map.scripts;
+      } catch {
+        return undefined;
+      }
+      const wanted = at.replace(/^"|"$/g, "");
+      at = scripts.find((s) => s.className === wanted || s.path === wanted)?.extends;
+    }
+    return undefined;
+  };
+  const isNode = (cls: string | undefined) => cls !== undefined && api.inheritsFrom(cls, "Node");
+  const one = nativeOf(type);
+  if (isNode(one)) return { cls: one!, array: false };
+  const each = type === "Array" ? nativeOf(element) : undefined;
+  return isNode(each) ? { cls: each!, array: true } : undefined;
+}
+
+/** A node path as Godot saves an exported node: NodePath("..."), or an Array of them. Takes a bare path, a string or NodePath(...). */
+function nodeExportValue(label: string, raw: string, ref: { cls: string; array: boolean }): string {
+  if (raw === "null" && !ref.array) return "null";
+  const one = (item: Variant | string): string => {
+    const path = typeof item === "string" ? item : isCall(item, "NodePath") && typeof item.args[0] === "string" ? item.args[0] : undefined;
+    if (path === undefined || path.trim() === "") throw new SceneError(`${label} takes ${ref.array ? `an Array of ${ref.cls} nodes: give node paths ([NodePath("../A"), "B"] or ../A, B)` : `a ${ref.cls} node: give its path from this node (../Floor, or NodePath("../Floor"))`}`);
+    return `NodePath(${formatVariant(path.trim())})`;
+  };
+  const parsed = tryParse(raw);
+  if (!ref.array) return one(parsed !== undefined && (typeof parsed === "string" || isCall(parsed, "NodePath")) ? parsed : raw);
+  const items = Array.isArray(parsed) ? parsed : raw.split(",").map((p) => p.trim()).filter(Boolean);
+  return `[${items.map(one).join(", ")}]`;
+}
+
+/** The paths an exported node value names. */
+const nodeExportTargets = (value: string): string[] => [...value.matchAll(/NodePath\("((?:[^"\\]|\\.)*)"\)/g)].map((m) => m[1] ?? "");
+
+/** A NodePath read from the node at `holder` (both relative to the scene root), or undefined when it leaves the scene. */
+function resolveFrom(holder: string, raw: string): string | undefined {
+  const path = raw.split(":")[0] ?? "";
+  if (path === "" || path.startsWith("/") || path.includes("%")) return undefined;
+  const out = holder === "." ? [] : holder.split("/");
+  for (const part of path.split("/")) {
+    if (part === "." || part === "") continue;
+    if (part === "..") {
+      if (!out.length) return undefined;
+      out.pop();
+    } else out.push(part);
+  }
+  return out.join("/") || ".";
 }
 
 /** The Godot class a new node gets, checked against the reference. */
@@ -307,8 +392,12 @@ function planBatch(ctx: { root: string; resPath: string }, original: string, edi
       const parent = item.parent.replace(/^\.\//, "") || ".";
       const path = joinPath(parent, item.name.trim());
       step({ op: "add_node", parent, name: item.name, ...(item.type ? { type: item.type } : {}), ...(item.instance ? { instance: item.instance } : {}), ...(edit.makeEditable ? { makeEditable: true } : {}) });
-      for (const [property, value] of Object.entries(item.props ?? {})) step({ op: "set", node: path, property, value: String(value) });
+      // As Godot writes a node: its class's properties, then the script, then what the script exports (set after it).
+      const exported = item.script ? scriptFacts(ctx.root, item.script.trim())?.exports : undefined;
+      const props = Object.entries(item.props ?? {});
+      for (const [property, value] of props) if (!exported?.has(property.trim())) step({ op: "set", node: path, property, value: String(value) });
       if (item.script) step({ op: "attach_script", node: path, script: item.script });
+      for (const [property, value] of props) if (exported?.has(property.trim())) step({ op: "set", node: path, property, value: String(value) });
       names.push(path);
     } catch (error) {
       if (!(error instanceof SceneError)) throw error;
@@ -415,6 +504,18 @@ function planEdit(ctx: { root: string; resPath: string }, original: string, edit
     return { start: at, count: 0, added: paths.flatMap((p) => ["", `[editable path="${p}"]`]), tail: true };
   };
 
+  /** Children a node only has through the scene it instances (through inherited scenes too). */
+  const inheritedNames = (node: SceneNode): string[] => {
+    const names: string[] = [];
+    let path = extPath(node.instanceRef);
+    for (let depth = 0; path && depth < 8 && existsSync(fromResPath(root, path)); depth++) {
+      const sub = readResourceAt(root, path);
+      for (const n of sub.nodes) if (n.path !== "." && !n.path.includes("/")) names.push(n.name);
+      path = sub.extResources.find((e) => e.id === sub.nodes[0]?.instanceRef)?.path;
+    }
+    return names;
+  };
+
   let summary = "";
   let structured: StructureResult | undefined;
   /** [editable] entries a structure change needs at the end of the file. */
@@ -427,6 +528,8 @@ function planEdit(ctx: { root: string; resPath: string }, original: string, edit
       const parentPath = parent.path;
       const siblingParent = (n: SceneNode) => (n.path === "." ? undefined : n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : ".");
       if (scene.nodes.some((n) => siblingParent(n) === parentPath && n.name === name)) throw new SceneError(`${parentPath} already has a child called ${name}`);
+      // Godot renames a node that clashes with a child of the instanced scene in the editor, and keeps two of one name in a game.
+      if (inheritedNames(parent).includes(name)) throw new SceneError(`${parentPath} already has a child called ${name} (from the scene it instances); pick another name`);
       if (!edit.type === !edit.instance) throw new SceneError(`give a type (Sprite2D) or an instance (res://enemy.tscn), not both`);
       let header: string;
       const parentAttr = parentPath === "." ? "." : parentPath;
@@ -471,7 +574,7 @@ function planEdit(ctx: { root: string; resPath: string }, original: string, edit
         }
       }
       for (const b of removed) removeBlock(b);
-      const uses = findUsages(root, node.name).usages.filter((u) => u.kind === "node path" || u.kind === "string");
+      const uses = nodeUsages(root, node.name);
       if (uses.length) warnings.push(`scripts still name "${node.name}" in ${uses.length} place${uses.length === 1 ? "" : "s"} (${uses.slice(0, 3).map((u) => `${u.file}:${u.line}`).join(", ")}); see godotwright usages ${node.name}`);
       summary = `remove ${node.path}${gone.length > 1 ? ` and ${gone.length - 1} child node${gone.length > 2 ? "s" : ""}` : ""}`;
       break;
@@ -510,7 +613,27 @@ function planEdit(ctx: { root: string; resPath: string }, original: string, edit
       let value: string;
       const raw = edit.value.trim();
       const isResource = type !== undefined && api.getClass(type) !== undefined && api.inheritsFrom(type, "Resource");
-      if (isResource && raw.startsWith("res://")) {
+      // An exported node (`@export var target: Node2D`, or an Array of them) is saved as a NodePath that the header's
+      // node_paths names; without it Godot sets a NodePath on a Node variable, which fails, and the export stays null.
+      const nodeExport = script?.exports.has(property) ? nodeExportOf(api, root, type, script.arrays?.get(property)) : undefined;
+      if (nodeExport) {
+        value = nodeExportValue(`${node.path}.${property}`, raw, nodeExport);
+        const header = lines[node.line - 1] ?? "";
+        const listed = /PackedStringArray\((.*)\)$/.exec(headerAttrText(header, "node_paths") ?? "")?.[1];
+        const names = listed ? [...listed.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1] ?? "") : [];
+        const next = value === "null" ? names.filter((n) => n !== property) : names.includes(property) ? names : [...names, property];
+        const updated = withHeaderAttr(header, "node_paths", next.length ? `PackedStringArray(${next.map((n) => JSON.stringify(n)).join(", ")})` : undefined, BEFORE_NODE_PATHS);
+        if (updated === undefined) throw new SceneError(`the [node] header at line ${node.line} of ${resPath} runs over several lines; put it on one line (the editor writes it so) and try again`);
+        if (updated !== header) splices.push({ start: node.line - 1, count: 1, added: [updated] });
+        for (const target of value === "null" ? [] : nodeExportTargets(value)) {
+          const found = resolveFrom(node.path, target);
+          const hit = found === undefined ? undefined : scene.nodes.find((n) => n.path === found);
+          const cls = hit ? classOf(hit) : undefined;
+          if (found !== undefined && !hit && !scene.nodes.some((n) => n.instanceRef && found.startsWith(`${n.path === "." ? "" : `${n.path}/`}`)))
+            warnings.push(`${target} from ${node.path} is no node of ${resPath}; Godot leaves ${property} null when the path finds nothing`);
+          else if (cls && api.getClass(cls) && !api.inheritsFrom(cls, nodeExport.cls)) warnings.push(`${hit!.path} is a ${cls}, not a ${nodeExport.cls}; Godot cannot assign it to ${property}`);
+        }
+      } else if (isResource && raw.startsWith("res://")) {
         const fileType = resourceType(root, raw, type);
         if (type && api.getClass(fileType) && !api.inheritsFrom(fileType, type)) throw new SceneError(`${property} takes a ${type}; ${raw} is a ${fileType}`);
         value = `ExtResource("${extFor(raw, type)}")`;
@@ -518,6 +641,10 @@ function planEdit(ctx: { root: string; resPath: string }, original: string, edit
       else if (isResource && !/^(ExtResource|SubResource)\(/.test(raw)) throw new SceneError(`${property} takes a ${type}: give a res:// file or null`);
       else value = typedValue(`${node.path}.${property}`, raw, isResource ? undefined : type, (m) => new SceneError(m), enumValues);
       if (defaultText !== undefined && defaultText === value) warnings.push(`${value} is Godot's default for ${property}; the editor drops default values when it saves`);
+      if (property === "unique_name_in_owner" && value === "true") {
+        const holder = scene.nodes.find((n) => n !== node && n.uniqueName && n.name === node.name && n.path !== "." && (n.type !== undefined || n.instanceRef !== undefined));
+        if (holder) throw new SceneError(`%${node.name} is already the unique name of ${holder.path}; two nodes with one unique name in a scene is an error in Godot, so rename one of them first`);
+      }
       setProp(blockAt(node.line), property, value);
       summary = `set ${node.path}.${property} = ${value}`;
       break;
@@ -611,24 +738,13 @@ function planEdit(ctx: { root: string; resPath: string }, original: string, edit
     case "move_node":
     case "duplicate_node":
     case "set_groups": {
-      /** Children a node only has through the scene it instances (through inherited scenes too). */
-      const inheritedNames = (node: SceneNode): string[] => {
-        const names: string[] = [];
-        let path = extPath(node.instanceRef);
-        for (let depth = 0; path && depth < 8 && existsSync(fromResPath(root, path)); depth++) {
-          const sub = readResourceAt(root, path);
-          for (const n of sub.nodes) if (n.path !== "." && !n.path.includes("/")) names.push(n.name);
-          path = sub.extResources.find((e) => e.id === sub.nodes[0]?.instanceRef)?.path;
-        }
-        return names;
-      };
       structured = structureEdit({ lines, blocks, scene, file: resPath, findNode, inheritedNames, fail: (m) => new SceneError(m) }, edit);
       summary = structured.summary;
       warnings.push(...structured.warnings);
       const scripts = structured.scripts;
       if (scripts) {
         // Scripts are reported, not changed: a path in code may be built from parts, or mean another scene's node.
-        const uses = findUsages(root, scripts.name).usages.filter((u) => (u.kind === "node path" || u.kind === "string") && u.file !== resPath);
+        const uses = nodeUsages(root, scripts.name).filter((u) => u.file !== resPath);
         const where = `${uses.slice(0, 3).map((u) => `${u.file}:${u.line}`).join(", ")}${uses.length > 3 ? ", ..." : ""}`;
         if (uses.length)
           warnings.push(
