@@ -16,9 +16,74 @@ import { ScaffoldError, cleanResPath } from "./error.js";
 
 const SETTING = "internationalization/locale/translations";
 
+/** The script codes Godot knows (core/string/locales.h script_list); another four-letter part is dropped. */
+const SCRIPTS = new Set(
+  (
+    "Adlm Afak Aghb Ahom Arab Armi Armn Avst Bali Bamu Bass Batk Beng Bhks Blis Bopo Brah Brai Bugi Buhd " +
+    "Cakm Cans Cari Cham Cher Chrs Cirt Copt Cpmn Cprt Cyrl Deva Diak Dogr Dsrt Dupl Egyd Egyh Egyp Elba " +
+    "Elym Ethi Geok Geor Glag Gong Gonm Goth Gran Grek Gujr Guru Hang Hani Hano Hans Hant Hatr Hebr Hira " +
+    "Hluw Hmng Hmnp Hung Inds Ital Java Jurc Kali Kana Kawi Khar Khmr Khoj Kitl Kits Knda Kpel Kthi Lana " +
+    "Laoo Latn Leke Lepc Limb Lina Linb Lisu Loma Lyci Lydi Mahj Maka Mand Mani Marc Maya Medf Mend Merc " +
+    "Mero Mlym Modi Mong Moon Mroo Mtei Mult Mymr Nagm Nand Narb Nbat Newa Nkdb Nkgb Nkoo Nshu Ogam Olck " +
+    "Orkh Orya Osge Osma Ougr Palm Pauc Pcun Pelm Perm Phag Phli Phlp Phlv Phnx Piqd Plrd Prti Psin Ranj " +
+    "Rjng Rohg Roro Runr Samr Sara Sarb Saur Sgnw Shaw Shrd Shui Sidd Sind Sinh Sogd Sogo Sora Soyo Sund " +
+    "Sylo Syrc Tagb Takr Tale Talu Taml Tang Tavt Telu Teng Tfng Tglg Thaa Thai Tibt Tirh Tnsa Toto Ugar " +
+    "Vaii Visp Vith Wara Wcho Wole Xpeo Xsux Yezi Yiii Zanb"
+  ).split(" "),
+);
+/** Godot's renames of old or non-ISO language codes and country codes (locale_renames, country_renames). */
+const LANGUAGE_RENAMES = new Map([["in", "id"], ["iw", "he"], ["no", "nb"], ["C", "en"]]);
+const COUNTRY_RENAMES = new Map([["BU", "MM"], ["KV", "XK"], ["TP", "TL"], ["UK", "GB"]]);
+/** Regional variants Godot knows, with their language (locale_variants). */
+const VARIANTS = new Map([["valencia", "ca"], ["iqtelif", "tt"], ["saaho", "aa"], ["tradnl", "es"]]);
+/** Script names Godot reads after an `@` (sr@latin). */
+const SCRIPT_NAMES = new Map([["cyrillic", "Cyrl"], ["latin", "Latn"], ["devanagari", "Deva"]]);
+
+/**
+ * A locale as Godot's TranslationServer.standardize_locale makes it (Locale::Locale without add_defaults, Godot 4.7.2):
+ * `-` becomes `_`, a script is kept when it is four letters in title case that Godot knows, a country when it is two
+ * capitals, a variant only when Godot knows it for that language, and the language as written. "pt-BR" is "pt_BR",
+ * "zh-Hans-CN" "zh_Hans_CN", "en_us" "en" (a lower-case country is no country), "sr@latin" "sr_Latn". The importer of a
+ * translation CSV names each .translation after this; an empty result is a column it leaves out.
+ */
+export function standardizeLocale(locale: string): string {
+  const univ = locale.replaceAll("-", "_");
+  const [main = "", extra = ""] = univ.split("@");
+  const parts = main.split("_");
+  let language = parts[0] ?? "";
+  let script = "";
+  let country = "";
+  let variant = "";
+  const isCountry = (p: string | undefined) => p !== undefined && /^[A-Z]{2}$/.test(p);
+  const knownVariant = (p: string | undefined) => p !== undefined && VARIANTS.get(p.toLowerCase()) === language;
+  if (parts.length >= 2) {
+    if (/^[A-Z][a-z]{3}$/.test(parts[1]!)) script = parts[1]!;
+    if (isCountry(parts[1])) country = parts[1]!;
+  }
+  if (parts.length >= 3) {
+    if (isCountry(parts[2])) country = parts[2]!;
+    else if (knownVariant(parts[2])) variant = parts[2]!.toLowerCase();
+  }
+  if (parts.length >= 4 && knownVariant(parts[3])) variant = parts[3]!.toLowerCase();
+  for (const e of extra.split(";")) {
+    const lower = e.toLowerCase();
+    const named = SCRIPT_NAMES.get(lower);
+    if (named) {
+      script = named;
+      break;
+    }
+    if (knownVariant(e)) variant = lower;
+  }
+  language = LANGUAGE_RENAMES.get(language) ?? language;
+  country = COUNTRY_RENAMES.get(country) ?? country;
+  if (!SCRIPTS.has(script)) script = "";
+  return [language, script, country, variant].filter((p, i) => i === 0 || p).join("_");
+}
+
 export interface CsvTable {
   /** The header of the key column (often "keys"). */
   keyHeader: string;
+  /** The locales Godot makes a .translation for, standardized as Godot does it (a "pt-BR" column is pt_BR). */
   locales: string[];
   /** Key to its text per locale, in file order. */
   rows: { key: string; line: number; cells: Record<string, string> }[];
@@ -82,22 +147,29 @@ export function parseCsv(text: string, delimiter = ","): { fields: string[]; lin
 export function readTranslationCsv(text: string, delimiter = ","): CsvTable {
   const records = parseCsv(text, delimiter);
   const header = records[0]?.fields ?? [];
-  // Columns whose header is empty or starts with _ are comments; ?context and ?plural are not locales either.
-  const columns = header.map((h, i) => ({ name: h.trim(), i })).slice(1).filter((c) => c.name && !/^[_?]/.test(c.name));
+  // As Godot's CSV importer reads the header: a column whose header starts with _ is a comment, ?context and ?plural
+  // are no locales, and the rest is standardized; one that standardizes to nothing (an empty header) is left out.
+  const columns: { locale: string; i: number }[] = [];
+  header.forEach((h, i) => {
+    if (i === 0 || h.startsWith("_") || /^\?(context|plural)$/i.test(h)) return;
+    const locale = standardizeLocale(h);
+    if (locale) columns.push({ locale, i });
+  });
   const rows: CsvTable["rows"] = [];
   const seen = new Set<string>();
   const duplicates = new Set<string>();
   for (const record of records.slice(1)) {
     const key = record.fields[0] ?? "";
-    // Godot skips rows without a key.
-    if (!key) continue;
+    // Godot skips rows without a key; a ?pluralrule row holds plural rules, not a message.
+    if (!key || key.toLowerCase() === "?pluralrule") continue;
     if (seen.has(key)) duplicates.add(key);
     seen.add(key);
+    // Two columns of one locale write the same .translation, the later one last.
     const cells: Record<string, string> = {};
-    for (const c of columns) cells[c.name] = record.fields[c.i] ?? "";
+    for (const c of columns) cells[c.locale] = record.fields[c.i] ?? "";
     rows.push({ key, line: record.line, cells });
   }
-  return { keyHeader: (header[0] ?? "").trim(), locales: columns.map((c) => c.name), rows, duplicates: [...duplicates] };
+  return { keyHeader: (header[0] ?? "").trim(), locales: [...new Set(columns.map((c) => c.locale))], rows, duplicates: [...duplicates] };
 }
 
 /** The delimiter a CSV's .import asks for (0 comma, 1 semicolon, 2 tab); comma without one. */

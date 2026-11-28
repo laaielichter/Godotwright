@@ -7,9 +7,9 @@ import { GODOT_TARGET } from "../version.js";
 import { ScaffoldError } from "./error.js";
 
 /**
- * A new Godot 4.7 project as files: project.godot in the shape the project manager writes, a main scene with a typed
- * root and its script, an icon, and the git files. Nothing here needs Godot; Godot fills in `.godot/` and the
- * `.import` and `.uid` files it wants on its first import.
+ * A new Godot 4.7 project as files: project.godot with the settings Godot's project manager writes, a main scene with a
+ * typed root and its script, an icon, the .editorconfig and the git files. Nothing here needs Godot; Godot fills in
+ * `.godot/` and the `.import` and `.uid` files it wants on its first import.
  */
 
 export type ProjectKind = "2d" | "3d" | "ui";
@@ -107,12 +107,19 @@ export function projectGodotText(name: string, renderer: RenderingMethod, mainSc
     `config/features=PackedStringArray(${[GODOT_TARGET, ...(assemblyName ? ["C#"] : []), RENDERER_FEATURES[renderer]].map((f) => JSON.stringify(f)).join(", ")})`,
     'config/icon="res://icon.svg"',
   ];
-  // Forward+ is Godot's default, so the project manager writes no [rendering] section for it. For Compatibility it
-  // also sets the override for mobile devices, whose default would otherwise be the Mobile renderer.
-  // Sections in the order Godot saves them: [dotnet] before [rendering].
+  // What the project manager of Godot GODOT_ENGINE_VERSION (4.7.2) adds to every new project, none of them Godot's
+  // default (editor_node.cpp get_initial_settings, merged in project_dialog.cpp ok_pressed): the window stretches,
+  // Jolt Physics, and Direct3D 12 on Windows. Sections in the order Godot saves them (by name), keys in the order
+  // Godot registers the settings.
+  out.push("", "[display]", "", 'window/stretch/mode="canvas_items"', 'window/stretch/aspect="expand"');
   if (assemblyName) out.push("", "[dotnet]", "", `project/assembly_name=${JSON.stringify(assemblyName)}`);
+  out.push("", "[physics]", "", '3d/physics_engine="Jolt Physics"');
+  out.push("", "[rendering]", "", 'rendering_device/driver.windows="d3d12"');
+  // The project manager writes the rendering method too; Forward+ is the default, so the editor drops that line the
+  // first time it saves the project (when it opens it), and it is left out here. Compatibility also sets the method
+  // for mobile devices, whose default would otherwise be the Mobile renderer.
   if (renderer !== "forward_plus") {
-    out.push("", "[rendering]", "", `renderer/rendering_method=${JSON.stringify(renderer)}`);
+    out.push(`renderer/rendering_method=${JSON.stringify(renderer)}`);
     if (renderer === "gl_compatibility") out.push('renderer/rendering_method.mobile="gl_compatibility"');
   }
   return `${out.join("\n")}\n`;
@@ -265,9 +272,10 @@ export function newProject(dir: string, options: NewProjectOptions = {}): NewPro
     // The assembly has the project's name, and the two files are named after it (Godot does the same).
     if (/[<>:"/\\|?*\x00-\x1f]/.test(name)) throw new ScaffoldError(`a C# project names its .csproj and .sln after the project, and "${name}" has characters a file name cannot hold; give a name without < > : " / \\ | ? *`);
     files.push([`${name}.csproj`, csprojText(name)], [`${name}.sln`, slnText(name, `${name}.csproj`, randomUUID().toUpperCase())]);
-    // Godot's C# templates indent with tabs; without this, `dotnet format` (and godot_format) turns them into spaces.
-    files.push([".editorconfig", "root = true\n\n[*]\ncharset = utf-8\n\n[*.cs]\nindent_style = tab\n"]);
   }
+  // The .editorconfig Godot's project manager writes (UTF-8 for external editors). In a C# project Godot's C#
+  // templates indent with tabs; without the [*.cs] lines `dotnet format` (and godot_format) turns them into spaces.
+  files.push([".editorconfig", `root = true\n\n[*]\ncharset = utf-8\n${options.dotnet ? "\n[*.cs]\nindent_style = tab\n" : ""}`]);
 
   for (const [rel] of files) assertWritable(join(root, rel));
   mkdirSync(root, { recursive: true });
