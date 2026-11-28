@@ -57,7 +57,58 @@ const AT = /^at:\s*(\(null\)|.*?)\s*\((.*):(\d+)\)\s*$/;
 const SHADER_ECHO = /^--(?:Main Shader|res:\/\/.*)--$|^E?\s*\d+\s*(?:\||->)/;
 const FRAME = /^\[\d+\]\s*(.*?)\s*\((.+):(\d+)\)\s*$/;
 const RES_LINE = /(res:\/\/[^\s'"()]+?):(\d+)\b/;
-const RES_PATH = /(res:\/\/[^\s'"()]+[^\s'"().,:;])/;
+
+/**
+ * Messages that start or end with a file and line Godot prints without quotes (resource_format_text.cpp:
+ * "%s:%d - Parse Error: %s." and "Parse Error: %s. [Resource file %s:%d]"). A path may hold spaces, so it runs up to
+ * what Godot prints after it. The whole match is taken out of the message.
+ */
+const LINE_FORMS = [/^(res:\/\/.+?):(\d+) - /, / ?\[Resource file (res:\/\/.+?):(\d+)\]/];
+
+/** Messages with a path Godot prints without quotes (resource_loader.cpp, resource_format_text.cpp), each up to what follows it. */
+const UNQUOTED_PATHS = [
+  /^(res:\/\/.+?):\d+ - /g,
+  /\[Resource file (res:\/\/.+?):\d+\]/g,
+  /Failed loading resource: (res:\/\/.+?)\.(?=\s|$)/g,
+  /(?:Resource file not found|No loader found for resource): (res:\/\/.+?) \(expected type/g,
+  /referenced non-existent resource at: (res:\/\/.+?)\.?$/g,
+];
+/** A path in quotes, as most messages print it: everything up to the closing quote. */
+const QUOTED_PATH = /(["'])(res:\/\/[^"'\n]*?)\1/g;
+/** Any other res:// path: up to a space, a quote or a bracket, without the punctuation after it. */
+const BARE_PATH = /res:\/\/[^\s'"()]+[^\s'"().,:;]/g;
+
+/**
+ * The res:// paths a Godot message names, in the order it names them. Godot allows spaces in file and folder names
+ * and prints many paths without quotes, so the forms it uses are matched first; a path in no known form ends at the
+ * first space.
+ */
+export function mentionedPaths(message: string): string[] {
+  const found: { at: number; path: string }[] = [];
+  let text = message;
+  const take = (re: RegExp, group: number) => {
+    for (const m of text.matchAll(re)) {
+      const path = m[group]!;
+      found.push({ at: m.index + m[0].indexOf(path), path });
+    }
+    // Blank out what was taken, at the same length, so the later patterns neither see it again nor shift.
+    text = text.replace(re, (whole) => " ".repeat(whole.length));
+  };
+  for (const re of UNQUOTED_PATHS) take(re, 1);
+  take(QUOTED_PATH, 2);
+  take(BARE_PATH, 0);
+  return found.sort((a, b) => a.at - b.at).map((f) => f.path);
+}
+
+/** The file and line at the start or end of a message, and the message without them. */
+function lineInMessage(message: string): { file: string; line: number; message: string } | undefined {
+  for (const re of LINE_FORMS) {
+    const m = re.exec(message);
+    if (m) return { file: m[1]!, line: Number(m[2]), message: message.replace(m[0], "").trim() };
+  }
+  const m = RES_LINE.exec(message);
+  return m ? { file: m[1]!, line: Number(m[2]), message: message.replace(`${m[0]} - `, "").replace(m[0], "").trim() } : undefined;
+}
 
 interface Pending {
   diag: Diagnostic;
@@ -113,19 +164,19 @@ export function parseGodotLog(text: string, source = "engine"): Diagnostic[] {
       flush();
       const message = head[0].exec(line)![1]!.trim();
       const diag: Diagnostic = { severity: head[1], message, source: head[2] === "script" || head[2] === "shader" ? head[2] : source };
-      const inMessage = RES_LINE.exec(message);
+      const inMessage = lineInMessage(message);
       if (inMessage) {
-        diag.file = inMessage[1];
-        diag.line = Number(inMessage[2]);
-        diag.message = message.replace(`${inMessage[0]} - `, "").replace(inMessage[0], "").trim() || message;
+        diag.file = inMessage.file;
+        diag.line = inMessage.line;
+        diag.message = inMessage.message || message;
       } else {
         // Inside a checker block the file being loaded is the one to fix.
-        const path = RES_PATH.exec(message);
-        if (path && !current) diag.file = path[1];
+        const path = mentionedPaths(message)[0];
+        if (path && !current) diag.file = path;
       }
       const rule = RULE_OF.find(([re]) => re.test(message))?.[1];
       if (rule) diag.rule = rule;
-      pending = { diag, hasProjectLocation: inMessage !== null };
+      pending = { diag, hasProjectLocation: inMessage !== undefined };
       continue;
     }
 

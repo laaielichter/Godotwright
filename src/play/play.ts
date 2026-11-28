@@ -1,13 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { runOutput } from "../check/check.js";
+import { EXIT_LEAK, runOutput } from "../check/check.js";
 import { findGodot, runGodot } from "../check/godot.js";
 import { parseExitLeaks, type ExitLeaks } from "../check/exit-leaks.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
+import { IGNORE_WARNINGS } from "../check/script-warnings.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { parseResourceText } from "../godot/scene.js";
 import { isObject, parseVariant } from "../godot/variant.js";
 import { fromResPath } from "../project/files.js";
+import { resolveScenePath } from "../project/scene-path.js";
 import { projectRootOf } from "../scan/scan.js";
 import { screen } from "../screenshot/screenshot.js";
 import { inputEventText } from "../settings/edit.js";
@@ -350,6 +352,8 @@ export function playScript(scene: string, steps: InputStep[], watch: string[], f
   const cycles = extra.cycles;
   return `extends SceneTree
 # Written by godotwright play; removed after the run.
+# Godot compiles this script with the project's warning settings, and one set to error would stop the run.
+${IGNORE_WARNINGS}
 
 const WATCH: Array = [${watchList.join(", ")}]
 const INPUT_FRAMES: Array = [${inputFrames.join(", ")}]
@@ -477,11 +481,14 @@ func _sample() -> void:
 	print("${MARK} ", JSON.stringify([_frame, values]))
 
 
-## The until condition: as numbers when both sides are numbers, else as the text var_to_str() gives.
+## The until condition: as numbers when both sides are numbers, else as text: a String or StringName as its own text
+## (var_to_str() puts it in quotes, the condition does not), anything else as var_to_str() writes it.
 func _holds() -> bool:
 	if _node(UNTIL[0]) == null:
 		return false
-	var actual := var_to_str(_value(UNTIL[0], UNTIL[1]))
+	var raw: Variant = _value(UNTIL[0], UNTIL[1])
+	var printed := var_to_str(raw)
+	var actual: String = str(raw) if raw is String or raw is StringName else printed
 	var expected: String = UNTIL[3]
 	if actual.is_valid_float() and expected.is_valid_float():
 		var a := actual.to_float()
@@ -494,8 +501,8 @@ func _holds() -> bool:
 			">": return a > b
 			"<": return a < b
 	match UNTIL[2]:
-		"==": return actual == expected
-		"!=": return actual != expected
+		"==": return actual == expected or printed == expected
+		"!=": return actual != expected and printed != expected
 	return false
 
 
@@ -545,8 +552,10 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
   const root = projectRootOf(path);
   const settingsText = existsSync(join(root, "project.godot")) ? readFileSync(join(root, "project.godot"), "utf8") : "";
   const settings = parseProjectSettings(settingsText);
-  const scene = options.scene ? (options.scene.startsWith("res://") ? options.scene : `res://${options.scene.replace(/^\/+/, "")}`) : settings.mainScene;
-  if (!scene) throw new PlayError("no scene: pass --scene res://..., or set a main scene (application/run/main_scene)");
+  const named = options.scene || settings.mainScene;
+  if (!named) throw new PlayError("no scene: pass --scene res://..., or set a main scene (application/run/main_scene)");
+  const scene = resolveScenePath(root, named);
+  if (!scene) throw new PlayError(`${named}: no file in the project has this uid`);
   if (!existsSync(fromResPath(root, scene))) throw new PlayError(`${scene} does not exist in the project`);
   const frames = options.frames ?? 120;
   const every = options.every ?? 10;
@@ -641,7 +650,10 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       } else if (!line.startsWith(`${MARK}_DONE`) && !line.startsWith(`${MARK}_PROGRESS `)) rest.push(line);
     }
     for (const m of result.stderr.matchAll(new RegExp(`${MARK}_NOSIGNAL (\\S+)`, "g"))) warnings.push(`${m[1]} is not a signal of a node in the scene, so it was not recorded`);
-    const diagnostics = parseGodotLog(options.verbose ? runErr : result.stderr, "play").filter((d) => (d.file !== `res://${PLAY_DIR}/play.gd` || d.severity === "error") && !(captures.length && /V-Sync|ALSA|audio/i.test(d.message)));
+    const diagnostics = parseGodotLog(options.verbose ? runErr : result.stderr, "play")
+      .filter((d) => (d.file !== `res://${PLAY_DIR}/play.gd` || d.severity === "error") && !(captures.length && /V-Sync|ALSA|audio/i.test(d.message)))
+      // What Godot reports as leaked when it exits, after the last frame, is not an error of the run (as in godot_check).
+      .map((d) => (EXIT_LEAK.test(d.message) ? { ...d, severity: "warning" as const, message: `at exit: ${d.message}` } : d));
     const loadFailed = result.stderr.includes(`${MARK}_FAILED`);
     if (loadFailed) diagnostics.push({ severity: "error", message: `could not load ${scene}`, source: "play" });
     return {

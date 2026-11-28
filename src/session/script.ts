@@ -1,3 +1,5 @@
+import { IGNORE_WARNINGS } from "../check/script-warnings.js";
+
 /**
  * The SceneTree script a game session runs: it loads the scene, keeps the tree paused, and answers JSON lines on a
  * loopback TCP port. Time only moves when a `step` asks for it, so what the agent sees is the same every time.
@@ -7,6 +9,8 @@ export const SESSION_MARK = "GODOTWRIGHT_SESSION";
 export function sessionScript(): string {
   return `extends SceneTree
 # Written by godotwright session; removed when the session stops.
+# Godot compiles this script with the project's warning settings, and one set to error would stop the session.
+${IGNORE_WARNINGS}
 
 var _server := TCPServer.new()
 var _peer: StreamPeerTCP
@@ -345,11 +349,14 @@ func _values(watch: Array) -> Dictionary:
 	return out
 
 
-## The until condition [node, prop, op, value]: as numbers when both sides are numbers, else as text.
+## The until condition [node, prop, op, value]: as numbers when both sides are numbers, else as text: a String or
+## StringName as its own text (var_to_str() puts it in quotes, the condition does not), anything else as var_to_str() writes it.
 func _holds(c: Array) -> bool:
 	if _node(c[0]) == null:
 		return false
-	var actual := var_to_str(_value(c[0], c[1]))
+	var raw: Variant = _value(c[0], c[1])
+	var printed := var_to_str(raw)
+	var actual: String = str(raw) if raw is String or raw is StringName else printed
 	var expected: String = c[3]
 	if actual.is_valid_float() and expected.is_valid_float():
 		var a := actual.to_float()
@@ -362,8 +369,8 @@ func _holds(c: Array) -> bool:
 			">": return a > b
 			"<": return a < b
 	match c[2]:
-		"==": return actual == expected
-		"!=": return actual != expected
+		"==": return actual == expected or printed == expected
+		"!=": return actual != expected and printed != expected
 	return false
 
 

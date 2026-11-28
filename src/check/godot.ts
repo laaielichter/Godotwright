@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, delimiter, join, resolve as resolvePath } from "node:path";
+import { cleanupOnEnd } from "./process-end.js";
 import { CancelledError, ProgressParser, currentRun, phaseOf, throttle } from "./progress.js";
 
 export class GodotNotFoundError extends Error {
@@ -35,9 +36,18 @@ function pathDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
   return (env["PATH"] ?? env["Path"] ?? "").split(platform === "win32" ? ";" : delimiter).filter(Boolean);
 }
 
+/**
+ * The names tried for a command on Windows. A .cmd or .bat launcher is not one of them: Node starts a batch file only
+ * through a shell (spawn without one fails with EINVAL), and Godotwright never starts Godot through a shell.
+ */
+const WINDOWS_EXTS = [".exe", ""];
+
+/** A Windows batch file, which runGodot cannot start. */
+const BATCH = /\.(?:cmd|bat)$/i;
+
 /** The first executable with a bare command name (no folder part) on PATH, as the shell would find it. */
 function onPath(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  const exts = platform === "win32" ? [".exe", ".cmd", ""] : [""];
+  const exts = platform === "win32" ? WINDOWS_EXTS : [""];
   for (const dir of pathDirs(env, platform)) {
     for (const ext of exts) {
       const path = join(dir, name + ext);
@@ -62,7 +72,7 @@ function newer(a: number[], b: number[]): boolean {
 
 /** The Godot binary in a folder: a plain name, else the newest Godot 4 download, also inside Godot* subfolders. */
 function godotIn(dir: string, platform: NodeJS.Platform, subfolders: boolean): string | undefined {
-  const exts = platform === "win32" ? [".exe", ".cmd", ""] : [""];
+  const exts = platform === "win32" ? WINDOWS_EXTS : [""];
   for (const name of NAMES) {
     for (const ext of exts) {
       const path = join(dir, name + ext);
@@ -127,6 +137,9 @@ export function findGodot(explicit?: string, env: NodeJS.ProcessEnv = process.en
       // A bare name such as "godot" is looked up on PATH; a path is checked where it points.
       const bare = !/[\\/]/.test(candidate);
       const found = bare ? onPath(candidate, env, platform) : isExecutable(candidate) ? candidate : undefined;
+      if (found && platform === "win32" && BATCH.test(found)) {
+        throw new Error(`${candidate} is a batch file, which Godotwright cannot start (Node runs .cmd and .bat files only through a shell): point it at the Godot .exe`);
+      }
       if (found) return resolvePath(found);
       throw new Error(`Godot binary not found or not executable: ${candidate}`);
     }
@@ -261,16 +274,17 @@ export function killTree(child: ChildProcess, group: boolean): void {
   child.kill("SIGKILL");
 }
 
-/** Godot process groups still running: stopped when this process exits, since they are not in our group. */
+/**
+ * Godot process groups still running. They are not in our group, so a signal that ends this process does not reach
+ * them: they are stopped when it exits or is ended by SIGINT, SIGTERM or SIGHUP.
+ */
 const groups = new Set<ChildProcess>();
-let exitHook = false;
+const armGroupCleanup = cleanupOnEnd(() => {
+  for (const c of groups) killTree(c, true);
+});
 function trackGroup(child: ChildProcess): void {
   groups.add(child);
-  if (exitHook) return;
-  exitHook = true;
-  process.once("exit", () => {
-    for (const c of groups) killTree(c, true);
-  });
+  armGroupCleanup();
 }
 
 /**

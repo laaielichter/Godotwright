@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { cleanup } from "./check.js";
 import { findGodot, godotVersion, runGodot } from "./godot.js";
 import { MARKER, parseGodotLog, type Diagnostic } from "./log.js";
+import { IGNORE_WARNINGS } from "./script-warnings.js";
 
 /**
  * Compiles shaders with real Godot, headless. Under --headless Godot's dummy renderer still runs the full shader
@@ -28,7 +29,10 @@ export interface ShaderCompileResult {
   timedOut: boolean;
 }
 
-const SCRIPT = `extends SceneTree
+/** The script that compiles the listed shaders (the manifest path is filled in per run). */
+export const SHADER_COMPILE_SCRIPT = `extends SceneTree
+# Godot compiles this script with the project's warning settings, and one set to error would stop the compile.
+${IGNORE_WARNINGS}
 
 const MARKER: String = "${MARKER}"
 
@@ -65,7 +69,7 @@ export async function compileShaders(root: string, shaders: ShaderToCompile[], o
   mkdirSync(dir, { recursive: true });
   try {
     writeFileSync(join(dir, "shaders.json"), JSON.stringify(shaders.map((s) => (s.code !== undefined ? { path: s.path, code: s.code } : { path: s.path }))));
-    writeFileSync(join(dir, "compile.gd"), SCRIPT.replace('const MARKER: String', `const MANIFEST: String = "${res}/shaders.json"\nconst MARKER: String`));
+    writeFileSync(join(dir, "compile.gd"), SHADER_COMPILE_SCRIPT.replace('const MARKER: String', `const MANIFEST: String = "${res}/shaders.json"\nconst MARKER: String`));
     const result = await runGodot(bin, ["--headless", "--path", root, "--script", `${res}/compile.gd`], { cwd: root, timeoutMs: options.timeoutMs ?? 5 * 60_000 });
     const done = new RegExp(`${MARKER}_DONE (\\d+)`).exec(result.stderr);
     const offsets = new Map(shaders.filter((s) => s.embedded).map((s) => [s.path, s.embedded! - 1]));

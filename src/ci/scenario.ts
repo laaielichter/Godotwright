@@ -85,11 +85,27 @@ export function parseExpectation(text: string): Expectation {
   return { watch, op, value: value.replace(/^"(.*)"$/, "$1"), ...(frame !== undefined ? { frame: Number(frame) } : {}), text: text.trim() };
 }
 
-/** Compares what the game reported with what the scenario expected: as numbers when both are numbers, else as text. */
+const ESCAPES: Record<string, string> = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+
+/**
+ * The text of a sampled String or StringName. Samples are what var_to_str() writes: a String in quotes ("HP 2", with \\
+ * and \" escaped), a StringName as &"Hero" (C escapes). A claim names the text itself, so that is what is compared.
+ * Any other value is returned as it is.
+ */
+export function variantText(value: string): string {
+  const m = /^&?"((?:[^"\\]|\\[\s\S])*)"$/.exec(value);
+  return m ? m[1]!.replace(/\\([\s\S])/g, (_, c: string) => ESCAPES[c] ?? c) : value;
+}
+
+/**
+ * Compares what the game reported with what the scenario expected: as numbers when both are numbers, else as text. A
+ * String or StringName counts as its text (see variantText); the value exactly as Godot printed it matches too.
+ */
 export function compare(actual: string, op: Op, expected: string): boolean {
-  const a = Number(actual);
+  const text = variantText(actual);
+  const a = Number(text);
   const b = Number(expected);
-  if (actual.trim() !== "" && expected.trim() !== "" && Number.isFinite(a) && Number.isFinite(b)) {
+  if (text.trim() !== "" && expected.trim() !== "" && Number.isFinite(a) && Number.isFinite(b)) {
     switch (op) {
       case "==": return Math.abs(a - b) < 1e-6;
       case "!=": return Math.abs(a - b) >= 1e-6;
@@ -99,8 +115,9 @@ export function compare(actual: string, op: Op, expected: string): boolean {
       case "<": return a < b;
     }
   }
-  if (op === "==") return actual === expected;
-  if (op === "!=") return actual !== expected;
+  const equal = text === expected || actual === expected;
+  if (op === "==") return equal;
+  if (op === "!=") return !equal;
   return false;
 }
 

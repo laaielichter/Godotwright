@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { withoutSubResource } from "../project/files.js";
+import { resolveScenePath } from "../project/scene-path.js";
 import { baseRoots, CONFIG_FILE, listedFiles, scanProject, projectRootOf } from "../scan/scan.js";
 import { GODOT_TARGET } from "../version.js";
 import { asCheckDiagnostic, checkShaders, ShaderCheckError } from "../shaders/shaders.js";
@@ -10,7 +11,7 @@ import { checkerSource, excludePath } from "./checker-script.js";
 import { buildCSharp, hasCSharpProject, type CSharpBuildResult } from "./csharp-build.js";
 import { parseExitLeaks, type ExitLeaks } from "./exit-leaks.js";
 import { findGodot, godotVersion, runGodot, type RunResult } from "./godot.js";
-import { MARKER, parseGodotLog, type Diagnostic } from "./log.js";
+import { MARKER, mentionedPaths, parseGodotLog, type Diagnostic } from "./log.js";
 
 export interface CheckOptions {
   /** Path to the Godot binary; found automatically when omitted. */
@@ -104,9 +105,12 @@ const NOISE = [
   /^Plugin is not attached to debugger\.?$/,
 ];
 
-/** Leak reports Godot prints when it exits. */
+/**
+ * Leak reports Godot prints when it exits. RID_Alloc's own (core/templates/rid_owner.h) is an ERROR line:
+ * "5 RID allocations of type 'N17RendererSceneCull8InstanceE' were leaked at exit.".
+ */
 export const EXIT_LEAK =
-  /(ObjectDB instances? (were|was) leaked at exit|resources? still in use at exit|RIDs? of type .* (were|was) leaked|Pages in use exist at exit)/;
+  /(ObjectDB instances? (were|was) leaked at exit|resources? still in use at exit|RIDs? of type .* (were|was) leaked|RID allocations? of type .* (were|was) leaked at exit|Pages in use exist at exit)/;
 
 // Its own folder: .godot/godotwright also holds the journal and other memory, which a check must keep.
 const CHECKER_DIR = ".godot/godotwright/check";
@@ -114,6 +118,15 @@ const CHECKER_RES = `res://${CHECKER_DIR}/check.gd`;
 
 /** A missing res:// file in a Godot message ("Preload file "res://x" does not exist", "Could not resolve ... "res://x""). */
 const MISSING_FILE = /(?:does not exist|Could not resolve|Failed loading resource|No loader found|Cannot open file|not found)[^"]*"(res:\/\/[^"]+)"|"(res:\/\/[^"]+)"[^"]*(?:does not exist|could not be found)/i;
+/** The same, in the messages Godot prints the path in without quotes ("Failed loading resource: res://x.png."). */
+const MISSING_UNQUOTED = /^(?:Failed loading resource|Resource file not found|No loader found for resource): |referenced non-existent resource at: res:\/\//;
+
+/** The res:// file a Godot message says is missing, if it says so. */
+export function missingFile(message: string): string | undefined {
+  const quoted = MISSING_FILE.exec(message);
+  if (quoted) return quoted[1] ?? quoted[2];
+  return MISSING_UNQUOTED.test(message) ? mentionedPaths(message).at(-1) : undefined;
+}
 
 /**
  * Checks a project with Godot. A project laid over base projects (godotwright.json `base`, as a mod or overlay over a
@@ -141,8 +154,7 @@ export async function checkProject(path: string, options: CheckOptions = {}): Pr
         if (d.severity === "error") baseErrors++;
         continue;
       }
-      const missing = MISSING_FILE.exec(d.message);
-      const target = missing?.[1] ?? missing?.[2];
+      const target = missingFile(d.message);
       if (d.severity === "error" && target && packedFiles.has(target) && !existsSync(join(merged, target.replace(/^res:\/\//, "")))) {
         packed++;
         continue;
@@ -270,7 +282,8 @@ async function checkOne(root: string, options: CheckOptions): Promise<CheckResul
   let output: string | undefined;
   let fps = 60;
   if (frames > 0) {
-    const scene = options.scene ? (options.scene.startsWith("res://") ? options.scene : `res://${options.scene.replace(/^\/+/, "")}`) : undefined;
+    // A uid:// scene goes to Godot as its file's res:// path; a uid no file has goes as written, and Godot reports it.
+    const scene = options.scene ? (resolveScenePath(root, options.scene) ?? options.scene) : undefined;
     // A fixed frame rate makes N frames N/fps seconds of game time, so a 2 s timer fires within 120+ frames
     // however fast the machine runs headless.
     fps = physicsRate(root);
@@ -376,8 +389,6 @@ function tail(text: string): string {
   return text.replace(/\x1b\[[0-9;]*m/g, "").trim().split(/\r?\n/).slice(-3).join(" | ").slice(0, 400) || "(none)";
 }
 
-const MENTIONED_PATH = /res:\/\/[^\s'"()]+[^\s'"().,:;]/g;
-
 /**
  * Drops noise and repeats, so each root cause is reported once:
  * - follow-up errors that only restate a script error,
@@ -394,7 +405,7 @@ export function cleanup(diagnostics: Diagnostic[]): Diagnostic[] {
   for (const d of kept) {
     if (d.severity === "error" && d.line && d.source !== "scan") {
       if (d.file) located.add(d.file);
-      for (const path of d.message.match(MENTIONED_PATH) ?? []) located.add(path);
+      for (const path of mentionedPaths(d.message)) located.add(path);
     }
   }
   // The checker compiles shaders headless and `shaders` draws them too: the same error at the same line twice. The copy
@@ -419,7 +430,7 @@ export function cleanup(diagnostics: Diagnostic[]): Diagnostic[] {
     if (inCode && inFile.has(`${d.file}|${firstSentence(inCode[1]!)}`)) return false;
     const restated = /^Failed to load script "(.+?)" with error/.exec(d.message);
     if (restated && scriptErrors.has(restated[1])) return false;
-    const paths = d.message.match(MENTIONED_PATH) ?? [];
+    const paths = mentionedPaths(d.message);
     // An at-exit leak names the files still in use; it does not restate their errors.
     const vague = (d.source === "scan" || !d.line) && !d.message.startsWith("at exit:");
     if (vague && paths.length > 0 && paths.every((p) => located.has(p))) return false;

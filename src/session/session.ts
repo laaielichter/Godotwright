@@ -10,6 +10,7 @@ import { parseProjectSettings } from "../godot/project-settings.js";
 import { isObject, parseVariant } from "../godot/variant.js";
 import { parseCondition, parseTimeline, PlayError } from "../play/play.js";
 import { fromResPath, listProjectFiles } from "../project/files.js";
+import { resolveScenePath } from "../project/scene-path.js";
 import { projectRootOf } from "../scan/scan.js";
 import { inputEventText } from "../settings/edit.js";
 import { SESSION_MARK, sessionScript } from "./script.js";
@@ -149,8 +150,10 @@ export async function startSession(path: string, options: SessionOptions = {}): 
     // No project.godot: no settings.
   }
   const settings = parseProjectSettings(projectText);
-  const scene = options.scene ? (options.scene.startsWith("res://") ? options.scene : `res://${options.scene.replace(/^\/+/, "")}`) : settings.mainScene;
-  if (!scene) throw new PlayError("no scene: pass scene (a res:// path), or set a main scene (application/run/main_scene)");
+  const named = options.scene || settings.mainScene;
+  if (!named) throw new PlayError("no scene: pass scene (a res:// path), or set a main scene (application/run/main_scene)");
+  const scene = resolveScenePath(root, named);
+  if (!scene) throw new PlayError(`${named}: no file in the project has this uid`);
   if (!existsSync(fromResPath(root, scene))) throw new PlayError(`${scene} does not exist in the project`);
   const fps = Number(settings.values["physics/common/physics_ticks_per_second"] ?? 60) || 60;
   const bin = findGodot(options.godot);
