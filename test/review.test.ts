@@ -289,6 +289,25 @@ describe("api/void-return-value", () => {
   });
 });
 
+const matchLambdaBody = [
+  "\t\tmatch x:",
+  "\t\t\t0:",
+  '\t\t\t\tprint("x"); return false',
+  "\t\t\t1, 2:",
+  "\t\t\t\treturn true",
+  "\t\treturn false",
+];
+
+const guardedMatchLambda = [
+  "\tvar callbacks = [func(x):",
+  "\t\tmatch x:",
+  "\t\t\t1, 2 when func(): return true:",
+  "\t\t\t\treturn 1",
+  "\t\t\t3, 4:",
+  "\t\t\t\treturn 2",
+  "\t]",
+];
+
 describe("api/void-return-value edge cases", () => {
   const lines = (code: string) =>
     findings({ "main.gd": code })
@@ -358,6 +377,55 @@ describe("api/void-return-value edge cases", () => {
     expect(lines(code)).toEqual([14]);
   });
 
+  it("stays quiet for a match lambda with a semicolon before a multi-pattern arm", () => {
+    const code = [
+      "extends Node",
+      "",
+      "func accepts(_callback: Callable) -> bool:",
+      "\treturn true",
+      "",
+      "func probe() -> void:",
+      "\tif accepts(func(x: int) -> bool:",
+      ...matchLambdaBody,
+      '\t): print("done")',
+    ].join("\n");
+    expect(lines(code)).toEqual([]);
+  });
+
+  it.each([
+    { suffix: ['): print("done")'], expected: [] },
+    { suffix: ["): return 5"], expected: [7] },
+    { suffix: ['): print("done")', "return 5"], expected: [16] },
+  ])("keeps returns outside sibling lambdas at $expected", ({ suffix, expected }) => {
+    const code = [
+      "extends Node",
+      "",
+      "func accepts(_callback: Callable, _sibling: Callable) -> bool:",
+      "\treturn true",
+      "",
+      "func probe() -> void:",
+      "\tif accepts(func(x: int) -> bool:",
+      ...matchLambdaBody,
+      "\t, func(): return 4",
+      ...suffix.map((line) => "\t" + line),
+    ].join("\n");
+    expect(lines(code)).toEqual(expected);
+  });
+
+  it.each([
+    { suffix: "", expected: [] },
+    { suffix: "\treturn 5", expected: [11] },
+  ])("keeps returns in a guarded match lambda scoped to the lambda ($suffix)", ({ suffix, expected }) => {
+    const code = [
+      "extends Node",
+      "",
+      "func probe() -> void:",
+      ...guardedMatchLambda,
+      suffix,
+    ].join("\n");
+    expect(lines(code)).toEqual(expected);
+  });
+
   it("ignores named lambda returns and keeps following enclosing returns", () => {
     const code = [
       "extends Node",
@@ -410,21 +478,35 @@ describe("api/void-return-value edge cases", () => {
     expect(lines(code)).toEqual([4, 5]);
   });
 
-  it("keeps awaited void helpers quiet but reports awaited signal values", () => {
+  // The awaited void-helper returns below are lint compatibility cases. Godot 4.7.2
+  // rejects both ungrouped and grouped return expressions with "A void function cannot
+  // return a value." It accepts standalone await helper() followed by a bare return.
+  it.each([
+    { expression: "await helper()", expected: [] },
+    { expression: "(await helper())", expected: [] },
+    { expression: "await(helper())", expected: [] },
+    { expression: "await(\n\t\thelper()\n\t)", expected: [] },
+    { expression: "await2()", expected: [] },
+    { expression: "await get_tree().process_frame", expected: [10] },
+    { expression: "await (get_tree().process_frame)", expected: [10] },
+    { expression: "await(get_tree().process_frame)", expected: [10] },
+    { expression: "(await await(get_tree().process_frame))", expected: [10] },
+    { expression: "(await helper()) + 1", expected: [10] },
+  ])("checks return $expression in a void function", ({ expression, expected }) => {
     const code = [
       "extends Node",
       "",
       "func helper() -> void:",
       "\tawait get_tree().process_frame",
       "",
-      "func valid() -> void:",
-      "\treturn await helper()",
+      "func await2() -> void:",
+      "\tpass",
       "",
-      "func invalid() -> void:",
-      "\treturn await get_tree().process_frame",
+      "func probe() -> void:",
+      "\treturn " + expression,
     ].join("\n");
 
-    expect(lines(code)).toEqual([10]);
+    expect(lines(code)).toEqual(expected);
   });
 
   it("accepts node-path and indexed calls without exempting combined values", () => {
@@ -1172,6 +1254,45 @@ describe("api/connect-called-handler", () => {
     expect(actual.every((finding) => finding.severity === "error")).toBe(true);
     expect(actual[0]?.message).toContain("Pass the function itself: connect(_on_pressed).");
     expect(actual[1]?.message).toContain("Pass the function itself: connect(self._on_timeout).");
+  });
+
+  it.each([
+    { suffix: 'print("done")', expected: [4] },
+    { suffix: 'return Callable(self, "probe")', expected: [] },
+  ])("infers untyped handler returns outside match lambdas with $suffix", ({ suffix, expected }) => {
+    const code = [
+      "extends Button",
+      "",
+      "func probe() -> void:",
+      "\tpressed.connect(handler())",
+      "",
+      "func accepts(_callback: Callable, _sibling: Callable) -> bool:",
+      "\treturn true",
+      "",
+      "func handler():",
+      "\tif accepts(func(x: int) -> bool:",
+      ...matchLambdaBody,
+      "\t, func(): return 4",
+      "\t): " + suffix,
+    ].join("\n");
+    expect(run(code).map((finding) => finding.line)).toEqual(expected);
+  });
+
+  it.each([
+    { suffix: "", expected: [4] },
+    { suffix: '\treturn Callable(self, "probe")', expected: [] },
+  ])("infers untyped handler returns outside a guarded match lambda ($suffix)", ({ suffix, expected }) => {
+    const code = [
+      "extends Button",
+      "",
+      "func probe() -> void:",
+      "\tpressed.connect(handler())",
+      "",
+      "func handler():",
+      ...guardedMatchLambda,
+      suffix,
+    ].join("\n");
+    expect(run(code).map((finding) => finding.line)).toEqual(expected);
   });
 
   it("keeps Unicode identifiers containing return from hiding an untyped no-value handler", () => {
