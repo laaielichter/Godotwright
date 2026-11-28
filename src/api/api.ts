@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import type {
   ApiClass,
+  ApiConstant,
   ApiData,
   ApiEntry,
+  ApiMember,
   ApiMethod,
   ApiParam,
   EntryKind,
@@ -155,13 +157,27 @@ export class GodotApi {
     const chain = this.ancestors(className);
     for (const cls of chain) {
       const found = this.ownMembers(cls, name).filter((e) => e.kind !== "theme_item");
-      if (found.length) return found;
+      if (found.length) return found.map((e) => this.withOverriddenDoc(e));
     }
     for (const cls of chain) {
       const found = this.ownMembers(cls, name);
       if (found.length) return found;
     }
     return [];
+  }
+
+  /**
+   * A property a class overrides (Label.mouse_filter, with its own default) has no description of its own in Godot's
+   * reference: it gets the one of the class it overrides, keeping its own default.
+   */
+  private withOverriddenDoc(entry: ApiEntry): ApiEntry {
+    const item = entry.item as ApiMember;
+    if (entry.kind !== "property" || !item.overrides || item.description) return entry;
+    const base = this.ancestors(item.overrides)
+      .flatMap((c) => this.ownMembers(c, item.name))
+      .find((e) => e.kind === "property" && (e.item as ApiMember).description)?.item as ApiMember | undefined;
+    if (!base) return entry;
+    return { ...entry, item: { ...item, description: base.description, ...(base.keywords && !item.keywords ? { keywords: base.keywords } : {}) } };
   }
 
   hasMethod(className: string, name: string): boolean {
@@ -202,6 +218,8 @@ export class GodotApi {
       const memberName = query.slice(dot + 1);
       const cls = this.getClass(className);
       if (!cls) {
+        const global = this.globalEnumLookup(query);
+        if (global) return { ...result, ...global };
         result.renamed = this.renamedClass(className);
         result.suggestions = this.closeClassNames(className);
         return result;
@@ -223,6 +241,12 @@ export class GodotApi {
             enumSuggestions = closest(valueName, values.map((v) => v.name));
           }
         }
+      }
+      // Variant.Type.TYPE_INT: Variant is a class, and its Type enum is @GlobalScope's.
+      const global = result.entries.length === 0 && !enumSuggestions && !GLOBAL_SCOPES.includes(cls.name) ? this.globalEnumLookup(query) : undefined;
+      if (global) {
+        result.entries = global.entries;
+        if (!global.entries.length) enumSuggestions = global.suggestions;
       }
       if (result.entries.length === 0) {
         result.renamed = this.renamedMember(memberName);
@@ -265,6 +289,23 @@ export class GodotApi {
       result.suggestions = closest(query, [...this.classes.keys()]);
     }
     return result;
+  }
+
+  /**
+   * A global enum or one of its values, written without the scope as GDScript does: `Key.KEY_A`, `Error.OK`,
+   * `Variant.Type`. When the enum is there and the value is not, no entries and the enum's values as suggestions.
+   */
+  private globalEnumLookup(query: string): Pick<LookupResult, "entries" | "suggestions"> | undefined {
+    const head = query.slice(0, query.lastIndexOf("."));
+    for (const scope of GLOBAL_SCOPES) {
+      const scopeClass = this.classes.get(scope);
+      if (!scopeClass) continue;
+      const found = this.lookup(`${scope}.${query}`);
+      const entries = found.entries.filter((e) => e.kind === "enum" || (e.kind === "constant" && (e.item as ApiConstant).enum !== undefined));
+      if (entries.length) return { entries, suggestions: [] };
+      if (this.ownMembers(scopeClass, head).some((e) => e.kind === "enum")) return { entries: [], suggestions: found.suggestions };
+    }
+    return undefined;
   }
 
   /** The shader types Godot 4.7 has (spatial, canvas_item, particles, sky, fog, texture_blit). */

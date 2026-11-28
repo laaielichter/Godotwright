@@ -162,7 +162,7 @@ describe("C# migration from Godot 3 to Godot 4", () => {
     expect(out.code.split("\n").slice(2, 8)).toEqual([
       "\t\tulong t = Time.GetTicksMsec();",
       "\t\tif (Engine.IsEditorHint()) return;",
-      "\t\tDisplayServer.WindowSetTitle(Json.Stringify(data));",
+      '\t\tDisplayServer.WindowSetTitle(Json.Stringify(data, "", false));',
       "\t\tOS.WindowFullscreen = true;",
       "\t\tvar size = OS.WindowSize;",
       "\t\tOS.Alert(OS.GetName());",

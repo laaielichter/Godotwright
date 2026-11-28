@@ -78,7 +78,6 @@ const MOVED: Record<string, { to: string; call: boolean }> = {
   "OS.HasTouchscreenUiHint": { to: "DisplayServer.IsTouchscreenAvailable", call: true },
   "OS.GetScreenCount": { to: "DisplayServer.GetScreenCount", call: true },
   "OS.GetScreenDpi": { to: "DisplayServer.ScreenGetDpi", call: true },
-  "JSON.Print": { to: "Json.Stringify", call: true },
   "Engine.EditorHint": { to: "Engine.IsEditorHint()", call: false },
 };
 
@@ -97,6 +96,8 @@ const MOVED_TODO: Record<string, string> = {
   "OS.GetWindowSafeArea": "DisplayServer.GetDisplaySafeArea()",
   "OS.KeepScreenOn": "DisplayServer.ScreenSetKeepOn()",
   "JSON.Parse": "Json.ParseString(text) (null on error), or new Json().Parse(text) with Data and GetErrorMessage()",
+  // What is left after jsonPrint(): JSON.Print not called here (a method group), or a call it could not read.
+  "JSON.Print": 'Json.Stringify(data, "", false): it sorts the keys unless sortKeys is false, and JSON.Print did not',
 };
 
 /** RPC attributes, as the GDScript migration maps the keywords. */
@@ -127,6 +128,68 @@ const TREE_SIGNALS: Record<string, string> = {
   connection_failed: "connection_failed",
   server_disconnected: "server_disconnected",
 };
+/** Signals of Godot 3's SceneTree that are gone in Godot 4 (3.6 scene_tree.cpp against the 4.7 SceneTree), with what to use. */
+const TREE_SIGNALS_GONE: Record<string, string> = {
+  screen_resized: "connect the SizeChanged signal of the window (GetTree().Root or GetWindow())",
+  files_dropped: "connect GetWindow()'s FilesDropped, which passes only the files",
+  global_menu_action: "global menus are the NativeMenu server's",
+};
+
+/** C# modifiers that stand before the type of a declaration. */
+const DECLARATION_MODIFIERS = new Set(["public", "private", "protected", "internal", "static", "virtual", "override", "abstract", "sealed", "async", "new", "readonly", "unsafe", "extern", "partial", "volatile", "required"]);
+
+/**
+ * What the attribute section that ends at `end` (after its `]`) is on: a method, a field or property, or undefined when
+ * the text does not say. Further attribute sections, modifiers, the type (generic, array, nullable, tuple) and the name
+ * are read up to what tells them apart: `(` right after the name is a method; `;`, `=`, `,`, `{` or `=>` a field or property.
+ */
+function attributeTarget(code: string, end: number): "method" | "member" | undefined {
+  const token = /@?[A-Za-z_]\w*|=>|\S/g;
+  token.lastIndex = end;
+  /** Skips the brackets that open at the token just read, returning false when they never close. */
+  const skip = (open: string, close: string): boolean => {
+    let depth = 1;
+    for (let t = token.exec(code); t; t = token.exec(code)) {
+      if (t[0] === open) depth++;
+      else if (t[0] === close && --depth === 0) return true;
+      else if (t[0] === ";" || t[0] === "{" || t[0] === "}") return false;
+    }
+    return false;
+  };
+  // Whether the token before is a name (the declared one, or a type), not a modifier.
+  let named = false;
+  let names = 0;
+  for (let t = token.exec(code); t; t = token.exec(code)) {
+    const s = t[0];
+    if (/^@?[A-Za-z_]/.test(s)) {
+      if (/^(class|struct|interface|enum|record|delegate|event|operator|implicit|explicit|this)$/.test(s)) return undefined;
+      named = !DECLARATION_MODIFIERS.has(s);
+      if (named) names++;
+      continue;
+    }
+    if (s === "[") {
+      // Another attribute section before the declaration, or an array type after the type's name.
+      if (!skip("[", "]")) return undefined;
+      continue;
+    }
+    if (s === "<") {
+      if (!named || !skip("<", ">")) return undefined;
+      continue;
+    }
+    if (s === "(") {
+      // A method's parameters follow its name; a tuple type follows the modifiers.
+      if (named && names >= 2) return "method";
+      if (named || !skip("(", ")")) return undefined;
+      named = true;
+      names++;
+      continue;
+    }
+    if (s === "?" || s === "." || s === "*") continue;
+    if ((s === ";" || s === "=" || s === "," || s === "{" || s === "=>") && named && names >= 2) return "member";
+    return undefined;
+  }
+  return undefined;
+}
 
 /** Renamed methods that Godot's table lists only for C# (its csharp_function_renames, which the bundled data does not carry). */
 const EXTRA_FUNCTIONS: Record<string, string> = { GetPositionInParent: "GetIndex" };
@@ -234,8 +297,9 @@ class CSharpMigrator {
     if (!this.left.some((l) => l.line === line && l.message === message)) this.left.push({ line, message });
   }
 
-  /** Applies edits (offsets in the current source), from the end, and records them. */
-  private apply(edits: Edit[]): void {
+  /** Applies edits (offsets in the current source), from the end, and records them; `oneLine` records an edit over lines on one. */
+  private apply(edits: Edit[], oneLine = false): void {
+    const shown = (text: string) => (oneLine ? text.replace(/\s*\n\s*/g, " ") : text);
     const sorted = edits.filter((e) => this.source.slice(e.start, e.end) !== e.text).sort((a, b) => a.start - b.start);
     const kept: Edit[] = [];
     let last = -1;
@@ -244,7 +308,7 @@ class CSharpMigrator {
       kept.push(e);
       last = e.end;
     }
-    for (const e of kept) this.changes.push({ line: this.lineOf(e.start), rule: e.rule, from: this.source.slice(e.start, e.end), to: e.text });
+    for (const e of kept) this.changes.push({ line: this.lineOf(e.start), rule: e.rule, from: shown(this.source.slice(e.start, e.end)), to: shown(e.text) });
     for (const e of kept.reverse()) this.source = this.source.slice(0, e.start) + e.text + this.source.slice(e.end);
   }
 
@@ -290,8 +354,10 @@ class CSharpMigrator {
     this.partialClasses();
     this.signals();
     this.multiplayer();
+    this.treeSignals();
     this.connects();
     this.callbacks();
+    this.jsonPrint();
     this.moved();
     this.attributes();
     this.renames();
@@ -472,6 +538,66 @@ class CSharpMigrator {
     this.pass("multiplayer", /\bGetNetworkMaster\s*\(/g, () => "GetMultiplayerAuthority(");
   }
 
+  /**
+   * SceneTree signals named as a string, which compile whatever the name: Godot 3's idle_frame is process_frame,
+   * ToSignal(GetTree(), "connected_to_server") waits on the MultiplayerApi, and screen_resized, files_dropped and
+   * global_menu_action are gone. (GetTree().Connect of the networking signals is multiplayer()'s.)
+   */
+  private treeSignals(): void {
+    const masked = maskCSharp(this.source);
+    const edits: Edit[] = [];
+    const call = /\bToSignal\s*\(\s*(GetTree\s*\(\s*\))\s*,\s*(?=")|\bGetTree\s*\(\s*\)\s*\.\s*(?:Connect|Disconnect|IsConnected)\s*\(\s*(?=")/g;
+    for (let m = call.exec(masked.code); m; m = call.exec(masked.code)) {
+      const literal = masked.literals.get(m.index + m[0].length);
+      if (!literal) continue;
+      const name = literal.value;
+      if (name === "idle_frame") {
+        edits.push({ start: literal.start, end: literal.end + 1, text: '"process_frame"', rule: "signal" });
+      } else if (m[1] && Object.hasOwn(TREE_SIGNALS, name)) {
+        const tree = m.index + m[0].indexOf(m[1]);
+        edits.push({ start: tree, end: tree + m[1].length, text: "Multiplayer", rule: "multiplayer" });
+        edits.push({ start: literal.start, end: literal.end + 1, text: `"${TREE_SIGNALS[name]}"`, rule: "multiplayer" });
+      } else if (Object.hasOwn(TREE_SIGNALS_GONE, name)) {
+        this.todo(m.index, `SceneTree has no ${name} signal in Godot 4: ${TREE_SIGNALS_GONE[name]}`);
+      }
+    }
+    // ToSignal(edit, "text_entered") of another object: the signal renames of Godot's table, as connects() does for Connect.
+    const signals = this.api.data.renames.signals ?? {};
+    for (const m of masked.code.matchAll(/\bToSignal\s*\(/g)) {
+      const a = this.args(masked.code, m.index + m[0].length - 1);
+      if (!a || a.list.length !== 2 || /^GetTree\s*\(\s*\)$/.test(this.source.slice(a.list[0]!.start, a.list[0]!.end).trim())) continue;
+      const at = a.list[1]!.start + (/^\s*/.exec(masked.code.slice(a.list[1]!.start))?.[0].length ?? 0);
+      const literal = masked.literals.get(at);
+      if (!literal || this.source.slice(literal.end + 1, a.list[1]!.end).trim() || !Object.hasOwn(signals, literal.value) || this.godot4.has(literal.value)) continue;
+      edits.push({ start: literal.start, end: literal.end + 1, text: `"${signals[literal.value]}"`, rule: "signal" });
+    }
+    this.apply(edits);
+  }
+
+  /**
+   * JSON.Print(value, indent = "", sortKeys = false) is Json.Stringify(data, indent = "", sortKeys = true,
+   * fullPrecision = false) in Godot 4: the call gets sortKeys false, so the key order stays as it was.
+   */
+  private jsonPrint(): void {
+    const code = maskCSharp(this.source).code;
+    const edits: Edit[] = [];
+    for (const m of code.matchAll(/(?<![\w.])((?:Godot\s*\.\s*)?)JSON\s*\.\s*Print\s*\(/g)) {
+      const a = this.args(code, m.index + m[0].length - 1);
+      if (!a || !a.list.length) continue;
+      const args = a.list.map((x) => this.source.slice(x.start, x.end).trim());
+      const named = args.map((x) => /^@?([A-Za-z_]\w*)\s*:(?!:)/.exec(x)?.[1]);
+      // Named arguments (Godot 3's were value, indent, sortKeys): sortKeys by name too.
+      const extra = named.includes("sortKeys") ? "" : named.some(Boolean) ? ", sortKeys: false" : args.length === 1 ? ', "", false' : args.length === 2 ? ", false" : "";
+      // After the last argument as written, before any space or line break ahead of the `)`.
+      const lastArg = a.list[a.list.length - 1]!;
+      const last = lastArg.start + this.source.slice(lastArg.start, lastArg.end).trimEnd().length;
+      const text = `${m[1]}Json.Stringify(${this.source.slice(m.index + m[0].length, last)}${extra}${this.source.slice(last, a.close)})`;
+      edits.push({ start: m.index, end: a.close + 1, text, rule: "moved" });
+    }
+    // A call over several lines is one change, shown on one line.
+    this.apply(edits, true);
+  }
+
   private moved(): void {
     this.pass("moved", /(?<![\w.])(OS|Engine|JSON)\s*\.\s*(\w+)\b(\s*\()?/g, (m) => {
       const key = `${m[1]}.${m[2]}`;
@@ -484,10 +610,17 @@ class CSharpMigrator {
   }
 
   private attributes(): void {
-    this.pass("rpc", /\[\s*(Remote|RemoteSync|Sync|Puppet|Slave|PuppetSync|Master|MasterSync)\s*\]/g, (m) => {
+    this.pass("rpc", /\[\s*(Remote|RemoteSync|Sync|Puppet|Slave|PuppetSync|Master|MasterSync)\s*\]/g, (m, code) => {
+      // Godot 3 put these on fields and properties too (for rset); Godot 4's [Rpc] is for methods only.
+      const target = attributeTarget(code, m.index + m[0].length);
+      if (target === "member") {
+        this.todo(m.index, `[${m[1]}] on a field or property is gone in Godot 4, and [Rpc] is for methods only: synchronise it with a MultiplayerSynchronizer, or by an [Rpc] method that sets it`);
+        return undefined;
+      }
       const to = RPC_ATTRIBUTES[m[1]!];
       if (to === undefined) this.todo(m.index, `[${m[1]}] is gone in Godot 4: use [Rpc] and check IsMultiplayerAuthority() in the method`);
-      return to === undefined ? undefined : `[${to}]`;
+      else if (target === undefined) this.todo(m.index, `[${m[1]}] is [${to}] in Godot 4 on a method; on a field or property, synchronise it with a MultiplayerSynchronizer instead`);
+      return to === undefined || target === undefined ? undefined : `[${to}]`;
     });
     this.pass("export", /\bPropertyHint\s*\.\s*(Layers2dRender|Layers2dPhysics|Layers3dRender|Layers3dPhysics)\b/g, (m) => `PropertyHint.${HINTS[m[1]!]}`);
     // ExpRange is Range with "exp" in the hint string.

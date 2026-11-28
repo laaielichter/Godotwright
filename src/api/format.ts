@@ -107,7 +107,9 @@ export function formatClass(api: GodotApi, cls: ApiClass, detail: Detail = "brie
   const sub = (line: string, description?: string) =>
     detail === "full" && description ? `${line}\n    ${short(description, 400)}` : line;
 
-  section("properties", (cls.members ?? []).map((m) => sub(member(m), m.description)));
+  // A property the class overrides has the description of the class it overrides (GodotApi.member adds it).
+  const doc = (m: ApiMember) => (m.overrides && !m.description ? (api.member(cls.name, m.name).find((e) => e.kind === "property")?.item as ApiMember | undefined)?.description : m.description);
+  section("properties", (cls.members ?? []).map((m) => sub(member(m), doc(m))));
   section("methods", (cls.methods ?? []).map((m) => sub(`${formatMethodSignature(m)}${status(m)}`, m.description)));
   section("signals", (cls.signals ?? []).map((s) => sub(signal(s), s.description)));
   section("enums", api.enums(cls).map((e) => enumLine(e, undefined, detail)));

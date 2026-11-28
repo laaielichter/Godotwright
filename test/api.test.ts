@@ -29,6 +29,8 @@ describe("bundled Godot API data", () => {
 
   it("finds every class, method, property and signal by its own name", () => {
     let checked = 0;
+    // A property a class overrides comes back as itself with the overridden class's description added.
+    const same = (found: object, item: object) => found === item || ("overrides" in item && Object.entries(item).every(([k, v]) => (found as Record<string, unknown>)[k] === v));
     for (const cls of api.classes.values()) {
       if (cls.name.startsWith("@")) continue;
       expect(api.lookup(cls.name).entries[0]?.item).toBe(cls);
@@ -39,7 +41,7 @@ describe("bundled Godot API data", () => {
       ] as const) {
         for (const item of list ?? []) {
           const found = api.lookup(`${cls.name}.${item.name}`).entries;
-          expect(found.some((e) => e.kind === kind && e.item === item && e.owner === cls.name), `${cls.name}.${item.name}`).toBe(true);
+          expect(found.some((e) => e.kind === kind && same(e.item, item) && e.owner === cls.name), `${cls.name}.${item.name}`).toBe(true);
           checked++;
         }
       }
