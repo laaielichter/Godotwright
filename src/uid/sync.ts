@@ -667,7 +667,7 @@ function declared(data: ProjectData, file: string): { vars: Set<string>; funcs: 
     for (const v of outline.variables) out.vars.add(v.name);
     for (const f of outline.functions) out.funcs.add(f.name);
     for (const s of outline.signals) out.signals.add(s.name);
-    const ext = outline.extends?.replace(/^["']|["']$/g, "");
+    const ext = outline.extends?.replace(/^["']/, "").replace(/["']$/, "");
     if (!ext) {
       out.native = "RefCounted";
       break;

@@ -99,7 +99,9 @@ function gdExports(pm: ProjectModel, path: string): ExportUse[] {
       }
       // A property with a setter or getter may fill itself.
       const line = pm.lineAt(m.script, v.line);
-      if (line && /:\s*$|\b(?:get|set)\s*[=:]/.test(line.code.replace(/^.*?\bvar\s+[\p{L}\p{N}_]+\s*:\s*[^:=]+/u, ""))) continue;
+      const tail = line ? line.code.replace(/^.*?\bvar\s+[\p{L}\p{N}_]+\s*:\s*[^:=]+/u, "") : "";
+      // An accessor block (`: ` at the end) or an inline get/set: the property is computed, not left unset.
+      if (line && (/:\s*$/.test(tail) || /\b(?:get|set)\s*[=:]/.test(tail))) continue;
       const kind = referenceKind(pm, m, v.type);
       if (!kind) continue;
       const name = v.name;
