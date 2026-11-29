@@ -64,9 +64,32 @@ export interface ParsedShader {
   loops: ShaderLoop[];
 }
 
-/** Blanks // and block comments to spaces, keeping newlines, so positions and line numbers stay the same. */
+/**
+ * Blanks // and block comments to spaces, keeping newlines, so positions and line numbers stay the same. Like Godot's
+ * ShaderPreprocessor::CommentRemover, a `/` inside a string is not a comment (the `//` of `#include "res://x"`): every
+ * `"` outside a comment opens or closes a string, and a string is not closed by the end of a line.
+ */
 export function stripShaderComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*/g, (c) => c.replace(/[^\n]/g, " "));
+  const blank = (s: string) => s.replace(/[^\n]/g, " ");
+  const parts: string[] = [];
+  let inString = false;
+  let kept = 0;
+  let i = 0;
+  while (i < source.length) {
+    const c = source[i];
+    if (c === '"') inString = !inString;
+    else if (c === "/" && !inString && (source[i + 1] === "/" || source[i + 1] === "*")) {
+      const line = source[i + 1] === "/";
+      const found = line ? source.indexOf("\n", i + 2) : source.indexOf("*/", i + 2);
+      const end = found < 0 ? source.length : line ? found : found + 2;
+      parts.push(source.slice(kept, i), blank(source.slice(i, end)));
+      i = kept = end;
+      continue;
+    }
+    i++;
+  }
+  parts.push(source.slice(kept));
+  return parts.join("");
 }
 
 const INCLUDE = /^[ \t]*#[ \t]*include[ \t]+"([^"]*)"/;

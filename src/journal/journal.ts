@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative } from "node:path";
 import { applyLearningUndo, saveLearning, type LearningUndo } from "../learn/store.js";
 import { fromResPath, toResPath } from "../project/files.js";
@@ -31,12 +31,26 @@ export interface JournalFile {
   notKept?: boolean;
 }
 
+/**
+ * A file the write renamed and did not otherwise touch: undo renames it back, so no copy is needed and a file of any
+ * size can be undone. Entries written before moves were recorded have none (their moves are copies in `files`).
+ */
+export interface JournalMove {
+  /** res:// paths: where the file was, and where the write put it. */
+  from: string;
+  to: string;
+  /** Hash of the file at `to` after the write. */
+  hash: string;
+}
+
 export interface JournalEntry {
   id: number;
   tool: string;
   summary: string;
   date: string;
   files: JournalFile[];
+  /** Renamed files (never also in `files`); undone first, newest first. */
+  moves?: JournalMove[];
   /** What undo cannot put back by itself, said after undoing (e.g. a reimport is needed). */
   note?: string;
   /** What the write changed in the local learning file (lessons kept or retired by `godotwright dream`). */
@@ -56,16 +70,33 @@ export interface UndoneWrite {
 /** Undone writes kept for `godotwright dream`. */
 const KEEP_UNDONE = 200;
 
-const hash = (data: Uint8Array | string) => createHash("sha1").update(data).digest("hex");
-
-/** The hash of a file as it is now, or "" when it is not there. */
+/** The hash of a file as it is now, or "" when it is not there. Read in parts, so a file of any size has one. */
 function fileHash(full: string): string {
+  let fd: number;
   try {
-    return hash(readFileSync(full));
+    fd = openSync(full, "r");
   } catch {
     return "";
   }
+  try {
+    const sha = createHash("sha1");
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    for (let n = readSync(fd, chunk); n > 0; n = readSync(fd, chunk)) sha.update(chunk.subarray(0, n));
+    return sha.digest("hex");
+  } catch {
+    return "";
+  } finally {
+    closeSync(fd);
+  }
 }
+
+const isFile = (full: string) => {
+  try {
+    return statSync(full).isFile();
+  } catch {
+    return false;
+  }
+};
 
 function journalDir(root: string): string {
   return join(root, ...DIR);
@@ -105,6 +136,11 @@ export class JournalWriter {
   private readonly summary: string;
   private readonly note: string | undefined;
   private readonly before = new Map<string, { existed: boolean; data?: Buffer; notKept?: boolean }>();
+  /**
+   * Files this call only renamed (res:// paths): neither path is in `before`, `to` was not there, and nothing else of
+   * this call touched them. A later write to either path turns the move back into copies (see `unmove`).
+   */
+  private readonly moves: { from: string; to: string }[] = [];
   private dir: string | undefined;
   private id = 0;
   private learning: LearningUndo | undefined;
@@ -137,27 +173,55 @@ export class JournalWriter {
     };
   }
 
-  /** Remember the file as it is now, the first time this call touches it (before a write made elsewhere). */
-  remember(full: string): void {
+  /** The res:// path of a file the journal keeps, or undefined for one it leaves to the caller (outside the project). */
+  private tracked(full: string): string | undefined {
     // Only files in the project: a model written elsewhere is the caller's own.
-    if (relative(this.root, full).startsWith("..") && !this.outside.has(full)) return;
-    const res = toResPath(this.root, full);
-    if (this.before.has(res)) return;
+    if (relative(this.root, full).startsWith("..") && !this.outside.has(full)) return undefined;
+    return toResPath(this.root, full);
+  }
+
+  /** The file as it is now: a copy, or (too big) only that it was there. */
+  private static state(full: string): { existed: boolean; data?: Buffer; notKept?: boolean } {
     // One open file for the size and the copy, so the copy is the file as it was measured.
     let fd: number;
     try {
       fd = openSync(full, "r");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      this.before.set(res, { existed: false });
-      return;
+      return { existed: false };
     }
     try {
       const size = fstatSync(fd).size;
-      this.before.set(res, size > MAX_COPY ? { existed: true, notKept: true } : { existed: true, data: readFileSync(fd) });
+      return size > MAX_COPY ? { existed: true, notKept: true } : { existed: true, data: readFileSync(fd) };
     } finally {
       closeSync(fd);
     }
+  }
+
+  /**
+   * Turns the moves that involve `res` into copies, before this call touches either path again: the file at `to` is
+   * what `from` was, and `to` was not there. A rename and then a write to the new file (an .import that names its
+   * source) is undone like any write.
+   */
+  private unmove(res: string): void {
+    for (let i = this.moves.length - 1; i >= 0; i--) {
+      const m = this.moves[i]!;
+      if (m.from !== res && m.to !== res) continue;
+      this.moves.splice(i, 1);
+      const state = JournalWriter.state(fromResPath(this.root, m.to));
+      // Gone since (removed outside the journal): there is nothing to copy back.
+      this.before.set(m.from, state.existed ? state : { existed: true, notKept: true });
+      this.before.set(m.to, { existed: false });
+    }
+  }
+
+  /** Remember the file as it is now, the first time this call touches it (before a write made elsewhere). */
+  remember(full: string): void {
+    const res = this.tracked(full);
+    if (res === undefined) return;
+    this.unmove(res);
+    if (this.before.has(res)) return;
+    this.before.set(res, JournalWriter.state(full));
   }
 
   /** Refuses a protected path (godotwright.json "protect"); what this call wrote before is kept in the journal, so undo still works. */
@@ -165,7 +229,7 @@ export class JournalWriter {
     try {
       assertWritable(full);
     } catch (error) {
-      if (this.before.size) this.commit();
+      if (this.before.size || this.moves.length) this.commit();
       throw error;
     }
   }
@@ -177,9 +241,34 @@ export class JournalWriter {
     writeFileSync(full, data);
   }
 
+  /**
+   * Renames a file. A file this call did not touch otherwise, moved to a free path, is recorded as a move without a
+   * copy (undo renames it back, whatever its size); anything else keeps copies, as a write does.
+   */
   move(from: string, to: string): void {
     this.guard(from);
     this.guard(to);
+    const source = this.tracked(from);
+    const target = this.tracked(to);
+    const involved = (res: string) => this.moves.some((m) => m.from === res || m.to === res);
+    if (source !== undefined && target !== undefined && source !== target) {
+      const chained = this.moves.find((m) => m.to === source);
+      if (chained && chained.from === target) {
+        // Back where it was before this call: nothing left to undo for it.
+        this.moves.splice(this.moves.indexOf(chained), 1);
+        mkdirSync(dirname(to), { recursive: true });
+        renameSync(from, to);
+        return;
+      }
+      const free = !this.before.has(target) && !involved(target) && !existsSync(to);
+      if (free && (chained || (!this.before.has(source) && isFile(from)))) {
+        mkdirSync(dirname(to), { recursive: true });
+        renameSync(from, to);
+        if (chained) chained.to = target;
+        else this.moves.push({ from: source, to: target });
+        return;
+      }
+    }
     this.remember(from);
     this.remember(to);
     mkdirSync(dirname(to), { recursive: true });
@@ -191,7 +280,7 @@ export class JournalWriter {
    * already stored the entry) updates the same entry instead of adding a second one.
    */
   commit(): number | undefined {
-    if (!this.before.size && !this.learning) return undefined;
+    if (!this.before.size && !this.moves.length && !this.learning) return undefined;
     if (this.dir === undefined || !existsSync(this.dir)) {
       const ids = entryIds(this.root);
       this.id = (ids.at(-1)?.id ?? 0) + 1;
@@ -217,6 +306,7 @@ export class JournalWriter {
       summary: this.summary,
       date: new Date().toISOString(),
       files,
+      ...(this.moves.length ? { moves: this.moves.map((m) => ({ ...m, hash: fileHash(fromResPath(this.root, m.to)) })) } : {}),
       ...(this.note ? { note: this.note } : {}),
       ...(this.learning ? { learning: this.learning } : {}),
     };
@@ -253,11 +343,17 @@ export function undoJournal(path: string, options: { steps?: number; force?: boo
     const dir = entryIds(root).find((e) => e.id === entry.id)!.dir;
     const changed: string[] = [];
     const notKept: string[] = [];
+    const moves = entry.moves ?? [];
     for (const f of entry.files) {
       const full = fromResPath(root, f.file);
       const now = fileHash(full);
       if (now !== f.after) changed.push(f.file);
       if (f.notKept) notKept.push(f.file);
+    }
+    for (const m of moves) {
+      // The renamed file must be as the write left it, and its old name still free.
+      if (fileHash(fromResPath(root, m.to)) !== m.hash) changed.push(m.to);
+      if (existsSync(fromResPath(root, m.from))) changed.push(m.from);
     }
     if ((changed.length && !options.force) || notKept.length) {
       blocked = { entry, changed, notKept };
@@ -265,8 +361,19 @@ export function undoJournal(path: string, options: { steps?: number; force?: boo
     }
     // Undo writes too: a protected file is refused before any file of the entry is put back.
     for (const f of entry.files) assertWritable(fromResPath(root, f.file));
+    for (const m of moves) for (const p of [m.from, m.to]) assertWritable(fromResPath(root, p));
     const restored: string[] = [];
     const removed: string[] = [];
+    for (const m of [...moves].reverse()) {
+      const to = fromResPath(root, m.to);
+      // Forced, and the file is gone: there is nothing to rename back.
+      if (!existsSync(to)) continue;
+      const from = fromResPath(root, m.from);
+      mkdirSync(dirname(from), { recursive: true });
+      renameSync(to, from);
+      restored.push(m.from);
+      removed.push(m.to);
+    }
     for (const f of entry.files) {
       const full = fromResPath(root, f.file);
       if (f.existed && f.copy) {
@@ -308,7 +415,8 @@ function fileKind(file: string): string {
 function logUndone(root: string, entry: JournalEntry): void {
   try {
     const file = join(privateJournalDir(root), "undone.jsonl");
-    const line: UndoneWrite = { tool: entry.tool, kinds: [...new Set(entry.files.map((f) => fileKind(f.file)))].sort(), date: entry.date, undoneAt: new Date().toISOString() };
+    const files = [...entry.files.map((f) => f.file), ...(entry.moves ?? []).map((m) => m.from)];
+    const line: UndoneWrite = { tool: entry.tool, kinds: [...new Set(files.map(fileKind))].sort(), date: entry.date, undoneAt: new Date().toISOString() };
     mkdirSync(dirname(file), { recursive: true });
     appendFileSync(file, `${JSON.stringify(line)}\n`);
     const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
@@ -347,7 +455,7 @@ export function formatJournal(entries: JournalEntry[], limit = 15): string {
   if (!entries.length) return "journal: no Godotwright writes to undo in this project\n";
   const out = [`journal: ${entries.length} write${entries.length === 1 ? "" : "s"} can be undone, newest first:`];
   for (const e of entries.slice(-limit).reverse()) {
-    const files = e.files.map((f) => shown(f.file));
+    const files = [...(e.moves ?? []).map((m) => `${shown(m.from)} -> ${shown(m.to)}`), ...e.files.map((f) => shown(f.file))];
     out.push(`#${e.id} ${when(e.date)} UTC ${e.tool}: ${e.summary} (${files.slice(0, 3).join(", ")}${files.length > 3 ? ` +${files.length - 3} more` : ""})`);
   }
   out.push("Next: godot_undo (steps: n) undoes the newest n writes; a file changed by hand since is left alone unless force.");

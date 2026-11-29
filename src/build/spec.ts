@@ -1,9 +1,11 @@
+import { nearest } from "../api/api.js";
 import type { BuildNode, BuildScene } from "./glb.js";
 import { evaluate, type Scope } from "./expr.js";
 import { MATERIALS, type Material } from "./materials.js";
 import { PATTERN_NAMES } from "./textures.js";
 import type { MeshBuilder, V3 } from "./mesh.js";
 import { BuildError, resolveParams, type ParamDef } from "./params.js";
+import { GENERATOR_KINDS, loadRecipes } from "./recipes.js";
 import { box, cylinder, ellipsoid, extrude, fracturedEllipsoid, lathe, lumpyEllipsoid, ringSurface, roof, roundedBox, roundedCylinder, tube } from "./shapes.js";
 
 /** Limits that keep a spec from running away (a mistake or a hostile file). */
@@ -23,13 +25,23 @@ const SHAPE_KEYS: Record<string, string[]> = {
   roof: ["x0", "x1", "z0", "z1", "y", "rise", "kind"],
 };
 
+/** The keys of a node that places a recipe: the common ones, the recipe's name and its parameters. */
+const RECIPE_KEYS = [...COMMON_KEYS, "recipe", "set"];
+
 interface Ctx {
   scope: Scope;
   material?: string;
+  /** The materials names here refer to: the spec's own table, or the one of the placed recipe being built. */
   materials: Record<string, Material>;
+  /** Inside a placed recipe: the scene's name for one of its materials (see `sceneMaterials`). */
+  rename?: (name: string) => string;
+  /** The materials the scene is written with: the spec's own, then the ones placed recipes add. */
+  scene: Record<string, Material>;
   counters: { nodes: number; triangles: number };
   /** Nesting level of the node being built: top-level nodes are 1. */
   depth: number;
+  /** The specs being built, outermost first (a placed recipe is one), so a recipe that places itself stops. */
+  specs: { spec: Obj; kind?: string }[];
 }
 
 function isObj(v: unknown): v is Obj {
@@ -84,7 +96,34 @@ function material(name: unknown, ctx: Ctx, path: string): string {
   const chosen = name ?? ctx.material;
   if (typeof chosen !== "string") throw new BuildError(`${path}: this shape needs a "material" (here or on a parent)`);
   if (!Object.hasOwn(ctx.materials, chosen)) throw new BuildError(`${path}: unknown material "${chosen}" (presets: ${Object.keys(MATERIALS).join(", ")}; or define it under "materials")`);
-  return chosen;
+  return ctx.rename ? ctx.rename(chosen) : chosen;
+}
+
+/** Two materials that look the same: every field but the name. */
+function sameMaterial(a: Material, b: Material): boolean {
+  const fields = (m: Material) => JSON.stringify(m, Object.keys(m).filter((k) => k !== "name").sort());
+  return fields(a) === fields(b);
+}
+
+/**
+ * The scene's names for a placed recipe's materials. A material keeps its name when the scene has none by that name
+ * yet, or exactly the same one; otherwise it becomes `<kind>_<name>` (`truck_trim_black`), so one placed model never
+ * repaints another or the spec's own parts. Names are given the first time a part uses them, in build order, so the
+ * same spec always writes the same materials.
+ */
+function sceneMaterials(kind: string, own: Record<string, Material>, scene: Record<string, Material>): (name: string) => string {
+  const given = new Map<string, string>();
+  const prefix = kind.replace(/\W+/g, "_");
+  return (name) => {
+    const known = given.get(name);
+    if (known !== undefined) return known;
+    const m = own[name]!;
+    let target = name;
+    for (let n = 1; Object.hasOwn(scene, target) && !sameMaterial(scene[target]!, m); n++) target = n === 1 ? `${prefix}_${name}` : `${prefix}_${name}_${n}`;
+    if (!Object.hasOwn(scene, target)) scene[target] = target === name ? m : { ...m, name: target };
+    given.set(name, target);
+    return target;
+  };
 }
 
 function superellipse(spec: unknown, scope: Scope, path: string): [number, number][] {
@@ -331,7 +370,15 @@ function buildNodes(raw: unknown, parent: Ctx, path: string): BuildNode[] {
     const node: BuildNode = { name: expandName(name, i, repeat !== undefined) };
     if (position.some((v) => v !== 0)) node.translation = position;
     if (rotation) node.rotation = rotation;
-    if (raw["shape"] !== undefined) {
+    // A placed recipe: this node is a group at `at`/`rotate`, the recipe's root its child (with any transform of its own).
+    let placed: BuildNode[] = [];
+    if (raw["recipe"] !== undefined) {
+      if (raw["shape"] !== undefined) throw new BuildError(`${path}: give "shape" (a part) or "recipe" (a ready-made model), not both`);
+      checkKeys(raw, RECIPE_KEYS, path);
+      placed = placeRecipe(raw, local, path);
+    } else if (raw["set"] !== undefined) {
+      throw new BuildError(`${path}.set: only a node with "recipe" takes "set" (the recipe's parameters)`);
+    } else if (raw["shape"] !== undefined) {
       if (typeof raw["shape"] !== "string") throw new BuildError(`${path}.shape: expected a shape name`);
       const mesh = makeShape(raw, local, path);
       if (raw["offset"] !== undefined) {
@@ -345,11 +392,11 @@ function buildNodes(raw: unknown, parent: Ctx, path: string): BuildNode[] {
       if (i === 1 && mesh.triangles === firstTriangles) checkTriangles(parent.counters.triangles + firstTriangles * (count - 2), path);
       node.mesh = mesh;
     } else checkKeys(raw, COMMON_KEYS, path);
-    if (raw["children"] !== undefined) {
-      const children = list(raw["children"], `${path}.children`, LIMITS.nodes, 0).flatMap((c, k) => buildNodes(c, local, `${path}.children[${k}]`));
-      assertUnique(children, `${path}.children`);
-      if (children.length) node.children = children;
-    }
+    const children = raw["children"] === undefined ? [] : list(raw["children"], `${path}.children`, LIMITS.nodes, 0).flatMap((c, k) => buildNodes(c, local, `${path}.children[${k}]`));
+    // Extra children sit next to the recipe's root.
+    const all = [...placed, ...children];
+    assertUnique(all, `${path}.children`);
+    if (all.length) node.children = all;
     out.push(node);
     if (raw["mirror"] !== undefined) {
       if (typeof raw["mirror"] !== "string" || raw["mirror"] === "") throw new BuildError(`${path}.mirror: give the name of the mirrored node, e.g. "Wheel_R"`);
@@ -366,6 +413,51 @@ function buildNodes(raw: unknown, parent: Ctx, path: string): BuildNode[] {
   return out;
 }
 
+/**
+ * Builds the recipe a node names, with the node's `set` as its parameters: numbers and expressions are worked out in
+ * the node's scope (so `$i` and the spec's parameters work), true/false and enum options pass through, and every value
+ * is checked against the recipe's ranges. Inside, only the recipe's own parameters are visible. Its nodes count
+ * towards the spec's limits.
+ */
+function placeRecipe(raw: Obj, ctx: Ctx, path: string): BuildNode[] {
+  const kind = raw["recipe"];
+  if (typeof kind !== "string" || kind === "") throw new BuildError(`${path}.recipe: expected the name of a recipe, e.g. "barrel"`);
+  if (GENERATOR_KINDS.includes(kind)) throw new BuildError(`${path}.recipe: "${kind}" is a built-in kind, not a recipe; build it on its own (godotwright model build ${kind}), only recipes can be placed in a spec`);
+  const recipes = loadRecipes();
+  const recipe = recipes.get(kind);
+  if (!recipe) {
+    const near = nearest(kind, [...recipes.keys()]);
+    throw new BuildError(`${path}.recipe: unknown recipe "${kind}"${near.length ? `; did you mean ${near.join(", ")}?` : ""} (the recipes: godotwright model kinds)`);
+  }
+  const spec = recipe.spec;
+  if (ctx.specs.some((s) => s.spec === spec)) {
+    const chain = [...ctx.specs.map((s) => s.kind).filter((k) => k !== undefined), kind];
+    throw new BuildError(`${path}.recipe: recipe "${kind}" places itself${chain.length > 1 ? ` (${chain.join(" -> ")})` : ""}`);
+  }
+  const set = raw["set"] ?? {};
+  if (!isObj(set)) throw new BuildError(`${path}.set: expected the recipe's parameters as an object, e.g. { "height": 0.8 }`);
+  const input: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(set)) {
+    const def = recipe.params.find((d) => d.name === key);
+    input[key] = (def?.type === "number" || def?.type === "integer") && typeof value !== "boolean" ? num(value, ctx.scope, `${path}.set.${key}`) : value;
+  }
+  const { scope } = readParams(spec["params"], input, `${path}.set`);
+  const own = readMaterials(spec["materials"]);
+  const inner: Ctx = {
+    scope,
+    materials: own,
+    rename: sceneMaterials(kind, own, ctx.scene),
+    scene: ctx.scene,
+    counters: ctx.counters,
+    depth: ctx.depth,
+    specs: [...ctx.specs, { spec, kind }],
+  };
+  const where = `${path} (recipe ${kind})`;
+  const roots = list(spec["nodes"], `${where} nodes`, LIMITS.nodes).flatMap((n, k) => buildNodes(n, inner, `${where} nodes[${k}]`));
+  assertUnique(roots, `${where} nodes`);
+  return roots;
+}
+
 function assertUnique(nodes: BuildNode[], path: string): void {
   const seen = new Set<string>();
   for (const n of nodes) {
@@ -374,7 +466,7 @@ function assertUnique(nodes: BuildNode[], path: string): void {
   }
 }
 
-function readParams(raw: unknown, overrides: Record<string, unknown>): { scope: Scope; defs: ParamDef[] } {
+function readParams(raw: unknown, overrides: Record<string, unknown>, label = "spec"): { scope: Scope; defs: ParamDef[] } {
   const defs: ParamDef[] = [];
   for (const [i, d] of (raw === undefined ? [] : list(raw, "params", 100, 0)).entries()) {
     if (!isObj(d)) throw new BuildError(`params[${i}]: expected an object`);
@@ -384,7 +476,7 @@ function readParams(raw: unknown, overrides: Record<string, unknown>): { scope: 
     if (d["default"] === undefined) throw new BuildError(`params[${i}]: needs a "default"`);
     defs.push({ ...(d as unknown as ParamDef), description: typeof d["description"] === "string" ? d["description"] : "" });
   }
-  const values = resolveParams(defs, overrides, "spec");
+  const values = resolveParams(defs, overrides, label);
   const scope: Scope = bare<number>();
   for (const [k, v] of Object.entries(values)) {
     if (typeof v === "number") scope[k] = v;
@@ -437,9 +529,10 @@ export function buildSpec(raw: unknown, overrides: Record<string, unknown> = {})
   if (raw["version"] !== 1) throw new BuildError('the spec needs "version": 1');
   const { scope } = readParams(raw["params"], overrides);
   const materials = readMaterials(raw["materials"]);
-  const ctx: Ctx = { scope, materials, counters: { nodes: 0, triangles: 0 }, depth: 0 };
+  const scene = bare(materials);
+  const ctx: Ctx = { scope, materials, scene, counters: { nodes: 0, triangles: 0 }, depth: 0, specs: [{ spec: raw }] };
   const roots = list(raw["nodes"], "nodes", LIMITS.nodes).flatMap((n, i) => buildNodes(n, ctx, `nodes[${i}]`));
   assertUnique(roots, "nodes");
   if (raw["archetype"] !== undefined && typeof raw["archetype"] !== "string") throw new BuildError('"archetype" must be an archetype id such as "vehicle.wheeled.car"');
-  return { nodes: roots, materials, ...(typeof raw["archetype"] === "string" ? { archetype: raw["archetype"] } : {}) };
+  return { nodes: roots, materials: scene, ...(typeof raw["archetype"] === "string" ? { archetype: raw["archetype"] } : {}) };
 }
