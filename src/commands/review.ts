@@ -1,15 +1,42 @@
 import { statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { findProjectRoot, toResPath } from "../project/files.js";
 import { assertPathExists } from "../scan/scan.js";
 import { toSarif } from "../review/sarif.js";
 import { reviewAnnotations } from "../review/annotations.js";
+import { checkView, inView, isNarrowed, narrowReport, SEVERITIES, showsInfos, viewLabel, type FindingView } from "../review/control.js";
 import { formatDelta, reviewDelta } from "../review/delta.js";
-import { formatReview, formatReviewSummary } from "../review/format.js";
+import { formatControls, formatReview, formatReviewSummary } from "../review/format.js";
+import { CATEGORIES, type Category, type Severity } from "../review/rules.js";
 import { reviewLearning } from "../learn/hooks.js";
 import type { Detail } from "../scan/format.js";
 import { BASE_FILES_HELP, BASE_HELP, collect, parseNumber, writeOut } from "./output.js";
+
+/** A repeatable option with fixed choices; a wrong value gets commander's own "Allowed choices are ..." message. */
+function choiceOption<T extends string>(flags: string, description: string, choices: readonly T[]): Option {
+  return new Option(flags, description).choices(choices).argParser((value: string, previous: T[] | undefined) => {
+    if (!(choices as readonly string[]).includes(value)) throw new InvalidArgumentError(`Allowed choices are ${choices.join(", ")}.`);
+    return [...(previous ?? []), value as T];
+  });
+}
+
+interface ReviewCliOptions {
+  detail: Detail;
+  includeAddons?: boolean;
+  base: string[];
+  baseFiles: string[];
+  onlyNew?: boolean;
+  target?: string;
+  from?: string;
+  minScore?: number;
+  json?: boolean;
+  sarif?: boolean;
+  github?: boolean;
+  rule: string[];
+  category?: Category[];
+  severity?: Severity[];
+}
 
 export function reviewCommand(): Command {
   return new Command("review")
@@ -20,27 +47,41 @@ export function reviewCommand(): Command {
     .option("--base <dir>", BASE_HELP, collect, [])
     .option("--base-files <file>", BASE_FILES_HELP, collect, [])
     .option("--only-new", "show only findings that are new since the last review of this project, the rest as one line each (the memory is in .godot/godotwright/)")
+    .option("--rule <id>", "show only findings of this rule, e.g. api/infer-variant (repeatable; the scores stay for the whole project)", collect, [])
+    .addOption(choiceOption("--category <name>", "show only findings of this category (repeatable)", CATEGORIES))
+    .addOption(choiceOption("--severity <level>", "show only findings of this severity (repeatable)", SEVERITIES))
     .option("--target <version>", "Godot release the project moves to, 4.1 to 4.7 (default 4.7): only changes up to it count")
     .option("--from <version>", "release the project comes from (default: the version saved in project.godot)")
     .option("--min-score <score>", "exit with code 1 when the overall score is lower", parseNumber)
     .option("--json", "print the report as JSON")
     .option("--sarif", "print the report as SARIF 2.1.0, for GitHub code scanning (findings inline on pull requests)")
     .option("--github", "print findings as GitHub Actions workflow annotations (no code-scanning permission needed)")
-    .action((paths: string[], options: { detail: Detail; includeAddons?: boolean; base: string[]; baseFiles: string[]; onlyNew?: boolean; target?: string; from?: string; minScore?: number; json?: boolean; sarif?: boolean; github?: boolean }, command: Command) => {
+    .action((paths: string[], options: ReviewCliOptions, command: Command) => {
       // A path that is not there is an error, not a silent "review the project around it".
       paths.forEach(assertPathExists);
       const files = paths.filter((p) => statSync(p).isFile());
       const path = paths.find((p) => !files.includes(p)) ?? (files[0] ? dirname(resolve(files[0])) : ".");
-      // Named files narrow the findings shown, not the review: scores and counts stay for the whole project.
+      // Named files, rules, categories and severities narrow the findings shown, not the review: scores, counts and
+      // the exit code stay those of the whole project.
       const root = findProjectRoot(path) ?? path;
       const focus = files.map((f) => toResPath(root, resolve(f)));
+      const view: FindingView = { files: focus, rules: options.rule, categories: options.category ?? [], severities: options.severity ?? [] };
+      // A typo in a rule id is an error with a "did you mean", not an empty list.
+      checkView(view);
       // A file named in res://addons/ is reviewed even without --include-addons: no findings for a file that was never
       // looked at would read as a clean bill.
       const includeAddons = options.includeAddons || focus.some((f) => f.startsWith("res://addons/"));
       const full = reviewLearning(path, { includeAddons, base: options.base, baseFiles: options.baseFiles, target: options.target, from: options.from });
-      const report = focus.length ? { ...full, findings: full.findings.filter((f) => focus.includes(f.file)) } : full;
-      if (focus.length && !options.json && !options.sarif && !options.github) writeOut(command, `findings shown only for: ${focus.join(", ")} (scores are for the whole project)\n`);
-      const delta = reviewDelta(path, report);
+      const report = narrowReport(full, view);
+      const narrowed = isNarrowed(view);
+      // A rule named, or infos asked for: brief output lists its infos too (otherwise they would all be "+N more").
+      const infos = options.detail === "full" || showsInfos(view);
+      if (narrowed && !options.json && !options.sarif && !options.github) writeOut(command, `findings shown only for: ${viewLabel(view)} (scores are for the whole project)\n`);
+      // The memory of --only-new is the whole project, whatever is shown: the next review without a filter compares
+      // with all of it.
+      const whole = reviewDelta(path, full);
+      const keep = inView(view);
+      const delta = narrowed ? { ...whole, fresh: whole.fresh.filter(keep), open: whole.open.filter(keep) } : whole;
       // SARIF paths are relative to the repository root. Running from the repository root with the project in a
       // subfolder passes that folder as the path; keep today's project-relative output when run inside the project.
       const relativeRoot = relative(process.cwd(), root);
@@ -49,16 +90,29 @@ export function reviewCommand(): Command {
         : "";
       if (options.github) {
         const lines = reviewAnnotations(report, {
-          detailFull: options.detail === "full",
+          detailFull: infos,
           projectRoot: root,
         });
         writeOut(command, lines.length ? `${lines.join("\n")}\n` : "");
       } else if (options.sarif) {
         writeOut(command, `${JSON.stringify(toSarif(report, { prefix: sarifPrefix }), null, 2)}\n`);
-      } else if (options.json) writeOut(command, `${JSON.stringify(options.onlyNew ? { ...report, delta: { new: delta.fresh, stillOpen: delta.open, fixed: delta.fixed, previous: delta.previous, first: delta.first } } : report, null, 2)}\n`);
-      else if (options.onlyNew) writeOut(command, `${formatReviewSummary(report)}\n${formatDelta(delta, { noInfos: options.detail !== "full" })}`);
-      else writeOut(command, formatReview(report, options.detail));
-      const errors = report.categories.reduce((n, c) => n + c.errors, 0);
-      if (errors > 0 || (options.minScore !== undefined && report.overall < options.minScore)) process.exitCode = 1;
+      } else if (options.json) {
+        const json = {
+          ...report,
+          ...(narrowed ? { shown: viewJson(view) } : {}),
+          ...(options.onlyNew ? { delta: { new: delta.fresh, stillOpen: delta.open, fixed: delta.fixed, previous: delta.previous, first: delta.first } } : {}),
+        };
+        writeOut(command, `${JSON.stringify(json, null, 2)}\n`);
+      } else if (options.onlyNew) {
+        const controls = formatControls(report).map((line) => `${line}\n`).join("");
+        writeOut(command, `${formatReviewSummary(report)}\n${formatDelta(delta, { noInfos: !infos })}${controls}`);
+      } else writeOut(command, formatReview(report, options.detail, { infos }));
+      const errors = full.categories.reduce((n, c) => n + c.errors, 0);
+      if (errors > 0 || (options.minScore !== undefined && full.overall < options.minScore)) process.exitCode = 1;
     });
+}
+
+/** The view in --json: only the lists that narrow it. */
+function viewJson(view: FindingView): FindingView {
+  return Object.fromEntries(Object.entries(view).filter(([, list]) => Array.isArray(list) && list.length)) as FindingView;
 }

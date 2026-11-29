@@ -38,6 +38,8 @@ export const ReviewOutput = {
   project: z.string(),
   overall: z.number(),
   categories: z.record(z.string(), z.number()),
+  /** Findings of the whole project left out on purpose (godotwright-ignore comments, rules off in godotwright.json). */
+  ignored: z.number(),
 };
 export const CheckOutput = {
   ...common,
@@ -97,6 +99,7 @@ export function reviewData(report: ReviewReport, list: Finding[], cap: number): 
     project: report.project,
     overall: report.overall,
     categories: Object.fromEntries(report.categories.map((c) => [c.category, c.score])),
+    ignored: report.ignored?.count ?? 0,
   };
 }
 

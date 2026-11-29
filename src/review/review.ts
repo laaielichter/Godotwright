@@ -12,10 +12,15 @@ import { checkShaders } from "./checks/shader.js";
 import { checkScenePerformance, checkScriptPerformance } from "./checks/performance.js";
 import { checkScriptQuality, checkUnusedSignals, type TypingStats } from "./checks/quality.js";
 import { checkStructure } from "./checks/structure.js";
+import { checkMissingReturn } from "./checks/returns.js";
+import { checkNullFlow } from "./checks/nullflow.js";
+import { checkOrphanOverrides } from "./checks/overrides.js";
+import { checkUnsetExports } from "./checks/exports.js";
 import { checkScriptVersion, checkVersionChanges, crosses, NEWEST_TARGET, RULE_SINCE, versionRange, type VersionRange } from "./checks/version.js";
 import { compareVersions } from "../api/removed.js";
 import { ProjectModel } from "./model.js";
 import { CATEGORIES, CATEGORY_WEIGHTS, type Category, type Finding, type Severity } from "./rules.js";
+import { applyControls, readReviewConfig, type Ignored } from "./control.js";
 import { withoutSubResource } from "../project/files.js";
 
 export interface ReviewOptions {
@@ -67,6 +72,13 @@ export interface ReviewReport {
   upgrade?: VersionRange;
   /** Set when learning adjusted the findings. */
   learning?: { downgraded: string[]; softened?: string[]; hidden: number };
+  /**
+   * Findings left out on purpose (godotwright-ignore comments, rules off in godotwright.json): not in `findings`, the
+   * scores or the counts. Set when something was ignored or a rule is off.
+   */
+  ignored?: Ignored;
+  /** Rules godotwright.json gives another level ("review": {"rules": {...}}), with that level. */
+  ruleLevels?: Record<string, Severity>;
 }
 
 /** Points lost per finding, and the most one rule can take from a category. */
@@ -75,8 +87,17 @@ const RULE_CAP = 30;
 
 const SEVERITY_ORDER: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
 
+/** The order findings are listed in: errors first, then by category, file and line. */
+const byOrder = (a: Finding, b: Finding): number =>
+  SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+  CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) ||
+  a.file.localeCompare(b.file) ||
+  (a.line ?? 0) - (b.line ?? 0);
+
 export function reviewProject(path: string, options: ReviewOptions = {}): ReviewReport {
   const data = loadProject(path, { overrides: options.overrides, base: options.base, baseFiles: options.baseFiles });
+  // A wrong godotwright.json "review" entry stops the review before any work, with a message that names it.
+  const config = readReviewConfig(data.root);
   const api = GodotApi.load();
   const range = versionRange(data.map.project.godotVersion, { from: options.from, target: options.target });
   const pm = new ProjectModel(data, api);
@@ -105,6 +126,8 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
     findings.push(...checkScriptPhysics(pm, script));
     findings.push(...checkScriptPitfalls(pm, script));
     findings.push(...checkScriptRuntime(pm, script));
+    findings.push(...checkMissingReturn(pm, script));
+    findings.push(...checkNullFlow(pm, script));
     const quality = checkScriptQuality(pm, script);
     findings.push(...quality.findings);
     typing.typed += quality.typing.typed;
@@ -117,19 +140,19 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   findings.push(...checkShaders(pm).filter(project));
   findings.push(...checkUnusedSignals(pm).filter(project));
   findings.push(...checkStructure(pm, { foreignClasses, upgrade: range }).filter(project));
+  findings.push(...checkOrphanOverrides(pm, { overrides: options.overrides, base: options.base }).filter(project));
+  findings.push(...checkUnsetExports(pm).filter(project));
   findings.push(...checkVersionChanges(pm, range).filter(project));
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));
 
-  const adjusted = options.learning ? adjustFindings(findings, options.learning, options.shared) : undefined;
-  const sorted = (adjusted?.findings ?? findings).sort(
-    (a, b) =>
-      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
-      CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) ||
-      a.file.localeCompare(b.file) ||
-      (a.line ?? 0) - (b.line ?? 0),
-  );
+  // What the project decided on purpose (godotwright.json "review", godotwright-ignore comments): ignored findings leave
+  // the list, the scores and the exit code, and are counted. Before learning: an ignore is not feedback.
+  const controlled = applyControls(findings, data.sources, config, (file) => inScope(file) && focused(file));
+  controlled.ignored?.findings.sort(byOrder);
+  const adjusted = options.learning ? adjustFindings(controlled.findings, options.learning, options.shared) : undefined;
+  const sorted = (adjusted?.findings ?? controlled.findings).sort(byOrder);
   const typingPercent = typing.total === 0 ? 100 : Math.round((100 * typing.typed) / typing.total);
   const categories = CATEGORIES.map((category) => score(category, sorted, typingPercent));
   const overall = Math.round(categories.reduce((sum, c) => sum + c.score * CATEGORY_WEIGHTS[c.category], 0));
@@ -147,6 +170,8 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
     ...(adjusted && (adjusted.downgraded.length || adjusted.hidden || adjusted.softened?.length)
       ? { learning: { downgraded: adjusted.downgraded, ...(adjusted.softened?.length ? { softened: adjusted.softened } : {}), hidden: adjusted.hidden } }
       : {}),
+    ...(controlled.ignored ? { ignored: controlled.ignored } : {}),
+    ...(controlled.levels ? { ruleLevels: controlled.levels } : {}),
   };
 }
 
