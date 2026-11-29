@@ -63,7 +63,9 @@ const MAX_READ = 8 * 1024 * 1024;
 const FRESH_MS = 1000;
 const HEAD = /^(?:SCRIPT ERROR|USER ERROR|SHADER ERROR|ERROR|SCRIPT WARNING|USER WARNING|SHADER WARNING|WARNING):/;
 /** Output of Godotwright's own runner scripts: their marker lines, or their scripts under .godot/godotwright/. */
-const TOOL_RUN = /^\s*GODOTWRIGHT_[A-Z]|res:\/\/\.godot\/godotwright\//m;
+const TOOL_MARKER = /^\s*GODOTWRIGHT_[A-Z]/m;
+const TOOL_SCRIPT = /res:\/\/\.godot\/godotwright\//;
+const isToolRun = (text: string) => TOOL_MARKER.test(text) || TOOL_SCRIPT.test(text);
 
 /** Reads a segment: complete lines only, without an error block that may still be written. */
 function readSegment(seg: Segment, now: number): { text: string; to: number; fp: string; more: boolean; mtimeMs: number; head: string } {
@@ -102,7 +104,7 @@ function readSegment(seg: Segment, now: number): { text: string; to: number; fp:
 
 function runOf(seg: Segment, now: number): { run: LogRun; more: boolean; fp: string } {
   const r = readSegment(seg, now);
-  const tool = TOOL_RUN.test(r.head) || TOOL_RUN.test(r.text);
+  const tool = isToolRun(r.head) || isToolRun(r.text);
   return {
     run: {
       file: seg.name,

@@ -119,13 +119,15 @@ const CHECKER_RES = `res://${CHECKER_DIR}/check.gd`;
 /** A missing res:// file in a Godot message ("Preload file "res://x" does not exist", "Could not resolve ... "res://x""). */
 const MISSING_FILE = /(?:does not exist|Could not resolve|Failed loading resource|No loader found|Cannot open file|not found)[^"]*"(res:\/\/[^"]+)"|"(res:\/\/[^"]+)"[^"]*(?:does not exist|could not be found)/i;
 /** The same, in the messages Godot prints the path in without quotes ("Failed loading resource: res://x.png."). */
-const MISSING_UNQUOTED = /^(?:Failed loading resource|Resource file not found|No loader found for resource): |referenced non-existent resource at: res:\/\//;
+const MISSING_UNQUOTED_START = /^(?:Failed loading resource|Resource file not found|No loader found for resource): /;
+/** Anywhere in the message: "... referenced non-existent resource at: res://x". */
+const MISSING_UNQUOTED_ANY = /referenced non-existent resource at: res:\/\//;
 
 /** The res:// file a Godot message says is missing, if it says so. */
 export function missingFile(message: string): string | undefined {
   const quoted = MISSING_FILE.exec(message);
   if (quoted) return quoted[1] ?? quoted[2];
-  return MISSING_UNQUOTED.test(message) ? mentionedPaths(message).at(-1) : undefined;
+  return MISSING_UNQUOTED_START.test(message) || MISSING_UNQUOTED_ANY.test(message) ? mentionedPaths(message).at(-1) : undefined;
 }
 
 /**

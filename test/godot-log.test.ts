@@ -188,9 +188,9 @@ describe("Godot's own log of a Godotwright run", () => {
     expect(game.written).toBe(true);
     // Before the game's own arguments, so Godot reads it.
     expect(game.args.indexOf("--log-file")).toBe(game.args.indexOf("--") - 2);
-    expect(existsSync(file)).toBe(false);
     expect(existsSync(userLog)).toBe(false);
-    writeFileSync(file, "left from a session that stopped itself\n");
+    // "wx" fails if the log is there: the session left none behind, and the write cannot race a check.
+    writeFileSync(file, "left from a session that stopped itself\n", { flag: "wx" });
     await stopSession(root);
     expect(existsSync(file)).toBe(false);
   });
