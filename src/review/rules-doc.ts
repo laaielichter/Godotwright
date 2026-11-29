@@ -1,11 +1,12 @@
 import { CATEGORIES, RULES } from "./rules.js";
 
 function escapeTableCell(text: string): string {
-  // Keep inline code verbatim except for pipes, which GFM tables also escape inside code spans.
-  const codeSpanOrAngle = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|[<>]/g;
+  // Prose backslashes are literal even before Markdown punctuation.
+  // Matched backtick runs mark intentional code. GFM tables require pipe escapes in both.
+  const codeSpanOrProsePunctuation = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|[\\<>]/gs;
   return text
     .replace(/\r\n?|\n/g, " ")
-    .replace(codeSpanOrAngle, (match, fence: string | undefined) => fence ? match : `\\${match}`)
+    .replace(codeSpanOrProsePunctuation, (match, fence: string | undefined) => fence ? match : `\\${match}`)
     .replace(/\|/g, "\\|");
 }
 
