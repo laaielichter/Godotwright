@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative } from "node:path";
 import { applyLearningUndo, saveLearning, type LearningUndo } from "../learn/store.js";
 import { fromResPath, toResPath } from "../project/files.js";
@@ -365,12 +365,8 @@ export function undoJournal(path: string, options: { steps?: number; force?: boo
     const restored: string[] = [];
     const removed: string[] = [];
     for (const m of [...moves].reverse()) {
-      const to = fromResPath(root, m.to);
       // Forced, and the file is gone: there is nothing to rename back.
-      if (!existsSync(to)) continue;
-      const from = fromResPath(root, m.from);
-      mkdirSync(dirname(from), { recursive: true });
-      renameSync(to, from);
+      if (!moveBack(fromResPath(root, m.to), fromResPath(root, m.from))) continue;
       restored.push(m.from);
       removed.push(m.to);
     }
@@ -481,4 +477,37 @@ export function formatUndo(r: UndoResult): string {
   out.push(`${r.left} older write${r.left === 1 ? "" : "s"} can still be undone.`);
   if (r.undone.length) out.push("Next: godot_review the restored files; a running game session needs a reload or restart to see them.");
   return `${out.join("\n")}\n`;
+}
+
+/**
+ * Renames a moved file back, making its old folder when that is gone too. False when the file itself is gone (a
+ * forced undo of a file deleted since); a folder made for it is removed again. One rename, no exists check first, so
+ * nothing can change between a check and the rename.
+ */
+function moveBack(to: string, from: string): boolean {
+  const gone = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
+  try {
+    renameSync(to, from);
+    return true;
+  } catch (error) {
+    if (!gone(error)) throw error;
+  }
+  const made = mkdirSync(dirname(from), { recursive: true });
+  try {
+    renameSync(to, from);
+    return true;
+  } catch (error) {
+    if (made) {
+      for (let dir = dirname(from); ; dir = dirname(dir)) {
+        try {
+          rmdirSync(dir);
+        } catch {
+          break;
+        }
+        if (dir === made) break;
+      }
+    }
+    if (gone(error)) return false;
+    throw error;
+  }
 }

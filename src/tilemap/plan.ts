@@ -59,14 +59,21 @@ export function openDoc(path: string, options: OpenOptions, extensions: string[]
   const start = options.project ?? (path.startsWith("res://") ? process.cwd() : dirname(resolve(path)));
   const root = projectRootOf(start);
   let full = path.startsWith("res://") ? fromResPath(root, path) : isAbsolute(path) ? path : resolve(path);
-  if (!existsSync(full) && options.project && !path.startsWith("res://")) {
+  // Read once, without an exists check first (nothing can change between the check and the read).
+  let read = readText(full);
+  if (read === "missing" && options.project && !path.startsWith("res://")) {
     const rel = relative(resolve(options.project), full);
     const fromRoot = rel && !rel.startsWith("..") && !isAbsolute(rel) ? join(root, rel) : undefined;
-    if (fromRoot && existsSync(fromRoot)) full = fromRoot;
+    const there = fromRoot ? readText(fromRoot) : "missing";
+    if (fromRoot && there !== "missing") {
+      full = fromRoot;
+      read = there;
+    }
   }
-  if (!existsSync(full)) throw fail(`${path} does not exist`);
+  if (read === "missing") throw fail(`${path} does not exist`);
   if (!extensions.some((e) => full.endsWith(e))) throw fail(`${path} is not a text ${extensions.includes(".tres") ? "scene or resource" : "scene"} (${extensions.join(", ")})`);
-  const original = readFileSync(full, "utf8");
+  if (read === "folder") throw fail(`${path} is a folder, not a file`);
+  const original = read;
   const eol = original.includes("\r\n") ? "\r\n" : "\n";
   const lines = original.split(eol);
   let file: ResourceFile;
@@ -185,4 +192,16 @@ export function formatTextPlan(kind: string, plan: TextEditPlan): string {
   for (const w of plan.warnings) out.push(`warning: ${w}`);
   if (plan.review) out.push(`review errors: ${plan.review.before} before, ${plan.review.after} after${plan.review.after > plan.review.before ? "  <- the change broke something: run godotwright review" : ""}`);
   return `${out.join("\n")}\n`;
+}
+
+/** A file's text, or "missing" when there is no such file, or "folder" when the path is a folder. */
+function readText(path: string): string | "missing" | "folder" {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+    if (code === "EISDIR") return "folder";
+    throw error;
+  }
 }
