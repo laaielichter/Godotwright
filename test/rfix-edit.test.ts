@@ -1,4 +1,4 @@
-import { cpSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ProtectedPathError } from "../src/project/protect.js";
@@ -15,10 +15,10 @@ const checks = (plan: { skipped: { file: string; line: number }[] }) => plan.ski
 function snapshot(root: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      if (name === ".godot") continue;
-      if (statSync(full).isDirectory()) walk(full);
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.name === ".godot") continue;
+      if (entry.isDirectory()) walk(full);
       else out[relative(root, full)] = readFileSync(full, "utf8");
     }
   };
