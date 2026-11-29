@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, delimiter, join, resolve as resolvePath } from "node:path";
-import { CancelledError, ProgressParser, currentRun, phaseOf, throttle } from "./progress.js";
+import { CancelledError, ProgressParser, currentRun, phaseOf, throttle, throwIfCancelled } from "./progress.js";
 
 export class GodotNotFoundError extends Error {
   constructor() {
@@ -286,11 +286,10 @@ export function runGodot(bin: string, args: string[], options: RunOptions = {}):
   const report = context?.onProgress && phase !== "version" ? throttle(context.onProgress) : undefined;
   const parser = report ? new ProgressParser(phase) : undefined;
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new CancelledError());
-      return;
-    }
+    throwIfCancelled(signal);
     report?.(`${phase}: started`, true);
+    // The progress callback can cancel synchronously, before the child and its abort listener exist.
+    throwIfCancelled(signal);
     // With a signal, Godot gets its own process group so a cancel stops what it started too. Without one (the CLI),
     // it stays in ours, so Ctrl+C in a terminal still reaches it.
     const group = signal !== undefined && process.platform !== "win32";
