@@ -579,7 +579,7 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
   const full = (res: string) => fromResPath(root, res);
   const changed = [...texts].filter(([, t]) => t.lines.some((l, i) => l !== t.original[i]));
   for (const p of [...changed.map(([f]) => f), ...moves.flatMap((m) => [m.from, m.to]), ...stamps.map((s) => s.file), ...deletes.map((d) => d.file)]) assertWritable(full(p));
-  const journal = new JournalWriter(root, "uid", `uid sync: ${plural(moves.length, "move")}, ${plural(paths.length, "path")}, ${plural(stamps.length, "new .uid file")}`);
+  const journal = new JournalWriter(root, "uid sync", `uid sync: ${plural(moves.length, "move")}, ${plural(paths.length, "path")}, ${plural(stamps.length, "new .uid file")}`);
   const remove = (res: string) => {
     journal.remember(full(res));
     rmSync(full(res), { force: true });

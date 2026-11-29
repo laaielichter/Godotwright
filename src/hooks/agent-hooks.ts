@@ -250,7 +250,7 @@ export function stop(input: HookInput, context: HookContext = {}): HookOutput | 
       still.push(...errors);
     }
   }
-  const signature = createHash("sha1").update(still.map(findingLine).join("\n")).digest("hex");
+  const signature = createHash("sha256").update(still.map(findingLine).join("\n")).digest("hex");
   const asked = state.stopAsked === signature;
   if (still.length) state.stopAsked = signature;
   writeState(context, input.session_id, state);
