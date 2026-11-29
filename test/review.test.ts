@@ -1599,8 +1599,62 @@ describe("scene and resource integrity", () => {
     expect(locked.filter((l) => l.includes("locked-instance")).map((l) => l.replace(/ warning .* at "/, ' at "').replace(/",.*$/, ""))).toEqual(['res://inh.tscn:7: at "L', 'res://mid.tscn:9: at "L', 'res://top.tscn:9: at "M/L']);
   });
 
-  it("ignores a .uid file left behind by a moved script (Godot 4.7.2 does too)", () => {
-    expect(quiet({ "new.gd": "extends Node\n", "new.gd.uid": "uid://cwx83o7xktq7h\n", "old.gd.uid": "uid://cwx83o7xktq7h\n" })).toEqual([]);
+  it("a .uid file left behind with its uid copied along is no duplicate uid (Godot 4.7.2 ignores it): only the leftover is named", () => {
+    expect(quiet({ "new.gd": "extends Node\n", "new.gd.uid": "uid://cwx83o7xktq7h\n", "old.gd.uid": "uid://cwx83o7xktq7h\n" })).toEqual([
+      "res://old.gd.uid:1: info [structure/orphan-uid] old.gd.uid is left behind: res://old.gd is gone, and uid://cwx83o7xktq7h is the uid of res://new.gd now (Godot reads a .uid only next to its file, so this one counts for nothing). Delete it; godotwright uid sync (godot_uid) does.",
+    ]);
+  });
+
+  describe("structure/orphan-uid", () => {
+    // hero.gd moved to player/hero.gd outside the editor: its .uid stayed behind, and the references still use the uid.
+    const moved = {
+      "player/hero.gd": "extends Node\n",
+      "hero.gd.uid": "uid://bhero0script1\n",
+      "main.tscn": '[gd_scene format=3]\n\n[ext_resource type="Script" uid="uid://bhero0script1" path="res://hero.gd" id="1_h"]\n\n[node name="Main" type="Node"]\nscript = ExtResource("1_h")\n',
+      "spawner.gd": 'extends Node\n\nconst HERO = preload("uid://bhero0script1")\n',
+    };
+    const review = (files: Record<string, string>) => reviewProject(makeProject({ "project.godot": PROJECT, ".gitignore": ".godot/\n", ...files }));
+
+    it("names the .uid whose file is gone, the references that still use its uid, and uid sync", () => {
+      const lines = review(moved).findings.filter((f) => f.rule === "structure/orphan-uid").map(formatFinding);
+      expect(lines).toEqual([
+        "res://hero.gd.uid:1: warning [structure/orphan-uid] hero.gd.uid is left behind: res://hero.gd is gone, and Godot reads a .uid only next to its file, so uid://bhero0script1 belongs to no file; 2 references still name it (res://main.tscn:3, res://spawner.gd:3) and find no file by it. A file moved outside the editor gets a new uid at its new place on Godot's next scan: run godotwright uid sync (godot_uid) to move the .uid next to it and point the references there, or to delete it when the file was deleted.",
+      ]);
+    });
+
+    it("reports the references broken by the move again: the uid no longer stands in for the missing file", () => {
+      const broken = review(moved).findings.filter((f) => f.rule === "structure/broken-reference").map(formatFinding);
+      expect(broken).toEqual([
+        expect.stringMatching(/^res:\/\/main\.tscn:3: error \[structure\/broken-reference\] missing Script: res:\/\/hero\.gd$/),
+        expect.stringMatching(/^res:\/\/spawner\.gd:3: error \[structure\/broken-reference\] preload\(\) path not found: uid:\/\/bhero0script1$/),
+      ]);
+    });
+
+    it("says what it can when nothing names the uid, or the .uid holds no uid", () => {
+      const lines = review({ "gone.gd.uid": "uid://bgone0script1\n", "junk.gd.uid": "not a uid\n" })
+        .findings.filter((f) => f.rule === "structure/orphan-uid")
+        .map(formatFinding);
+      expect(lines).toEqual([
+        expect.stringMatching(/^res:\/\/gone\.gd\.uid:1: warning .*res:\/\/gone\.gd is gone, .* so uid:\/\/bgone0script1 belongs to no file\. A file moved/),
+        expect.stringMatching(/^res:\/\/junk\.gd\.uid:1: warning .*res:\/\/junk\.gd is gone, .* so its uid belongs to no file\. A file moved/),
+      ]);
+    });
+
+    it("stays quiet on .uid files next to their file, in addons, in a base project, and for files only the shipped game has", () => {
+      const base = makeProject({ "project.godot": PROJECT, "base_left.gd.uid": "uid://bbase0left1\n" });
+      const root = makeProject({
+        "project.godot": PROJECT,
+        ".gitignore": ".godot/\n",
+        "godotwright.json": JSON.stringify({ base: [base], baseFiles: ["pck.txt"] }),
+        "pck.txt": "res://shipped.gd\n",
+        "shipped.gd.uid": "uid://bshipped0gd1\n",
+        "here.gd": "extends Node\n",
+        "here.gd.uid": "uid://bhere0script1\n",
+        "addons/tool/left.gd.uid": "uid://baddon0left1\n",
+      });
+      expect(reviewProject(root).findings.filter((f) => f.rule === "structure/orphan-uid").map(formatFinding)).toEqual([]);
+      expect(reviewProject(root, { includeAddons: true }).findings.filter((f) => f.rule === "structure/orphan-uid").map((f) => f.file)).toEqual(["res://addons/tool/left.gd.uid"]);
+    });
   });
 
   it("checks against the base project, but not a base's own problems or files only a .pck has", () => {

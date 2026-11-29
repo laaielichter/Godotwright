@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { allClasses, maskCSharp } from "../godot/csharp.js";
 import { logicalLines } from "../godot/gdscript.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
@@ -51,6 +51,49 @@ const clip = (s: string): string => {
 };
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** A path written without a scheme in GDScript, as Godot resolves it. */
+export interface RelativePath {
+  /** Where the path's text is on the line (inside the quotes). */
+  start: number;
+  end: number;
+  written: string;
+  /** The res:// path it names. */
+  path: string;
+  /** True when it starts from the script's folder (preload, extends); false when it starts from res:// (load). */
+  fromScript: boolean;
+}
+
+/**
+ * The paths without a scheme in one line of GDScript (`text`, and `code`: the same text with strings and comments
+ * blanked) and the res:// file each names. Godot reads preload("x") and extends "x" from the script's folder
+ * (gdscript_analyzer.cpp: `script_path.get_base_dir().path_join(path)`), and load("x") and ResourceLoader.load("x")
+ * from res:// (ResourceLoader::_validate_local_path). A path that climbs out of the project names nothing.
+ */
+export function relativeResourcePaths(script: string, text: string, code: string): RelativePath[] {
+  const out: RelativePath[] = [];
+  const folder = posix.dirname(withoutSubResource(script).replace(/^res:\/\//, ""));
+  const add = (m: RegExpExecArray, quote: number, body: number, fromScript: boolean) => {
+    const at = m.indices?.[quote]?.[0] ?? -1;
+    const span = m.indices?.[body];
+    const written = m[body] ?? "";
+    // The call or keyword must be code, not text in a string or a comment.
+    if (at < 0 || !span || code.slice(m.index, at) !== text.slice(m.index, at)) return;
+    if (written === "" || written.startsWith("/") || written.includes(":/") || written.includes(":\\")) return;
+    const joined = posix.normalize(fromScript && folder !== "." ? posix.join(folder, written) : written);
+    if (joined === ".." || joined.startsWith("../")) return;
+    out.push({ start: span[0], end: span[1], written, path: `res://${joined.replace(/^\.\//, "")}`, fromScript });
+  };
+  for (const m of text.matchAll(/(?<![\w.])(?:ResourceLoader\s*\.\s*)?(preload|load)\s*\(\s*(["'])([^"'\n]*)\2/dg)) add(m, 2, 3, m[1] === "preload" && !m[0].startsWith("ResourceLoader"));
+  for (const m of text.matchAll(/(?<![\w.])extends\s+(["'])([^"'\n]*)\1/dg)) add(m, 1, 2, true);
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** Whether a string literal's text is the name, `%name`, or a path with the name (or `%name`) as one of its parts. */
+function namesIt(body: string, name: string): boolean {
+  if (body === name || body === `%${name}`) return true;
+  return !body.includes("://") && body.includes("/") && body.split("/").some((p) => p === name || p === `%${name}`);
+}
+
 /**
  * Finds every place a name is used in a project, offline and without the editor: in GDScript code (not in comments),
  * as a string where Godot looks names up (signals, input actions, groups, methods, resource paths), in node paths,
@@ -76,6 +119,7 @@ export function findUsages(path: string, name: string, options: UsageOptions = {
     for (const ll of logicalLines(source)) {
       if (isResource) {
         for (const r of resNames) if (ll.text.includes(`"${r}"`) || ll.text.includes(`'${r}'`)) add({ file, line: ll.line, kind: "resource", text: clip(ll.text) });
+        if (resPath && relativeResourcePaths(file, ll.text, ll.code).some((p) => p.path === resPath)) add({ file, line: ll.line, kind: "resource", text: clip(ll.text) });
         continue;
       }
       if (DEFINITION(escape(wanted)).test(ll.code)) {
@@ -97,9 +141,8 @@ export function findUsages(path: string, name: string, options: UsageOptions = {
         }
       }
       if (found) continue;
-      // Names Godot looks up at run time: connect("sig"), emit_signal("sig"), is_action_pressed("jump"), add_to_group("enemies"), get_node("Player").
-      const lit = new RegExp(`&?["']${escape(wanted)}["']|["'][^"']*/${escape(wanted)}["']|["']${escape(wanted)}/[^"']*["']`);
-      if (lit.test(ll.text)) add({ file, line: ll.line, kind: "string", text: clip(ll.text) });
+      // Names Godot looks up at run time: connect("sig"), emit_signal("sig"), is_action_pressed("jump"), add_to_group("enemies"), get_node("Player"), get_node("%Player"), "Level/Player/Gun".
+      if ([...ll.text.matchAll(/(["'])([^"'\n]*)\1/g)].some((m) => namesIt(m[2] ?? "", wanted))) add({ file, line: ll.line, kind: "string", text: clip(ll.text) });
     }
   }
 

@@ -8,7 +8,7 @@ You find why a Godot project misbehaves and prove it. You may run Godot headless
 files only when the caller asked for a fix, and then as little as possible.
 
 1. Get the exact symptom: `godot_doctor` with the symptom first; then the message as Godot printed it (runtime errors
-   carry their call chain), or a reproduction: `godot_play` with `watch`, `until` the moment it goes wrong, `signals`
+   carry their call chain; when the user saw it in a run they started from the editor, `godot_logs` reads that run), or a reproduction: `godot_play` with `watch`, `until` the moment it goes wrong, `signals`
    for the order of events, and `expect` to state what should hold. When the world loads slowly, start a
    `godot_session` once and step it with `godot_game` instead of replaying from frame 0 each time (after a fix,
    `reload` the script into it); stop it at the end.

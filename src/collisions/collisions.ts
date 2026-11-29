@@ -62,6 +62,8 @@ export interface CollisionReport {
   problems: CollisionProblem[];
   /** Lines of code that change a layer or mask: the scenes are not the whole story there. */
   inCode: { file: string; line: number; text: string }[];
+  /** CSG shapes that have collision layers but no collision: use_collision off, or not the root of their CSG tree. */
+  csgOff: { scene: string; node: string; line: number; class: string; why: string }[];
   names: Record<Dim, Record<number, string>>;
 }
 
@@ -128,6 +130,14 @@ export function collisionMap(path: string, options: LoadOptions = {}): Collision
   const nodes: PhysicsNode[] = [];
   const problems: CollisionProblem[] = [];
   const SHAPES = /^Collision(Shape|Polygon)[23]D$/;
+  // A CSG shape collides only with use_collision on (off by default), and only as the root of its CSG tree: Godot
+  // makes the static body for the root shape alone (csg_shape.cpp: `use_collision && is_root_shape()`). Code that
+  // turns use_collision on can make any of them collide, so then a root shape without it still counts.
+  const csgInCode =
+    [...data.scripts.values()].some((o) => o.logicalLines.some((ll) => /\buse_collision\s*=(?!=)|\bset_use_collision\s*\(/.test(ll.code))) ||
+    [...data.csharp.values()].some((c) => /\bUseCollision\s*=(?!=)|\bSetUseCollision\s*\(/.test(c.source));
+  const isCsg = (type: string | undefined) => type !== undefined && api.inheritsFrom(type, "CSGShape3D");
+  const csgOff: CollisionReport["csgOff"] = [];
   for (const [scene, res] of data.resources) {
     // A base game's nodes count (what is on which layer), but only the project's own are judged.
     const own = !data.external.has(scene) && !scene.startsWith("res://addons/");
@@ -146,6 +156,19 @@ export function collisionMap(path: string, options: LoadOptions = {}): Collision
       const k = r.type ? kindOf(r.type) : undefined;
       if (!r.type || !k) continue;
       const placed = !node.type;
+      if (isCsg(r.type)) {
+        const parentPath = node.path === "." ? undefined : node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : ".";
+        const parent = parentPath === undefined ? undefined : res.nodes.find((n) => n.path === parentPath);
+        const off = (why: string) => csgOff.push({ scene, node: node.path === "." ? rootName : node.path, line: node.line, class: r.type!, why });
+        if (parent && isCsg(resolved(data, res, parent).type)) {
+          off(`it is a child of the CSG shape ${parent.path === "." ? rootName : parent.path}, and only the root shape of a CSG tree collides (as one static body, with the root's layers)`);
+          continue;
+        }
+        if (r.props["use_collision"] !== true && !csgInCode) {
+          off("use_collision is off (the default), so it has no collision at all: set use_collision = true to make it a static body");
+          continue;
+        }
+      }
       // A placed instance is the same node as the root of its scene, unless its layers are changed here.
       if (placed && !("collision_layer" in node.props) && !("collision_mask" in node.props) && !("monitoring" in node.props)) continue;
       const outline = r.script ? data.scripts.get(r.script) : undefined;
@@ -227,7 +250,7 @@ export function collisionMap(path: string, options: LoadOptions = {}): Collision
     }
   }
   problems.sort((a, b) => a.scene.localeCompare(b.scene) || a.line - b.line);
-  return { ok: problems.length === 0, project: data.root, nodes, layers, problems, inCode, names };
+  return { ok: problems.length === 0, project: data.root, nodes, layers, problems, inCode, csgOff, names };
 }
 
 const layerText = (value: number, names: Record<number, string>) => {
@@ -283,7 +306,13 @@ export function formatBetween(report: CollisionReport, first: string, second: st
   const as = findPhysics(report, first);
   const bs = findPhysics(report, second);
   const known = () => `Physics nodes: ${[...new Set(report.nodes.map((n) => n.node.slice(n.node.lastIndexOf("/") + 1)))].slice(0, 30).join(", ")}`;
-  if (!as.length || !bs.length) return { ok: false, text: `no physics node is called "${!as.length ? first : second}" (a node name, node path, scene, class_name or Godot class).\n${known()}\n` };
+  if (!as.length || !bs.length) {
+    const name = !as.length ? first : second;
+    const q = name.trim().toLowerCase();
+    const csg = report.csgOff.filter((c) => c.node.toLowerCase() === q || c.node.slice(c.node.lastIndexOf("/") + 1).toLowerCase() === q || `${c.scene.slice(6)}:${c.node}`.toLowerCase() === q);
+    if (csg.length) return { ok: false, text: `${csg.slice(0, 4).map((c) => `${c.scene} ${c.node} (${c.class}) collides with nothing: ${c.why}`).join("\n")}\n` };
+    return { ok: false, text: `no physics node is called "${name}" (a node name, node path, scene, class_name or Godot class).\n${known()}\n` };
+  }
   const out: string[] = [];
   let all = true;
   let pairs = 0;

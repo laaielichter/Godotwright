@@ -103,14 +103,17 @@ export async function doctorProject(path: string, options: DoctorOptions = {}): 
   const learning = currentLearning();
   const shared = bundledLearning();
   const focus = options.files?.map((f) => (f.startsWith("res://") ? f : toResPath(root, f)));
-  const report: ReviewReport = reviewProject(root, { learning: learning ?? emptyLearning(), shared, ...(focus ? { focus } : {}) });
+  // A file named in res://addons/ is looked at, though a project's addons are not: no problems for a file that was never
+  // reviewed would read as "nothing wrong".
+  const includeAddons = focus?.some((f) => f.startsWith("res://addons/")) === true;
+  const report: ReviewReport = reviewProject(root, { learning: learning ?? emptyLearning(), shared, ...(focus ? { focus } : {}), ...(includeAddons ? { includeAddons } : {}) });
   const findings = report.findings.filter((f) => f.severity !== "info");
 
   let check: CheckResult | undefined;
   let godot: DoctorReport["godot"] = options.godot === false ? "skipped" : "ran";
   if (options.godot !== false) {
     try {
-      check = await checkProject(root, { godot: options.godotPath, timeoutMs: options.timeoutMs ?? 300_000 });
+      check = await checkProject(root, { godot: options.godotPath, timeoutMs: options.timeoutMs ?? 300_000, ...(includeAddons ? { includeAddons } : {}) });
     } catch (error) {
       godot = error instanceof GodotNotFoundError ? "not installed" : "failed";
     }

@@ -3,18 +3,47 @@ import { resolveResPath } from "../../project/files.js";
 import { removedClass, removedMember, removedNote, renamedMember } from "../../api/removed.js";
 import { matchingParen, splitAnnotations, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
-import { native, VALUE_TYPES, type ClassModel, type GType, type ProjectModel } from "../model.js";
+import { docType, native, VALUE_TYPES, type ClassModel, type GType, type MemberResult, type ProjectModel } from "../model.js";
 import { closeIndex, isIdent, KEYWORDS, tokenize, type Token } from "../tokens.js";
 
 interface Value {
   type?: GType;
   /** True when the runtime type is exactly the static type (self, singletons, autoloads, class access). */
   exact: boolean;
+  /** True for a local declared without a type (`var t = Thread.new()`): it can hold another type later. */
+  weak?: boolean;
 }
+
+/** Object methods whose first argument names a member: what kind of member it names. */
+const NAMED_BY = new Map<string, "method" | "property" | "signal">([
+  ["call", "method"],
+  ["call_deferred", "method"],
+  ["callv", "method"],
+  ["set", "property"],
+  ["set_deferred", "property"],
+  ["get", "property"],
+  ["connect", "signal"],
+  ["disconnect", "signal"],
+  ["is_connected", "signal"],
+  ["emit_signal", "signal"],
+]);
+
+/** Engine classes whose members are not in the class reference: any setting name, or the methods of a JavaScript or Java object. */
+const OPEN_MEMBERS = new Set(["ProjectSettings", "EditorSettings", "JavaScriptObject", "JavaObject", "JavaClass", "JavaClassWrapper"]);
+
+/** What Godot 3 passed at an argument whose kind changed in Godot 4 (checked against the Godot 3.6 class reference). */
+const GODOT3_ARGUMENTS = new Map<string, { at: number; hint: string }>([
+  ["ResourceSaver.save", { at: 0, hint: "Godot 3 had save(path, resource); Godot 4 takes save(resource, path)." }],
+  ["OS.execute", { at: 2, hint: "Godot 3 had the bool `blocking` here; remove it: execute(path, arguments, output)." }],
+  ["Thread.start", { at: 0, hint: 'Godot 3 had start(object, "method"); pass a Callable: start(_work) or start(_work.bind(arg)).' }],
+  ["Object.disconnect", { at: 1, hint: 'Godot 3 had disconnect("signal", target, "method"); pass a Callable: disconnect("signal", target.method).' }],
+  ["Object.is_connected", { at: 1, hint: 'Godot 3 had is_connected("signal", target, "method"); pass a Callable: is_connected("signal", target.method).' }],
+]);
 
 /** Godot 3 code that does not exist in Godot 4, with the Godot 4 way. */
 const GODOT3_SYNTAX: [RegExp, string][] = [
-  [/^export\b(?!_)/, "`export var` is `@export var` in Godot 4"],
+  // Only with `var`: `export` is no keyword in Godot 4, so `export("user://x.json")` may call a method of that name.
+  [/^export(?:\s+|\s*\(.*\)\s*)(?:onready\s+)?var\b/, "`export var` is `@export var` in Godot 4"],
   [/^onready\s+var\b/, "`onready var` is `@onready var` in Godot 4"],
   [/^tool\s*$/, "`tool` is `@tool` in Godot 4"],
   [/\bsetget\b/, "`setget` is gone in Godot 4; use `var x: T: set = _set_x, get = _get_x` or set()/get blocks"],
@@ -134,9 +163,10 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
   const typeLabel = (type: GType): string =>
     type.kind === "native" ? type.name : type.kind === "script" ? (type.model.name ?? type.model.path) : "enum";
 
-  const renameHint = (name: string, kind: "type" | "member" | "function"): string => {
-    const r = kind === "type" ? api.renamedClass(name) : api.renamedMember(name);
-    return r ? ` In Godot 4 it is \`${r.to}\` (Godot 3 name).` : "";
+  /** `on` is the class the member is looked up on, which decides a force call's name (add_force) in 2D or 3D. */
+  const renameHint = (name: string, kind: "type" | "member" | "function", on?: GType): string => {
+    const r = kind === "type" ? api.renamedClass(name) : api.renamedMember(name, on && on.kind !== "enum" ? (on.kind === "native" ? on.name : pm.nativeOf(on.model)) : undefined);
+    return r ? ` In Godot 4 it is \`${r.to}\` (Godot 3 name).${r.note ? ` ${r.note}` : ""}` : "";
   };
 
   /**
@@ -161,11 +191,25 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     return false;
   };
 
+  /**
+   * Constants declared in the function being checked, with what they hold. One that holds a script or a class
+   * (`const Bullet = preload("res://bullet.gd")`, `const Inner = Sub`) is a type name in the rest of the function.
+   */
+  let localConsts = new Map<string, GType | undefined>();
+  /** The type a local constant names, when it names one (a script, class or enum); undefined when it is not known. */
+  const localTypeName = (name: string): GType | undefined => {
+    const t = localConsts.get(name.split(".")[0]!);
+    return t && (t.kind === "enum" || (t.kind === "script" && t.meta)) && !name.includes(".") ? t : undefined;
+  };
+
   // --- type names -------------------------------------------------------
   const checkTypeName = (raw: string | undefined, line: number, from: ClassModel) => {
     if (!raw) return;
     for (const name of raw.split(/[[\],\s]+/).filter(Boolean)) {
       if (pm.resolveTypeName(name, from) || name === "void" || name === "Variant") continue;
+      // A local constant that holds a script or class, or one whose value is unknown (a broken preload is reported on its own).
+      const head = name.split(".")[0]!;
+      if (localConsts.has(head) && (localConsts.get(head) === undefined || localTypeName(head))) continue;
       if (options.foreignClasses) continue;
       const hint = renameHint(name, "type");
       if (!hint && (isConstAlias(name, from) || unresolvedBase(from))) continue;
@@ -189,7 +233,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       report("api/unknown-type", line, `Cannot extend "${name}": it does not exist in Godot 4.7 or this project.${removedNote(removedClass(name))}${hint}`);
     }
     for (const fn of model.outline.functions) {
-      for (const p of fn.params) checkTypeName(p.type, fn.line, model);
+      for (const p of [...fn.params, ...(fn.rest ? [fn.rest] : [])]) checkTypeName(p.type, fn.line, model);
       checkTypeName(fn.returnType, fn.line, model);
     }
     const checkNodeMembers = !options.foreignClasses && !unresolvedBase(model);
@@ -252,6 +296,8 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
 
   const source = pm.data.sources.get(path) ?? "";
   const duckTyped = new Set([...source.matchAll(/\b(?:has_method|has_signal|has_meta)\s*\(\s*&?"(\w+)"/g)].map((m) => m[1]!));
+  /** Node paths the script tests with has_node() first: they may be missing on purpose. */
+  const testedNodes = new Set([...source.matchAll(/\bhas_node\s*\(\s*[\^&]?"([^"]+)"/g)].map((m) => m[1]!));
   /** Signals that a script adds at runtime with add_user_signal(), in it or in a script it extends. */
   const runtimeSignals = (model: ClassModel): Set<string> =>
     new Set(pm.chain(model).flatMap((c) => [...(pm.data.sources.get(c.path) ?? "").matchAll(ADD_USER_SIGNAL)].map((m) => m[1]!)));
@@ -259,6 +305,26 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
   let definesInstance: boolean | undefined;
   const hasInstanceMethod = (): boolean =>
     (definesInstance ??= options.foreignClasses || [...pm.allModels()].some((m) => m.outline.functions.some((f) => f.name === "instance")));
+  /** Signals that any script of the project adds with add_user_signal(), on any object. */
+  let addedSignals: Set<string> | undefined;
+  const userSignals = (): Set<string> =>
+    (addedSignals ??= new Set([...pm.data.sources.values()].flatMap((src) => [...src.matchAll(ADD_USER_SIGNAL)].map((m) => m[1]!))));
+  /**
+   * True when an object of this type can carry a script that defines _get(), _set() or _get_property_list(), so set()
+   * and get() can reach names no class declares: the type's own script chain, a script below it, or (for an engine type)
+   * a script on a related engine class.
+   */
+  const dynamicBelow = (type: GType): boolean => {
+    if (type.kind === "enum") return false;
+    if (type.kind === "script") return pm.chain(type.model).some((c) => c.dynamic) || [...pm.allModels()].some((m) => m.dynamic && pm.chain(m).includes(type.model));
+    return [...pm.allModels()].some((m) => m.dynamic && (api.inheritsFrom(pm.nativeOf(m), type.name) || api.inheritsFrom(type.name, pm.nativeOf(m))));
+  };
+  /** True when the type declares a signal of this name (an engine class can have a method and a signal of one name). */
+  const hasSignal = (type: GType, name: string): boolean => {
+    if (type.kind === "enum") return false;
+    if (type.kind === "script" && pm.chain(type.model).some((c) => c.outline.signals.some((x) => x.name === name))) return true;
+    return api.member(type.kind === "native" ? type.name : pm.nativeOf(type.model), name).some((e) => e.kind === "signal");
+  };
 
   // --- per statement ----------------------------------------------------
   let currentFn: FunctionInfo | undefined;
@@ -267,6 +333,8 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
   let variants = new Set<string>();
   /** Locals that are an untyped Array or Dictionary: their elements are Variant. */
   let containers = new Set<string>();
+  /** Locals declared without a type or as Variant (`var t = Thread.new()`): their type is a guess, they can hold anything later. */
+  let weakLocals = new Set<string>();
   let currentTokens: Token[] = [];
   let currentOpen = 0;
   /** True while the whole statement is analysed, so a chain at its start can be an assignment target. */
@@ -279,19 +347,29 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     if (fn !== currentFn) {
       currentFn = fn;
       locals = new Map();
+      localConsts = new Map();
       variants = new Set();
       containers = new Set();
+      weakLocals = new Set();
       for (const p of fn?.params ?? []) {
         locals.set(p.name, p.type ? pm.typeFromAnnotation(p.type, model) : p.inferred && p.default ? pm.literalType(p.default, model) : undefined);
         if (!p.type && !p.inferred) variants.add(p.name);
         else if (p.type === "Variant") variants.add(p.name);
         else if (p.type === "Array" || p.type === "Dictionary") containers.add(p.name);
       }
+      // The rest parameter is always an Array (Godot allows no other type, and no typed Array): its elements are Variant.
+      if (fn?.rest) {
+        locals.set(fn.rest.name, native("Array"));
+        containers.add(fn.rest.name);
+      }
     }
 
     // Matched on the blanked code, so words inside string literals are not syntax.
+    let godot3Here = false;
     for (const [re, message] of GODOT3_SYNTAX) {
-      if (re.test(ll.code)) report("api/godot3-syntax", ll.line, `Godot 3 syntax: ${message}.`);
+      if (!re.test(ll.code)) continue;
+      report("api/godot3-syntax", ll.line, `Godot 3 syntax: ${message}.`);
+      godot3Here = true;
     }
     if (PACKED_INSTANCE.test(ll.code) && !hasInstanceMethod()) {
       report("api/godot3-syntax", ll.line, "Godot 3 syntax: `PackedScene.instance()` is `instantiate()` in Godot 4.");
@@ -303,15 +381,16 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     }
 
     const selfType: GType = { kind: "script", model, meta: false };
-    for (const m of ll.text.matchAll(SIGNAL_BY_NAME)) {
-      const name = m[3]!;
+    /** A signal named in a string on the script itself: `connect("died", f)`, `self.emit_signal("died")`. */
+    const selfSignal = (name: string) => {
       const member = pm.memberOf(selfType, name);
       if (!member && !model.dynamic && !runtimeSignals(model).has(name)) {
         report("api/unknown-signal", ll.line, `Signal "${name}" is not declared on this class or its parents.${suggestSignals(pm, selfType, name)}`);
-      } else if (member && member.kind !== "signal") {
+      } else if (member && member.kind !== "signal" && !hasSignal(selfType, name)) {
         report("api/unknown-signal", ll.line, `"${name}" is a ${member.kind}, not a signal.`);
       }
-    }
+    };
+    for (const m of ll.text.matchAll(SIGNAL_BY_NAME)) selfSignal(m[3]!);
 
     const { annotations, rest } = splitAnnotations(ll.code);
     const offset = ll.code.length - rest.length;
@@ -337,8 +416,10 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       const result = analyzeExpr(body, offset + m[0].length);
       if (fn && !annotations.length) {
         checkTypeName(m[3]?.trim() || undefined, ll.line, model);
-        const declared = m[3]?.trim() ? pm.typeFromAnnotation(m[3].trim(), model) : undefined;
+        const declared = m[3]?.trim() ? annotationType(m[3].trim()) : undefined;
         locals.set(m[2]!, declared ?? result ?? pm.literalType(textOf(ll, offset + m[0].length, body.length), model));
+        if ((!m[3]?.trim() && !inferred) || m[3]?.trim() === "Variant") weakLocals.add(m[2]!);
+        else weakLocals.delete(m[2]!);
       }
       continue;
     }
@@ -346,13 +427,21 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (fn) trackVariant(m[2]!, m[3]?.trim(), undefined, false);
       if (fn) {
         checkTypeName(m[3]?.trim() || undefined, ll.line, model);
-        locals.set(m[2]!, m[3]?.trim() ? pm.typeFromAnnotation(m[3].trim(), model) : undefined);
+        locals.set(m[2]!, m[3]?.trim() ? annotationType(m[3].trim()) : undefined);
+        weakLocals.delete(m[2]!);
       }
       continue;
     }
     if ((m = /^const\s+([A-Za-z_]\w*)\s*(?::\s*([^=]*?))?\s*:?=\s*/.exec(rest))) {
       const result = analyzeExpr(rest.slice(m[0].length), offset + m[0].length);
-      if (fn) locals.set(m[1]!, m[2]?.trim() ? pm.typeFromAnnotation(m[2].trim(), model) : result);
+      if (fn) {
+        const value = ll.text.slice(offset + m[0].length).trim();
+        // `const Bullet = preload("res://bullet.gd")` or `const Inner = Sub`: the constant holds a script or class.
+        const held = m[2]?.trim() ? undefined : constHeld(value);
+        localConsts.set(m[1]!, held);
+        locals.set(m[1]!, m[2]?.trim() ? pm.typeFromAnnotation(m[2].trim(), model) : (result ?? held));
+        weakLocals.delete(m[1]!);
+      }
       continue;
     }
     if ((m = /^for\s+([A-Za-z_]\w*)\s*(?::\s*([\w.[\], ]+?))?\s+in\s+/.exec(rest))) {
@@ -360,6 +449,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (!m[2]?.trim() && variantElements(rest.slice(m[0].length))) variants.add(m[1]!);
       else variants.delete(m[1]!);
       containers.delete(m[1]!);
+      weakLocals.delete(m[1]!);
       locals.set(m[1]!, m[2]?.trim() ? pm.typeFromAnnotation(m[2].trim(), model) : undefined);
       analyze(m[0].length);
       continue;
@@ -373,6 +463,22 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     statementLevel = true;
     analyze(0);
     statementLevel = false;
+
+    /** The type a type annotation in the function names: as anywhere in the class, or a local constant that holds a script. */
+    function annotationType(annotation: string): GType | undefined {
+      const local = localTypeName(annotation);
+      if (local) return local.kind === "enum" ? native("int") : { ...local, meta: false };
+      return pm.typeFromAnnotation(annotation, model);
+    }
+
+    /** What the value of a local constant holds, as far as it is known. */
+    function constHeld(value: string): GType | undefined {
+      if (!/^[A-Za-z_]\w*$/.test(value)) return pm.literalType(value, model);
+      if (localConsts.has(value)) return localConsts.get(value);
+      const t = pm.resolveTypeName(value, model, true);
+      // An engine class is no constant expression in Godot (`const L = Label` does not compile), so it names no type.
+      return t?.kind === "native" ? { ...t, meta: false } : t;
+    }
 
     function textOf(line: LogicalLine, from: number, length: number): string {
       return line.text.slice(from, from + length);
@@ -475,10 +581,11 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         const tok = tokens[k]!;
         const prev = tokens[k - 1]?.t;
         if (prev === "." || prev === "@") continue;
-        if (tok.t === "func" && tokens[k + 1]?.t === "(") {
-          // Lambda: its parameters are locals of unknown type.
-          const close = closeIndex(tokens, k + 1);
-          for (let p = k + 2; p < close; p++) if (isIdent(tokens[p]!.t) && tokens[p - 1]!.t !== ":") locals.set(tokens[p]!.t, undefined);
+        // Lambda, also a named one (`func doubler(x): ...`, the name is only for debugging): its parameters are locals of unknown type.
+        const lambdaOpen = tok.t !== "func" ? -1 : tokens[k + 1]?.t === "(" ? k + 1 : isIdent(tokens[k + 1]?.t) && tokens[k + 2]?.t === "(" ? k + 2 : -1;
+        if (lambdaOpen >= 0) {
+          const close = closeIndex(tokens, lambdaOpen);
+          for (let p = lambdaOpen + 1; p < close; p++) if (isIdent(tokens[p]!.t) && tokens[p - 1]!.t !== ":") locals.set(tokens[p]!.t, undefined);
           k = close;
           continue;
         }
@@ -493,6 +600,11 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
           checkTypeName(name, ll.line, model);
           if (lastChain && lastChain.end === k - 1 && lastChain.type) checkTypeTest(tok.t, tokens.slice(lastChain.start, k).map((t) => t.t).join(""), lastChain.type, name);
           k = j;
+          continue;
+        }
+        // `var x` in a match pattern (`[var x, var y]:`) binds a local.
+        if (prev === "var" && isIdent(tok.t)) {
+          locals.set(tok.t, undefined);
           continue;
         }
         // funcref() is already reported as Godot 3 syntax above. Treat its name as a
@@ -552,8 +664,11 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         currentOpen = j + 3;
         const receiver = value;
         value = member(value, name, isCall);
-        if (isCall) imageUnitArgs(receiver, name, tokens, j + 3);
-        else afterProperty(receiver, name, tokens, k, j + 2);
+        if (isCall) {
+          imageUnitArgs(receiver, name, tokens, j + 3);
+          engineCall(receiver, name, tokens, j + 3, base);
+          namedMember(receiver, name, tokens, j + 3, base, t0 === "self" && j === k);
+        } else afterProperty(receiver, name, tokens, k, j + 2);
         j = isCall ? closeIndex(tokens, j + 3) : j + 2;
         while (tokens[j + 1]?.t === "[") {
           j = closeIndex(tokens, j + 1);
@@ -655,7 +770,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (n >= args.min && n <= args.max) return;
       const expected = args.min === args.max ? `${args.min}` : args.max === Number.POSITIVE_INFINITY ? `at least ${args.min}` : `${args.min} to ${args.max}`;
       const godot3 = name === "move_and_slide" && n > 0 ? " In Godot 4 set `velocity` and call move_and_slide() without arguments." : "";
-      report("api/wrong-arguments", ll.line, `${name}() takes ${expected} argument${expected === "1" ? "" : "s"}, but ${n} ${n === 1 ? "is" : "are"} given.${godot3}`);
+      report("api/wrong-arguments", ll.line, `${name}() takes ${expected} argument${expected === "1" || expected === "at least 1" ? "" : "s"}, but ${n} ${n === 1 ? "is" : "are"} given.${godot3}`);
     }
 
     function nodeText(tok: Token, base: number): string {
@@ -668,13 +783,15 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (model.owner) return undefined;
       const uses = pm.attachments.get(path) ?? [];
       if (uses.length === 0 || nodePath === "") return undefined;
+      // `if has_node("Optional"): $Optional...`: the script knows the node may be missing.
+      if (testedNodes.has(kind === "%" ? `%${nodePath}` : nodePath)) optional = true;
       const types: (GType | undefined)[] = [];
       for (const use of uses) {
         if (kind === "%" || nodePath.startsWith("%")) {
           const name = nodePath.replace(/^%/, "").split("/")[0]!;
           const node = pm.uniqueNode(use.scene, name);
           if (!node) {
-            if (!optional) report("structure/missing-node", ll.line, `%${name} is not a unique-name node in ${use.scene}.`);
+            if (!optional && node === null) report("structure/missing-node", ll.line, `%${name} is not a unique-name node in ${use.scene}.`);
             return undefined;
           }
           types.push(nodePath.includes("/") ? undefined : (pm.nodeType(node) ?? undefined));
@@ -706,11 +823,16 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
           if (ref) return ref;
         }
       }
-      const found = pm.memberOf(selfType, name) ?? outerMember(name);
+      const own = pm.memberOf(selfType, name);
+      const found = own ?? outerMember(name);
       if (found) {
         if (found.kind !== "method") return undefined;
         checkArgs(name, found.args, tokens, k + 1);
         if (name === "add_image" || name === "update_image") imageUnitArgs({ type: native(pm.nativeOf(model)), exact: false }, name, tokens, k + 1);
+        if (own) {
+          engineCall({ type: selfType, exact: false }, name, tokens, k + 1, base);
+          namedMember({ type: selfType, exact: false }, name, tokens, k + 1, base, true);
+        }
         return { type: found.type, exact: false };
       }
       const global = api.globalFunction(name);
@@ -729,7 +851,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         removed && (!removed.canvas || api.ancestors(pm.nativeOf(model)).some((c) => c.name === "CanvasItem"))
           ? ` In Godot 4 use \`${removed.to}\`.`
           : "";
-      const hint = renameHint(name, "function") || (/^[A-Z]/.test(name) ? renameHint(name, "type") : "") || removedHint;
+      const hint = renameHint(name, "function", selfType) || (/^[A-Z]/.test(name) ? renameHint(name, "type") : "") || removedHint;
       // An unresolved parent class is already reported; only Godot 3 names are certain then.
       const unresolved = pm.chain(model).some((c) => c.extendsRaw && !c.parent && !c.renamedBase && !pm.resolveClassRef(c.extendsRaw, c));
       if (unresolved && !hint) return undefined;
@@ -753,7 +875,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     }
 
     function resolveName(name: string, followedByDot: boolean, isNew = false): Value | undefined {
-      if (locals.has(name)) return { type: locals.get(name), exact: false };
+      if (locals.has(name)) return { type: locals.get(name), exact: false, weak: weakLocals.has(name) };
       const own = pm.memberOf(selfType, name) ?? outerMember(name);
       if (own) {
         if (own.kind === "method") return { type: native("Callable"), exact: false };
@@ -778,8 +900,35 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
           ll.line,
           `"${name}" is not a class, singleton, autoload or variable in Godot 4.7 or this project.${hint}${hint ? "" : suggest(name, [...api.classes.keys(), ...pm.classNames.keys()])}`,
         );
+      } else {
+        bareGodot3Name(name);
       }
       return undefined;
+    }
+
+    /**
+     * A Godot 3 property or constant written as a bare name (`rect_position = ...`, `BUTTON_LEFT`): no local, member of
+     * the class or its parents, autoload, singleton, class or global has the name (resolveName looked), so Godot 4 stops
+     * with "Identifier not declared in the current scope". Reported like `self.rect_position`, and only when the class
+     * (or the global scope, for a constant) has the Godot 4 name, so the hint is right.
+     */
+    function bareGodot3Name(name: string): void {
+      const renamed = api.renamedMember(name);
+      if (!renamed || (renamed.kind !== "property" && renamed.kind !== "constant")) return;
+      if (pm.chain(model).some((c) => c.dynamic) || unresolvedBase(model) || declaredInChain(name)) return;
+      const global = renamed.kind === "constant" && api.lookup(renamed.to).entries.some((e) => e.owner === "@GlobalScope");
+      if (!global && !pm.memberOf(selfType, renamed.to)) return;
+      report("api/unknown-member", ll.line, `"${name}" does not exist on ${typeLabel(selfType)} in Godot 4.7.${renameHint(name, "member")}`);
+    }
+
+    /**
+     * True when a script of the class chain declares the name anywhere, in any form: a variable (also Godot 3's `export
+     * var` and `onready var`, which the outline does not read), constant, signal, function, loop variable or parameter,
+     * in any function and on any line, also after the use.
+     */
+    function declaredInChain(name: string): boolean {
+      const declares = new RegExp(`\\b(?:var|const|for|signal|func)\\s+${name}\\b|\\bfunc\\b[^(]*\\([^)]*\\b${name}\\b`);
+      return pm.chain(model).some((c) => c.script.logicalLines.some((l) => declares.test(l.code)));
     }
 
     function member(value: Value | undefined, name: string, isCall: boolean): Value | undefined {
@@ -797,28 +946,37 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       }
       if (type.kind === "script" && runtimeSignals(type.model).has(name)) return { type: native("Signal"), exact: false };
       if (name === "new" && type.meta) return { type: { ...type, meta: false }, exact: false };
-      if (type.kind === "script" && pm.chain(type.model).some((c) => c.dynamic)) return undefined;
+      missingMember(value!, type, name, isCall ? `Method "${name}()"` : `"${name}"`);
+      return undefined;
+    }
+
+    /**
+     * Reports a name that the type does not have: an error when the type is certain, else a warning when no class below
+     * has it. `named` is for a name in a string: Godot loads such a script and fails only when the line runs, so it is
+     * never an error of api/unknown-member, the rule Godot's own load check confirms (GODOT_CHECKED_RULES).
+     */
+    function missingMember(value: Value, type: Exclude<GType, { kind: "enum" }>, name: string, what: string, named = false): void {
+      if (type.kind === "script" && pm.chain(type.model).some((c) => c.dynamic)) return;
       const label = typeLabel(type);
       const valueType = type.kind === "native" && VALUE_TYPES.has(type.name);
-      const certain = valueType || type.meta || value!.exact;
+      const certain = valueType || type.meta || value.exact;
       if (!certain) {
         // The object may be a subclass: only report names that no subclass defines,
         // and names the code does not duck-type with has_method()/has_signal().
-        if (duckTyped.has(name)) return undefined;
+        if (duckTyped.has(name)) return;
         const below =
           type.kind === "native"
             ? pm.membersBelow(type.name)
             : new Set([...pm.membersBelowScript(type.model), ...pm.membersBelow(pm.nativeOf(type.model))]);
-        if (below.has(name)) return undefined;
+        if (below.has(name)) return;
       }
       const moved = MOVED[`${label}.${name}`];
       const renamed = type.kind === "native" ? renamedMember(api, type.name, name) : undefined;
-      const hint = moved ? ` In Godot 4 use ${moved}.` : renamed ? ` Godot ${renamed.to} renamed it to ${renamed.replacement}.` : renameHint(name, "member");
+      const hint = moved ? ` In Godot 4 use ${moved}.` : renamed ? ` Godot ${renamed.to} renamed it to ${renamed.replacement}.` : renameHint(name, "member", type);
       const names =
         type.kind === "native"
           ? api.ancestors(type.name).flatMap((c) => [...(c.methods ?? []), ...(c.members ?? []), ...(c.signals ?? []), ...(c.constants ?? [])].map((x) => x.name))
           : pm.chain(type.model).flatMap((c) => [...c.outline.functions, ...c.outline.variables, ...c.outline.signals, ...c.outline.constants].map((x) => x.name));
-      const what = isCall ? `Method "${name}()"` : `"${name}"`;
       const old = type.kind === "native" ? removedMember(api, type.name, name) : undefined;
       if (old?.compat) {
         report(
@@ -827,12 +985,12 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
           `${what} on ${label} is an old name: Godot ${old.last} documented it, and Godot 4.7 still accepts it only so old projects load. Move to the current name.${hint}${hint ? "" : suggest(name, names)}`,
           "info",
         );
-        return undefined;
+        return;
       }
       const gone = removedNote(old);
       // A known Godot 3 name that no class below defines is certainly wrong.
       if (certain || hint) {
-        report("api/unknown-member", ll.line, `${what} does not exist on ${label} in Godot 4.7.${gone}${hint}${hint ? "" : suggest(name, names)}`);
+        report("api/unknown-member", ll.line, `${what} does not exist on ${label} in Godot 4.7.${gone}${hint}${hint ? "" : suggest(name, names)}`, named ? "warning" : undefined);
       } else {
         report(
           "api/unsafe-member",
@@ -840,10 +998,204 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
           `${what} is not a member of ${label} or of any class below it in Godot 4.7 or this project.${gone}${hint}${hint ? "" : suggest(name, names)}`,
         );
       }
-      return undefined;
+    }
+
+    /**
+     * A member named in a string: `timer.call("start")`, `set_deferred("disabled", true)`, `timer.connect("timeout", f)`.
+     * When the name is a literal and the receiver's type is known, it is checked like the member written as code (on
+     * the static type and every class below it). Only Object's own methods: Dictionary.get(), Callable.call() or a
+     * script's own call() take something else.
+     */
+    function namedMember(receiver: Value | undefined, via: string, tokens: Token[], open: number, base: number, onSelf: boolean): void {
+      const kind = NAMED_BY.get(via);
+      const type = receiver?.type;
+      if (!kind || !receiver || !type || type.kind === "enum" || type.meta || receiver.weak) return;
+      if (pm.memberOf(type, via)?.owner !== "Object") return;
+      if (type.kind === "native" && OPEN_MEMBERS.has(type.name)) return;
+      const name = stringArg(splitArgs(tokens, open)[0], base);
+      // Built names, paths ("position:x", "shader_parameter/tint", "metadata/id") and `script`, which every Object takes.
+      if (!name || !/^[A-Za-z_]\w*$/.test(name) || name === "script") return;
+      if (kind === "signal") {
+        // Without a receiver, SIGNAL_BY_NAME above has checked it.
+        if (onSelf) {
+          if (tokens[open - 2]?.t === ".") selfSignal(name);
+        } else namedSignal(receiver, type, name, via);
+        return;
+      }
+      const found = pm.memberOf(type, name) ?? (onSelf ? outerMember(name) : undefined);
+      if (found || (type.kind === "script" && runtimeSignals(type.model).has(name))) return;
+      if (kind === "property" && dynamicBelow(type)) return;
+      // A name an older Godot 4 had (`call("get_zoom_hbox")`): code that supports several versions calls it by name on purpose.
+      if (removedMember(api, type.kind === "native" ? type.name : pm.nativeOf(type.model), name)) return;
+      // A C# or GDExtension class may have it.
+      if (!receiver.exact && !onSelf && options.foreignClasses) return;
+      if (onSelf && kind === "method") {
+        namedSelfFunction(name, via);
+        return;
+      }
+      missingMember(receiver, type, name, `${kind === "method" ? "Method" : "Property"} "${name}" (named in ${via}())`, true);
+    }
+
+    /**
+     * `call_deferred("_on_timeout")` on the script itself: a function of this script, its parents or a script that
+     * extends it. A warning: Godot loads the script and fails when the line runs, and an error of api/unknown-function
+     * is one Godot's load check confirms (GODOT_CHECKED_RULES).
+     */
+    function namedSelfFunction(name: string, via: string): void {
+      if (pm.chain(model).some((c) => c.dynamic) || unresolvedBase(model) || duckTyped.has(name)) return;
+      if (pm.membersBelowScript(model).has(name) || pm.membersBelow(pm.nativeOf(model)).has(name)) return;
+      const names = [
+        ...pm.chain(model).flatMap((c) => c.outline.functions.map((f) => f.name)),
+        ...api.ancestors(pm.nativeOf(model)).flatMap((c) => (c.methods ?? []).map((x) => x.name)),
+      ];
+      const where = model.name ? `"${model.name}"` : `this script (${pm.nativeOf(model)})`;
+      const hint = renameHint(name, "function", selfType);
+      report(
+        "api/unknown-function",
+        ll.line,
+        `Function "${name}()" (named in ${via}()) does not exist in ${where}, its parents or a script that extends it.${hint}${hint ? "" : suggest(name, names)}`,
+        "warning",
+      );
+    }
+
+    /** `timer.connect("timeout", f)`: the signal on the receiver's type, its parents and (unless the type is exact) the classes below it. */
+    function namedSignal(receiver: Value, type: Exclude<GType, { kind: "enum" }>, name: string, via: string): void {
+      const label = typeLabel(type);
+      const found = pm.memberOf(type, name);
+      if (found) {
+        if (found.kind !== "signal" && !hasSignal(type, name)) report("api/unknown-signal", ll.line, `"${name}" (named in ${via}()) is a ${found.kind} of ${label}, not a signal.`);
+        return;
+      }
+      if (removedMember(api, type.kind === "native" ? type.name : pm.nativeOf(type.model), name)) return;
+      if (type.kind === "script" && (pm.chain(type.model).some((c) => c.dynamic) || runtimeSignals(type.model).has(name))) return;
+      if (userSignals().has(name) || duckTyped.has(name)) return;
+      const certain = receiver.exact;
+      if (!certain) {
+        if (options.foreignClasses) return;
+        const below =
+          type.kind === "native" ? pm.membersBelow(type.name) : new Set([...pm.membersBelowScript(type.model), ...pm.membersBelow(pm.nativeOf(type.model))]);
+        if (below.has(name)) return;
+      }
+      // Godot 3 names: a renamed signal, or one of the network signals that moved from SceneTree to MultiplayerAPI.
+      const renamed = api.renamedMember(name);
+      const to = renamed?.kind === "signal" ? renamed.to : name;
+      const moved = type.kind === "native" && type.name === "SceneTree" && api.member("MultiplayerAPI", to).some((e) => e.kind === "signal");
+      // Godot's rename table is for all classes at once: name the new signal only where this type has it.
+      const hint = moved
+        ? ` In Godot 4 it is a signal of MultiplayerAPI: multiplayer.${to}.`
+        : to !== name && hasSignal(type, to)
+          ? ` In Godot 4 it is \`${to}\` (Godot 3 name).`
+          : "";
+      const where = certain ? `${label} or its parents` : `${label}, its parents or any class below it in this project`;
+      report(
+        "api/unknown-signal",
+        ll.line,
+        `Signal "${name}" (named in ${via}()) is not declared on ${where}.${hint || suggestSignals(pm, type, name)}`,
+        certain || hint ? undefined : "warning",
+      );
+    }
+
+    /** The text of an argument that is one string literal ("x", &"x" or ^"x"); undefined for anything else. */
+    function stringArg(arg: Token[] | undefined, base: number): string | undefined {
+      const lit = arg?.length === 1 ? arg[0] : arg?.length === 2 && (arg[0]!.t === "&" || arg[0]!.t === "^") ? arg[1] : undefined;
+      if (!lit || !/^["']/.test(lit.t) || lit.t.length < 2) return undefined;
+      return ll.text.slice(base + lit.i + 1, base + lit.i + lit.t.length - 1);
+    }
+
+    /** Checks on the arguments of an engine method called on a value whose type is known. */
+    function engineCall(receiver: Value | undefined, name: string, tokens: Token[], open: number, base: number): void {
+      const type = receiver?.type;
+      if (!receiver || !type || type.kind === "enum" || receiver.weak) return;
+      const found = pm.memberOf(type, name);
+      if (found?.kind !== "method" || !found.params || !api.getClass(found.owner)) return;
+      if (type.meta && !found.static) return;
+      const args = splitArgs(tokens, open);
+      if (!godot3Here) literalArgs(found, name, args);
+      zeroImpulse(found, name, args, base);
+    }
+
+    /**
+     * A literal that can never be passed to the parameter (#196). GDScript checks a typed call with
+     * Variant::can_convert_strict() both ways and stops with "Invalid argument for "f()" function: argument N should be
+     * "T" but is "U"" (gdscript_analyzer.cpp validate_call_arg, the same in 4.5 and master); an untyped call fails the
+     * same test when it runs. Only literal tokens, and only pairs that test refuses: a String, StringName, NodePath,
+     * bool, int or float for an engine class, Callable, Array or Dictionary; a String for a bool, int or float and the
+     * other way round; `self` for a built-in type or an engine class unrelated to the script's.
+     */
+    function literalArgs(found: MemberResult, name: string, args: Token[][]): void {
+      const params = found.params!;
+      for (let i = 0; i < Math.min(args.length, params.length); i++) {
+        const kind = literalKind(args[i]!);
+        const p = params[i]!;
+        if (!kind || !neverPasses(kind, p)) continue;
+        const shown = p.type.endsWith("[]") ? `Array[${p.type.slice(0, -2)}]` : p.type;
+        const passed = kind === "self" ? "`self`" : `${/^[aeiou]/i.test(kind) ? "an" : "a"} ${kind}`;
+        const godot3 = GODOT3_ARGUMENTS.get(`${found.owner}.${name}`);
+        report(
+          "api/wrong-argument-type",
+          ll.line,
+          `${found.owner}.${name}() argument ${i + 1} is "${p.name}: ${shown}" in Godot 4.7, but ${passed} is passed.${godot3?.at === i ? ` ${godot3.hint}` : ""}`,
+        );
+        return;
+      }
+    }
+
+    function neverPasses(kind: string, param: { type: string; enum?: string }): boolean {
+      const t = docType(param.type);
+      if (param.enum || !t || t === "Variant") return false;
+      const engineClass = !VALUE_TYPES.has(t) && api.inheritsFrom(t, "Object");
+      if (kind === "self") {
+        if (["Callable", "Array", "Dictionary", "String", "StringName", "NodePath", "bool", "int", "float"].includes(t)) return true;
+        if (!engineClass || unresolvedBase(model)) return false;
+        const own = pm.nativeOf(model);
+        return api.getClass(own) !== undefined && !api.inheritsFrom(own, t) && !api.inheritsFrom(t, own);
+      }
+      if (engineClass || t === "Callable" || t === "Array" || t === "Dictionary") return true;
+      const text = kind === "String" || kind === "StringName" || kind === "NodePath";
+      return text ? t === "bool" || t === "int" || t === "float" : t === "String" || t === "StringName" || t === "NodePath";
+    }
+
+    /**
+     * `apply_impulse(Vector3.ZERO, Vector3(0, 10, 0))`: Godot 3's order was (position, impulse), Godot 4's is (impulse,
+     * position), so a zero first argument applies no impulse at all (#198).
+     */
+    function zeroImpulse(found: MemberResult, name: string, args: Token[][], base: number): void {
+      const params = found.params!;
+      if (name !== "apply_impulse" || params[0]?.name !== "impulse" || params[1]?.name !== "position") return;
+      if (args.length !== 2 || !zeroVector(args[0]!) || zeroVector(args[1]!)) return;
+      const text = (arg: Token[]) => ll.text.slice(base + arg[0]!.i, base + arg.at(-1)!.i + arg.at(-1)!.t.length);
+      report(
+        "api/zero-impulse",
+        ll.line,
+        `apply_impulse(${text(args[0]!)}, ${text(args[1]!)}) applies no impulse: in Godot 4.7 the first argument is the impulse, apply_impulse(impulse, position). Godot 3 had apply_impulse(position, impulse); with the position at zero this is apply_impulse(${text(args[1]!)}).`,
+      );
     }
   }
   return out;
+}
+
+/** The kind of an argument that is one literal: String, StringName, NodePath, bool, int, float or self. */
+function literalKind(arg: Token[]): string | undefined {
+  const [a, b] = arg;
+  if (arg.length === 1) {
+    const t = a!.t;
+    if (t === "true" || t === "false") return "bool";
+    if (t === "self") return "self";
+    if (/^["']/.test(t)) return "String";
+    if (/^\d+$/.test(t)) return "int";
+    if (/^\d+(?:\.\d*)?(?:[eE][-+]?\d+)?$/.test(t)) return "float";
+    return undefined;
+  }
+  if (arg.length !== 2) return undefined;
+  if ((a!.t === "&" || a!.t === "^") && /^["']/.test(b!.t)) return a!.t === "&" ? "StringName" : "NodePath";
+  if (a!.t === "-" && /^\d/.test(b!.t)) return /^\d+$/.test(b!.t) ? "int" : "float";
+  return undefined;
+}
+
+/** True for a literal zero Vector2 or Vector3: `Vector3.ZERO`, `Vector2()`, `Vector3(0, 0, 0)`, `Vector2(0.0, 0.0)`. */
+function zeroVector(arg: Token[]): boolean {
+  const text = arg.map((t) => t.t).join("");
+  return /^Vector[23]\.ZERO$/.test(text) || /^Vector[23]\((?:0(?:\.0*)?(?:,0(?:\.0*)?)*)?\)$/.test(text);
 }
 
 /** The tokens of each argument of a call whose `(` is at `open`. */
@@ -911,10 +1263,10 @@ function inputActions(text: string): string[] {
 }
 
 function suggestSignals(pm: ProjectModel, type: GType, name: string): string {
-  if (type.kind !== "script") return "";
+  if (type.kind === "enum") return "";
   const names = [
-    ...pm.chain(type.model).flatMap((c) => c.outline.signals.map((s) => s.name)),
-    ...pm.api.ancestors(pm.nativeOf(type.model)).flatMap((c) => (c.signals ?? []).map((s) => s.name)),
+    ...(type.kind === "script" ? pm.chain(type.model).flatMap((c) => c.outline.signals.map((s) => s.name)) : []),
+    ...pm.api.ancestors(type.kind === "script" ? pm.nativeOf(type.model) : type.name).flatMap((c) => (c.signals ?? []).map((s) => s.name)),
   ];
   return suggest(name, names);
 }

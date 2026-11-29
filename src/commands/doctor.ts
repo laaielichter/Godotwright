@@ -1,7 +1,14 @@
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { doctorProject, formatDoctor } from "../doctor/doctor.js";
 import { ProjectNotFoundError } from "../scan/scan.js";
 import { collect, writeOut } from "./output.js";
+
+/** A whole number of problems, 1 or more: "abc" or "0" would show none of them in full and say nothing. */
+function parseLimit(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("expected a whole number, 1 or more");
+  return n;
+}
 
 export function doctorCommand(): Command {
   return new Command("doctor")
@@ -13,7 +20,7 @@ export function doctorCommand(): Command {
     .option("--symptom <words>", "what you see going wrong, e.g. \"helicopter bounces on the ship\": adds the lessons for it")
     .option("--no-godot", "do not run Godot, even when it is installed")
     .option("--godot <path>", "Godot binary (default: $GODOT, PATH or the usual install folders)")
-    .option("--limit <n>", "problems shown in full (default 12)", (v) => Number.parseInt(v, 10), 12)
+    .option("--limit <n>", "problems shown in full (default 12)", parseLimit, 12)
     .addOption(new Option("-d, --detail <level>", "output detail").choices(["brief", "full"]).default("brief"))
     .option("--json", "print the report as JSON")
     .action(async (path: string, options: { file: string[]; symptom?: string; godot: boolean | string; limit: number; detail: "brief" | "full"; json?: boolean }, command: Command) => {

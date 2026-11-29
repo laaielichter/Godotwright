@@ -23,7 +23,8 @@ export function findProjectRoot(start: string): string | undefined {
 }
 
 /**
- * Lists project files as `res://` paths, sorted, skipping ignored directories. Folder links are followed
+ * Lists project files as `res://` paths, sorted, skipping ignored directories (hidden ones, node_modules, those with a
+ * .gdignore and nested projects, folders with their own project.godot). Folder links are followed
  * (Godot does too), each real folder once, so a link loop ends. Real folders are walked first and links
  * after, so a folder inside the project keeps its own path whatever its links are called. A folder that
  * cannot be read is left out and passed to `onError`, so one locked folder does not stop the rest.
@@ -43,7 +44,9 @@ export function listProjectFiles(root: string, onError?: (folder: string, error:
       onError?.(toResPath(root, dir), error);
       return;
     }
-    if (dir !== root && entries.some((e) => e.name === ".gdignore" && e.isFile())) return;
+    // Godot's editor skips a folder with a .gdignore, and a folder that holds another project.godot: that is a project
+    // of its own (EditorFileSystem::_should_skip_directory), so its files are not imported, exported or found by path.
+    if (dir !== root && entries.some((e) => (e.name === ".gdignore" || e.name === "project.godot") && e.isFile())) return;
     for (const entry of entries) {
       const full = join(dir, entry.name);
       let isDir = entry.isDirectory();
@@ -118,6 +121,25 @@ export function resolveResPath(from: string, path: string): string {
   for (const part of path.split("/")) {
     if (part === "..") parts.pop();
     else if (part !== "." && part !== "") parts.push(part);
+  }
+  return `res://${parts.join("/")}`;
+}
+
+/**
+ * The res:// path a run-time load of `path` opens (load(), ResourceLoader.load(), load_threaded_request(),
+ * change_scene_to_file()): ResourceLoader::_validate_local_path (core/io/resource_loader.cpp, 4.5 to master) makes a
+ * path without a scheme `"res://" + path`, simplified, never relative to the script; only preload() and extends are.
+ * Undefined for a `..` that climbs out of res://, which finds no file.
+ */
+export function resolveLoadPath(path: string): string | undefined {
+  if (path.startsWith("uid://")) return path;
+  const rest = path.startsWith("res://") ? path.slice("res://".length) : path;
+  const parts: string[] = [];
+  for (const part of rest.replaceAll("\\", "/").split("/")) {
+    if (part === "..") {
+      if (!parts.length) return undefined;
+      parts.pop();
+    } else if (part !== "." && part !== "") parts.push(part);
   }
   return `res://${parts.join("/")}`;
 }

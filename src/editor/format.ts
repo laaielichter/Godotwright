@@ -54,8 +54,11 @@ function formatInspect(r: Obj): string[] {
   return out;
 }
 
+/** The addon's note on the game's errors, pointing to godot_logs (an installed addon may be older than this client). */
+const GAME_ERRORS = "errors of a game started from the editor (F5/F6) are not here, they happen in the game's process: godot_logs reads them from the game's log file";
+
 function formatErrors(r: Obj): string[] {
-  if (r["supported"] === false) return [`errors: not supported. ${str(r["reason"])}`, str(r["game_errors"])].filter(Boolean);
+  if (r["supported"] === false) return [`errors: not supported. ${str(r["reason"])}`, r["game_errors"] ? GAME_ERRORS : ""].filter(Boolean);
   const errors = list(r["errors"]);
   const out: string[] = [];
   if (r["restarted"] === true) out.push("the editor restarted since that number; these are all its errors");
@@ -69,7 +72,7 @@ function formatErrors(r: Obj): string[] {
   }
   if (num(r["more"]) > 0) out.push(`+${num(r["more"])} more: ask again with since ${num(r["next"])}`);
   out.push(`next: since ${num(r["next"])}`);
-  out.push(str(r["game_errors"]));
+  if (r["game_errors"]) out.push(GAME_ERRORS);
   return out.filter(Boolean);
 }
 
@@ -117,7 +120,10 @@ export function formatEditorResult(op: string, result: unknown): string {
       lines = [`closed ${str(r["closed"]) || "the scene"}`];
       break;
     case "play":
-      lines = [`${r["playing"] === true ? "playing" : "asked the editor to play"} ${str(r["scene"])} (${str(r["mode"])}); errors of the running game are not in \`errors\`: use godot_session or godot_play`];
+      lines = [
+        `${r["playing"] === true ? "playing" : "asked the editor to play"} ${str(r["scene"])} (${str(r["mode"])})`,
+        `the game's errors are not in \`errors\` (another process): godot_logs${str(r["log_cursor"]) ? ` since ${str(r["log_cursor"])}` : ""} reads them from its log file`,
+      ];
       break;
     case "stop":
       lines = [r["stopped"] === true ? "stopped the game" : "no game was running"];

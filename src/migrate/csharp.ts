@@ -1,7 +1,9 @@
 import type { GodotApi } from "../api/api.js";
+import { FORCE_RENAMES, functionRename, propertyRename, renamedNames, signalRename } from "../api/renames.js";
 import { allClasses, maskCSharp, outlineCSharp, snakeToPascal, type CsClass } from "../godot/csharp.js";
 import { CSHARP_CLASS_NAMES } from "./csharp-names.js";
 import type { Change, Leftover, ScriptMigration } from "./migrate.js";
+import { TREE_SIGNALS_GONE } from "./renames.js";
 
 /**
  * Godot 3 C# to Godot 4 C#, where the change is mechanical and certain; what is not is listed as a TO DO with its
@@ -78,7 +80,6 @@ const MOVED: Record<string, { to: string; call: boolean }> = {
   "OS.HasTouchscreenUiHint": { to: "DisplayServer.IsTouchscreenAvailable", call: true },
   "OS.GetScreenCount": { to: "DisplayServer.GetScreenCount", call: true },
   "OS.GetScreenDpi": { to: "DisplayServer.ScreenGetDpi", call: true },
-  "JSON.Print": { to: "Json.Stringify", call: true },
   "Engine.EditorHint": { to: "Engine.IsEditorHint()", call: false },
 };
 
@@ -97,6 +98,8 @@ const MOVED_TODO: Record<string, string> = {
   "OS.GetWindowSafeArea": "DisplayServer.GetDisplaySafeArea()",
   "OS.KeepScreenOn": "DisplayServer.ScreenSetKeepOn()",
   "JSON.Parse": "Json.ParseString(text) (null on error), or new Json().Parse(text) with Data and GetErrorMessage()",
+  // What is left after jsonPrint(): JSON.Print not called here (a method group), or a call it could not read.
+  "JSON.Print": 'Json.Stringify(data, "", false): it sorts the keys unless sortKeys is false, and JSON.Print did not',
 };
 
 /** RPC attributes, as the GDScript migration maps the keywords. */
@@ -127,6 +130,73 @@ const TREE_SIGNALS: Record<string, string> = {
   connection_failed: "connection_failed",
   server_disconnected: "server_disconnected",
 };
+
+/** C# modifiers that stand before the type of a declaration. */
+const DECLARATION_MODIFIERS = new Set(["public", "private", "protected", "internal", "static", "virtual", "override", "abstract", "sealed", "async", "new", "readonly", "unsafe", "extern", "partial", "volatile", "required"]);
+
+/**
+ * What the attribute section that ends at `end` (after its `]`) is on: a method, a field or property, or undefined when
+ * the text does not say. Further attribute sections, modifiers, the type (generic, array, nullable, tuple) and the name
+ * are read up to what tells them apart: `(` right after the name is a method; `;`, `=`, `,`, `{` or `=>` a field or property.
+ */
+function attributeTarget(code: string, end: number): "method" | "member" | undefined {
+  const token = /@?[A-Za-z_]\w*|=>|\S/g;
+  token.lastIndex = end;
+  /** Skips the brackets that open at the token just read, returning false when they never close. */
+  const skip = (open: string, close: string): boolean => {
+    let depth = 1;
+    for (let t = token.exec(code); t; t = token.exec(code)) {
+      if (t[0] === open) depth++;
+      else if (t[0] === close && --depth === 0) return true;
+      else if (t[0] === ";" || t[0] === "{" || t[0] === "}") return false;
+    }
+    return false;
+  };
+  // Whether the token before is a name (the declared one, or a type), not a modifier.
+  let named = false;
+  let names = 0;
+  for (let t = token.exec(code); t; t = token.exec(code)) {
+    const s = t[0];
+    if (/^@?[A-Za-z_]/.test(s)) {
+      if (/^(class|struct|interface|enum|record|delegate|event|operator|implicit|explicit|this)$/.test(s)) return undefined;
+      named = !DECLARATION_MODIFIERS.has(s);
+      if (named) names++;
+      continue;
+    }
+    if (s === "[") {
+      // Another attribute section before the declaration, or an array type after the type's name.
+      if (!skip("[", "]")) return undefined;
+      continue;
+    }
+    if (s === "<") {
+      if (!named || !skip("<", ">")) return undefined;
+      continue;
+    }
+    if (s === "(") {
+      // A method's parameters follow its name; a tuple type follows the modifiers.
+      if (named && names >= 2) return "method";
+      if (named || !skip("(", ")")) return undefined;
+      named = true;
+      names++;
+      continue;
+    }
+    if (s === "?" || s === "." || s === "*") continue;
+    if ((s === ";" || s === "=" || s === "," || s === "{" || s === "=>") && named && names >= 2) return "member";
+    return undefined;
+  }
+  return undefined;
+}
+
+/** Godot 3's force calls by their Godot 4 name in 2D and in 3D: FORCE_RENAMES of src/api/renames.ts, in C# names. */
+const FORCES = Object.fromEntries(
+  Object.entries(FORCE_RENAMES).map(([name, f]) => [snakeToPascal(name), { ...f, two: snakeToPascal(f.two), three: snakeToPascal(f.three) }]),
+);
+
+/** The number of line breaks in `text`. */
+const newlines = (text: string) => text.split("\n").length - 1;
+
+/** A position argument that is certainly a zero vector: then a Godot 3 (position, impulse) pair can lose it. */
+const ZERO_VECTOR = /^(?:Vector[23]\s*\.\s*Zero|new\s+Vector[23]\s*\(\s*(?:0(?:\.0*)?[fdm]?\s*,\s*0(?:\.0*)?[fdm]?\s*(?:,\s*0(?:\.0*)?[fdm]?\s*)?)?\)|default(?:\s*\(\s*Vector[23]\s*\))?)$/;
 
 /** Renamed methods that Godot's table lists only for C# (its csharp_function_renames, which the bundled data does not carry). */
 const EXTRA_FUNCTIONS: Record<string, string> = { GetPositionInParent: "GetIndex" };
@@ -188,7 +258,11 @@ class CSharpMigrator {
   private source: string;
   private readonly changes: Change[] = [];
   private readonly left: Leftover[] = [];
+  /** TO DOs that only hold for Godot 3 code: kept when the file has other Godot 3 code (a change or another TO DO). */
+  private readonly maybe: Leftover[] = [];
   private readonly godot4 = new Set<string>();
+  /** Signal names of the Godot 4 classes. */
+  private readonly godot4Signals = new Set<string>();
   private readonly functions = new Map<string, string>();
   private readonly properties = new Map<string, string>();
   private readonly classes = new Map<string, string>();
@@ -197,18 +271,27 @@ class CSharpMigrator {
     private readonly api: GodotApi,
     source: string,
     private readonly ctx: CSharpMigrationContext,
+    private readonly godot3Project = false,
   ) {
     this.source = source;
     for (const cls of api.classes.values()) for (const list of [cls.methods, cls.members, cls.signals, cls.constants]) for (const item of list ?? []) this.godot4.add(item.name);
+    for (const cls of api.classes.values()) for (const s of cls.signals ?? []) this.godot4Signals.add(s.name);
     const r = api.data.renames;
-    for (const [from, to] of Object.entries(r.functions ?? {})) {
+    // Through the fixes of src/api/renames.ts: rect_rotation is RotationDegrees, Vector2.Tangent() is Orthogonal().
+    for (const from of renamedNames(r, "functions")) {
+      const to = functionRename(r, from);
+      if (to === undefined) continue;
       const old = godot3CSharpName(from);
       const now = snakeToPascal(to);
       // A name Godot 4 still has (on some class) may be meant as it is.
       if (old !== now && !this.godot4.has(from) && !ctx.methods.has(old) && !KEPT_IN_CSHARP.has(old)) this.functions.set(old, now);
     }
     for (const [old, now] of Object.entries(EXTRA_FUNCTIONS)) if (!ctx.methods.has(old)) this.functions.set(old, now);
-    for (const [from, to] of Object.entries(r.properties ?? {})) {
+    // The table's AddForce -> ApplyForce holds in 3D only: forces() renames them by dimension.
+    for (const old of Object.keys(FORCES)) this.functions.delete(old);
+    for (const from of renamedNames(r, "properties")) {
+      const to = propertyRename(r, from);
+      if (to === undefined) continue;
       const old = godot3CSharpName(from);
       const now = snakeToPascal(to);
       if (old !== now && !this.godot4.has(from)) this.properties.set(old, now);
@@ -223,6 +306,22 @@ class CSharpMigrator {
     for (const [engine, name] of Object.entries(CSHARP_CLASS_NAMES)) if (!ctx.classes.has(engine) && !this.classes.has(engine)) this.classes.set(engine, name);
   }
 
+  /**
+   * The Godot 4 name of a Godot 3 signal named as a string at `offset` (Godot's table with the fixes of
+   * src/api/renames.ts), or undefined to keep it: a name Godot 4 still has may be meant as it is, and a new name that no
+   * Godot 4 class has as a signal gets a TO DO instead of a string that never connects.
+   */
+  private signalRenamed(offset: number, name: string): string | undefined {
+    if (this.godot4.has(name)) return undefined;
+    const to = signalRename(this.api.data.renames, name);
+    if (to === undefined || to === name) return undefined;
+    if (!this.godot4Signals.has(to)) {
+      this.todo(offset, `"${name}" is a Godot 3 signal, and no Godot 4 class has a signal "${to}" (its name in Godot's rename table): check what it is called on this class in Godot 4`);
+      return undefined;
+    }
+    return to;
+  }
+
   private lineOf(offset: number): number {
     let line = 1;
     for (let i = 0; i < offset && i < this.source.length; i++) if (this.source.charCodeAt(i) === 10) line++;
@@ -234,8 +333,15 @@ class CSharpMigrator {
     if (!this.left.some((l) => l.line === line && l.message === message)) this.left.push({ line, message });
   }
 
-  /** Applies edits (offsets in the current source), from the end, and records them. */
-  private apply(edits: Edit[]): void {
+  /** A TO DO that only holds when the file is Godot 3 code: it has other Godot 3 code, or its project is Godot 3's. */
+  private todoIfGodot3(offset: number, message: string): void {
+    const line = this.lineOf(offset);
+    if (!this.maybe.some((l) => l.line === line && l.message === message)) this.maybe.push({ line, message });
+  }
+
+  /** Applies edits (offsets in the current source), from the end, and records them; `oneLine` records an edit over lines on one. */
+  private apply(edits: Edit[], oneLine = false): void {
+    const shown = (text: string) => (oneLine ? text.replace(/\s*\n\s*/g, " ") : text);
     const sorted = edits.filter((e) => this.source.slice(e.start, e.end) !== e.text).sort((a, b) => a.start - b.start);
     const kept: Edit[] = [];
     let last = -1;
@@ -244,7 +350,14 @@ class CSharpMigrator {
       kept.push(e);
       last = e.end;
     }
-    for (const e of kept) this.changes.push({ line: this.lineOf(e.start), rule: e.rule, from: this.source.slice(e.start, e.end), to: e.text });
+    // An edit that adds or removes lines moves the lines earlier passes recorded below it: those are the lines of the
+    // migrated file.
+    const shifts = kept
+      .map((e) => ({ after: this.lineOf(e.end), by: newlines(e.text) - newlines(this.source.slice(e.start, e.end)) }))
+      .filter((x) => x.by !== 0);
+    const rebase = (line: number) => line + shifts.reduce((sum, x) => (line > x.after ? sum + x.by : sum), 0);
+    if (shifts.length) for (const list of [this.changes, this.left, this.maybe]) for (const l of list) l.line = rebase(l.line);
+    for (const e of kept) this.changes.push({ line: rebase(this.lineOf(e.start)), rule: e.rule, from: shown(this.source.slice(e.start, e.end)), to: shown(e.text) });
     for (const e of kept.reverse()) this.source = this.source.slice(0, e.start) + e.text + this.source.slice(e.end);
   }
 
@@ -290,9 +403,12 @@ class CSharpMigrator {
     this.partialClasses();
     this.signals();
     this.multiplayer();
+    this.treeSignals();
     this.connects();
     this.callbacks();
+    this.jsonPrint();
     this.moved();
+    this.forces();
     this.attributes();
     this.renames();
     this.typedMembers();
@@ -302,6 +418,7 @@ class CSharpMigrator {
     this.moveAndCollide();
     this.textures();
     this.leftovers();
+    if (this.godot3Project || this.changes.length > 0 || this.left.length > 0) for (const l of this.maybe) if (!this.left.some((x) => x.line === l.line && x.message === l.message)) this.left.push(l);
     this.changes.sort((a, b) => a.line - b.line);
     this.left.sort((a, b) => a.line - b.line);
     return { code: this.source, changes: this.changes, left: this.left };
@@ -410,8 +527,8 @@ class CSharpMigrator {
       } else if (args.list.length > 3) continue;
       let signal = text(0);
       const named = /^"(\w+)"$/.exec(signal);
-      const renamedSignal = named ? this.api.data.renames.signals?.[named[1]!] : undefined;
-      if (named && renamedSignal && !this.godot4.has(named[1]!)) signal = `"${renamedSignal}"`;
+      const renamedSignal = named ? this.signalRenamed(m.index, named[1]!) : undefined;
+      if (renamedSignal) signal = `"${renamedSignal}"`;
       edits.push({ start: open + 1, end: args.close, text: `${signal}, new Callable(${text(1)}, ${method})${extra}`, rule: "connect" });
     }
     this.apply(edits);
@@ -472,6 +589,227 @@ class CSharpMigrator {
     this.pass("multiplayer", /\bGetNetworkMaster\s*\(/g, () => "GetMultiplayerAuthority(");
   }
 
+  /**
+   * SceneTree signals named as a string, which compile whatever the name: Godot 3's idle_frame is process_frame,
+   * ToSignal(GetTree(), "connected_to_server") waits on the MultiplayerApi, and screen_resized, files_dropped and
+   * global_menu_action are gone. (GetTree().Connect of the networking signals is multiplayer()'s.)
+   */
+  private treeSignals(): void {
+    const masked = maskCSharp(this.source);
+    const edits: Edit[] = [];
+    const call = /\bToSignal\s*\(\s*(GetTree\s*\(\s*\))\s*,\s*(?=")|\bGetTree\s*\(\s*\)\s*\.\s*(?:Connect|Disconnect|IsConnected)\s*\(\s*(?=")/g;
+    for (let m = call.exec(masked.code); m; m = call.exec(masked.code)) {
+      const literal = masked.literals.get(m.index + m[0].length);
+      if (!literal) continue;
+      const name = literal.value;
+      if (name === "idle_frame") {
+        edits.push({ start: literal.start, end: literal.end + 1, text: '"process_frame"', rule: "signal" });
+      } else if (m[1] && Object.hasOwn(TREE_SIGNALS, name)) {
+        const tree = m.index + m[0].indexOf(m[1]);
+        edits.push({ start: tree, end: tree + m[1].length, text: "Multiplayer", rule: "multiplayer" });
+        edits.push({ start: literal.start, end: literal.end + 1, text: `"${TREE_SIGNALS[name]}"`, rule: "multiplayer" });
+      } else if (Object.hasOwn(TREE_SIGNALS_GONE, name)) {
+        this.todo(m.index, `SceneTree has no ${name} signal in Godot 4: ${TREE_SIGNALS_GONE[name]!.csharp}`);
+      }
+    }
+    // ToSignal(edit, "text_entered") of another object: the signal renames of Godot's table, as connects() does for Connect.
+    for (const m of masked.code.matchAll(/\bToSignal\s*\(/g)) {
+      const a = this.args(masked.code, m.index + m[0].length - 1);
+      if (!a || a.list.length !== 2 || /^GetTree\s*\(\s*\)$/.test(this.source.slice(a.list[0]!.start, a.list[0]!.end).trim())) continue;
+      const at = a.list[1]!.start + (/^\s*/.exec(masked.code.slice(a.list[1]!.start))?.[0].length ?? 0);
+      const literal = masked.literals.get(at);
+      if (!literal || this.source.slice(literal.end + 1, a.list[1]!.end).trim()) continue;
+      const to = this.signalRenamed(m.index, literal.value);
+      if (to !== undefined) edits.push({ start: literal.start, end: literal.end + 1, text: `"${to}"`, rule: "signal" });
+    }
+    this.apply(edits);
+  }
+
+  /**
+   * JSON.Print(value, indent = "", sortKeys = false) is Json.Stringify(data, indent = "", sortKeys = true,
+   * fullPrecision = false) in Godot 4: the call gets sortKeys false, so the key order stays as it was.
+   */
+  private jsonPrint(): void {
+    const code = maskCSharp(this.source).code;
+    const edits: Edit[] = [];
+    for (const m of code.matchAll(/(?<![\w.])((?:Godot\s*\.\s*)?)JSON\s*\.\s*Print\s*\(/g)) {
+      const a = this.args(code, m.index + m[0].length - 1);
+      if (!a || !a.list.length) continue;
+      const args = a.list.map((x) => this.source.slice(x.start, x.end).trim());
+      const named = args.map((x) => /^@?([A-Za-z_]\w*)\s*:(?!:)/.exec(x)?.[1]);
+      // Named arguments (Godot 3's were value, indent, sortKeys): sortKeys by name too.
+      const extra = named.includes("sortKeys") ? "" : named.some(Boolean) ? ", sortKeys: false" : args.length === 1 ? ', "", false' : args.length === 2 ? ", false" : "";
+      // After the last argument as written, before any space or line break ahead of the `)`.
+      const lastArg = a.list[a.list.length - 1]!;
+      const last = lastArg.start + this.source.slice(lastArg.start, lastArg.end).trimEnd().length;
+      const inner = m.index + m[0].length;
+      let written = this.source.slice(inner, last);
+      // Godot 3's first parameter was `value`; Json.Stringify's is `data` (4.7 JSON.stringify(data, ...)).
+      const value = named.indexOf("value");
+      if (value >= 0) {
+        const at = a.list[value]!.start + (/^\s*/.exec(this.source.slice(a.list[value]!.start))?.[0].length ?? 0) - inner;
+        written = `${written.slice(0, at)}${written.slice(at).replace(/^@?value(\s*):/, "data$1:")}`;
+      }
+      const text = `${m[1]}Json.Stringify(${written}${extra}${this.source.slice(last, a.close)})`;
+      edits.push({ start: m.index, end: a.close + 1, text, rule: "moved" });
+    }
+    // A call over several lines is one change, shown on one line.
+    this.apply(edits, true);
+  }
+
+  /** Whether a Godot type (by its Godot 3 or Godot 4 name) is 2D or 3D physics: a body, a direct body state or a server. */
+  private physicsDimension(type: string | undefined): 2 | 3 | undefined {
+    if (!type) return undefined;
+    const name = type.replace(/^Godot\s*\.\s*/, "");
+    const r = this.api.data.renames;
+    const godot4 = r.classes && Object.hasOwn(r.classes, name) ? r.classes[name]! : name;
+    if (/^(?:PhysicsServer2D|PhysicsServer2DManager)$/.test(godot4)) return 2;
+    if (/^(?:PhysicsServer3D|PhysicsServer3DManager)$/.test(godot4)) return 3;
+    if (this.api.inheritsFrom(godot4, "CollisionObject2D") || this.api.inheritsFrom(godot4, "PhysicsDirectBodyState2D")) return 2;
+    if (this.api.inheritsFrom(godot4, "CollisionObject3D") || this.api.inheritsFrom(godot4, "PhysicsDirectBodyState3D")) return 3;
+    return undefined;
+  }
+
+  /** The engine class the class around `offset` derives from, through the project's classes (undefined when unknown). */
+  private engineBaseAt(offset: number): string | undefined {
+    const around = allClasses(outlineCSharp(this.source))
+      .filter((c) => c.range.start <= offset && offset <= c.range.end)
+      .sort((a, b) => a.range.end - a.range.start - (b.range.end - b.range.start))[0];
+    let base = around?.base?.replace(/<[\s\S]*$/, "").replace(/^.*\./, "");
+    for (let depth = 0; base && this.ctx.bases.has(base) && depth < 16; depth++) base = this.ctx.bases.get(base);
+    return base;
+  }
+
+  /**
+   * 2 or 3 where the text says the call is on a 2D or a 3D body, server or body state: the receiver (a server class,
+   * GetNode<T>(), a cast, a variable declared here), the class itself for a call without one, or the vectors in the
+   * arguments; undefined when nothing says.
+   */
+  private callDimension(code: string, nameStart: number, args: string[]): 2 | 3 | undefined {
+    const before = code.slice(0, nameStart);
+    const dot = /\.\s*$/.exec(before);
+    let receiver: 2 | 3 | undefined;
+    if (!dot || /(?<![\w.])(?:this|base)\s*\.\s*$/.test(before)) receiver = this.physicsDimension(this.engineBaseAt(nameStart));
+    else {
+      const head = before.slice(0, dot.index).trimEnd();
+      const type =
+        /(?:^|[^\w.])((?:Godot\s*\.\s*)?[A-Z]\w*)$/.exec(head)?.[1] ??
+        /\bGetNode(?:OrNull)?\s*<\s*((?:Godot\s*\.\s*)?[A-Z]\w*)\s*>\s*\([^;]*\)$/.exec(head)?.[1] ??
+        /\(\s*\(\s*((?:Godot\s*\.\s*)?[A-Z]\w*)\s*\)[^;]*\)$/.exec(head)?.[1] ??
+        /\bas\s+((?:Godot\s*\.\s*)?[A-Z]\w*)\s*\)$/.exec(head)?.[1];
+      receiver = this.physicsDimension(type) ?? this.physicsDimension(this.receiverType(code, nameStart));
+    }
+    if (receiver) return receiver;
+    // The vectors of the arguments: written out, or variables declared here with that type.
+    const types = args.map((a) => (/^[A-Za-z_]\w*$/.test(a) ? (this.declaredType(code, a) ?? a) : a)).join(" ");
+    const two = /\bVector2I?\b/.test(types);
+    const three = /\bVector3I?\b/.test(types);
+    return two === three ? undefined : two ? 2 : 3;
+  }
+
+  /**
+   * Godot 3's AddForce(offset, force) of 2D bodies is AddConstantForce(force, position) in Godot 4 (and the 2D
+   * AddCentralForce, AddTorque and server forms their AddConstant forms); the 3D ones are the Apply forms with the same
+   * arguments. ApplyImpulse(position, impulse) is ApplyImpulse(impulse, position) in Godot 4: a zero position is dropped,
+   * any other pair gets a TO DO (the name did not change, so a swap would swap back on a second run). A call whose
+   * dimension the text does not tell keeps its Godot 3 name, with a TO DO.
+   */
+  private forces(): void {
+    const code = maskCSharp(this.source).code;
+    const edits: Edit[] = [];
+    for (const m of code.matchAll(/(?<![\w@])(AddForce|AddCentralForce|AddTorque|BodyAddForce|BodyAddCentralForce|BodyAddTorque|ApplyImpulse|BodyApplyImpulse)(\s*)\(/g)) {
+      const name = m[1]!;
+      // The project's own method of that name, or its declaration.
+      if (this.ctx.methods.has(name) || /\b(?:void|override|virtual|abstract)\s+$/.test(code.slice(Math.max(0, m.index - 16), m.index))) continue;
+      const open = m.index + m[0].length - 1;
+      const a = this.args(code, open);
+      if (!a) continue;
+      // Each argument's code without the whitespace and comments around it. The call is edited in these spans only,
+      // so the separators, comments and line breaks between the arguments stay where they are.
+      const cores = a.list.map((x) => {
+        let start = x.start;
+        let end = x.end;
+        while (start < end && /\s/.test(code[start]!)) start++;
+        while (end > start && /\s/.test(code[end - 1]!)) end--;
+        return { start, end };
+      });
+      const args = cores.map((x) => this.source.slice(x.start, x.end));
+      const whole = this.source.slice(m.index, a.close + 1).replace(/\s+/g, " ");
+      const named = args.filter((x) => /^[A-Za-z_]\w*\s*:(?!:)/.test(x)).length;
+      /** The whole call with these edits (offsets in the source) made inside it: one change. */
+      const call = (inner: Edit[]): Edit => {
+        let text = this.source.slice(m.index, a.close + 1);
+        for (const e of [...inner].sort((x, y) => y.start - x.start)) text = text.slice(0, e.start - m.index) + e.text + text.slice(e.end - m.index);
+        return { start: m.index, end: a.close + 1, text, rule: "arguments" };
+      };
+      /** Argument `i` with the comma after it and the spaces up to the next argument, a comment or the line end. */
+      const drop = (i: number): Edit => {
+        let end = a.list[i]!.end + 1;
+        // From the source: the masked code has comments blanked to spaces too.
+        while (end < a.close && (this.source[end] === " " || this.source[end] === "\t")) end++;
+        return { start: cores[i]!.start, end, text: "", rule: "arguments" };
+      };
+      /** Godot 3's 2D `offset:` argument is `position:` in Godot 4; named arguments keep their order. */
+      const renameOffset = (): Edit[] =>
+        cores.flatMap((x, i) => (/^offset\s*:/.test(args[i]!) ? [{ start: x.start, end: x.start + "offset".length, text: "position", rule: "arguments" }] : []));
+      if (name === "ApplyImpulse" || name === "BodyApplyImpulse") {
+        const at = name === "ApplyImpulse" ? 0 : 1;
+        if (args.length !== at + 2) continue;
+        const body = at ? "body, " : "";
+        if (named === args.length) {
+          const renamed = renameOffset();
+          if (renamed.length) edits.push(call(renamed));
+          continue;
+        }
+        if (named > 0) {
+          this.todoIfGodot3(m.index, `${whole}: ${name}(${body}position, impulse) of Godot 3 is ${name}(${body}impulse, position) in Godot 4, and this call mixes positional and named arguments: check them`);
+          continue;
+        }
+        if (ZERO_VECTOR.test(args[at]!)) {
+          edits.push(call([drop(at)]));
+          continue;
+        }
+        // SoftBody3D.ApplyImpulse(pointIndex, impulse) is Godot 4's own.
+        if (/^\d+$/.test(args[at]!)) continue;
+        this.todoIfGodot3(m.index, `${whole}: ${name}(${body}position, impulse) of Godot 3 is ${name}(${body}impulse, position) in Godot 4: check the order (swap the two if this is the Godot 3 order)`);
+        continue;
+      }
+      const f = FORCES[name]!;
+      if (args.length !== f.count) continue;
+      const dimension = this.callDimension(code, m.index, args.slice(f.at));
+      const body = f.at ? "body, " : "";
+      if (dimension === undefined) {
+        const two = f.swap ? `${f.two}(${body}force, position) (Godot 3 had (${body}offset, force))` : `${f.two}()`;
+        this.todo(m.index, `${whole}: on a 2D body this is ${two} in Godot 4, a force that stays until it is removed as Godot 3's 2D forces did (${f.three}() lasts one physics step); on a 3D body it is ${f.three}()${f.swap ? " with the same arguments" : ""}: the type is not certain from this file, rewrite it by hand`);
+        continue;
+      }
+      const rename: Edit = { start: m.index, end: m.index + name.length, text: dimension === 3 ? f.three : f.two, rule: "rename" };
+      if (dimension === 3 || !f.swap) {
+        edits.push(rename);
+        continue;
+      }
+      if (named === args.length) {
+        edits.push(call([rename, ...renameOffset()]));
+        continue;
+      }
+      if (named > 0) {
+        this.todo(m.index, `${whole}: on a 2D body this is ${f.two}(${body}force, position) in Godot 4 (Godot 3 had (${body}offset, force)), and this call mixes positional and named arguments: rewrite it by hand`);
+        continue;
+      }
+      // A zero offset is dropped with its comma; any other trades places with the force, each in the other's span.
+      const offset = cores[f.at]!;
+      const force = cores[f.at + 1]!;
+      const inner: Edit[] = ZERO_VECTOR.test(args[f.at]!)
+        ? [drop(f.at)]
+        : [
+            { start: offset.start, end: offset.end, text: args[f.at + 1]!, rule: "arguments" },
+            { start: force.start, end: force.end, text: args[f.at]!, rule: "arguments" },
+          ];
+      edits.push(call([rename, ...inner]));
+    }
+    this.apply(edits, true);
+  }
+
   private moved(): void {
     this.pass("moved", /(?<![\w.])(OS|Engine|JSON)\s*\.\s*(\w+)\b(\s*\()?/g, (m) => {
       const key = `${m[1]}.${m[2]}`;
@@ -484,10 +822,43 @@ class CSharpMigrator {
   }
 
   private attributes(): void {
-    this.pass("rpc", /\[\s*(Remote|RemoteSync|Sync|Puppet|Slave|PuppetSync|Master|MasterSync)\s*\]/g, (m) => {
-      const to = RPC_ATTRIBUTES[m[1]!];
-      if (to === undefined) this.todo(m.index, `[${m[1]}] is gone in Godot 4: use [Rpc] and check IsMultiplayerAuthority() in the method`);
-      return to === undefined ? undefined : `[${to}]`;
+    // An RPC attribute alone in its section ([Remote]) or among others ([Remote, Export]); only the item is rewritten.
+    const rpc = /^(?:Godot\s*\.\s*)?(Remote|RemoteSync|Sync|Puppet|Slave|PuppetSync|Master|MasterSync)(?:Attribute)?$/;
+    this.pass("rpc", /(?<=(?:^|[;{}\]\n])[ \t]*)\[([^[\]]*)\]/g, (m, code) => {
+      const items: { start: number; end: number }[] = [];
+      let depth = 0;
+      let start = m.index + 1;
+      for (let i = start; i < m.index + m[0].length - 1; i++) {
+        if (code[i] === "(") depth++;
+        else if (code[i] === ")") depth--;
+        else if (code[i] === "," && depth === 0) {
+          items.push({ start, end: i });
+          start = i + 1;
+        }
+      }
+      items.push({ start, end: m.index + m[0].length - 1 });
+      const found = items.map((item) => ({ ...item, name: rpc.exec(code.slice(item.start, item.end).trim())?.[1] })).filter((item) => item.name !== undefined);
+      if (found.length === 0) return undefined;
+      // Godot 3 put these on fields and properties too (for rset); Godot 4's [Rpc] is for methods only.
+      const target = attributeTarget(code, m.index + m[0].length);
+      // From the source: `code` has the strings of the section's other attributes blanked out.
+      const original = this.source.slice(m.index, m.index + m[0].length);
+      let text = original;
+      for (const item of found.reverse()) {
+        const name = item.name!;
+        if (target === "member") {
+          this.todo(m.index, `[${name}] on a field or property is gone in Godot 4, and [Rpc] is for methods only: synchronise it with a MultiplayerSynchronizer, or by an [Rpc] method that sets it`);
+          continue;
+        }
+        const to = RPC_ATTRIBUTES[name];
+        if (to === undefined) this.todo(m.index, `[${name}] is gone in Godot 4: use [Rpc] and check IsMultiplayerAuthority() in the method`);
+        else if (target === undefined) this.todo(m.index, `[${name}] is [${to}] in Godot 4 on a method; on a field or property, synchronise it with a MultiplayerSynchronizer instead`);
+        if (to === undefined || target === undefined) continue;
+        const lead = /^\s*/.exec(code.slice(item.start, item.end))![0].length;
+        const from = item.start - m.index + lead;
+        text = `${text.slice(0, from)}${to}${text.slice(from + code.slice(item.start, item.end).trim().length)}`;
+      }
+      return text === original ? undefined : text;
     });
     this.pass("export", /\bPropertyHint\s*\.\s*(Layers2dRender|Layers2dPhysics|Layers3dRender|Layers3dPhysics)\b/g, (m) => `PropertyHint.${HINTS[m[1]!]}`);
     // ExpRange is Range with "exp" in the hint string.
@@ -706,9 +1077,13 @@ class CSharpMigrator {
   }
 }
 
-/** Rewrites one C# source from Godot 3 to Godot 4 where that is mechanical, and lists what is left to do by hand. */
-export function migrateCSharp(source: string, api: GodotApi, ctx: CSharpMigrationContext = csharpMigrationContext([source])): ScriptMigration {
-  return new CSharpMigrator(api, source, ctx).migrate();
+/**
+ * Rewrites one C# source from Godot 3 to Godot 4 where that is mechanical, and lists what is left to do by hand.
+ * `godot3Project`: the project is still Godot 3's, so a TO DO that only holds for Godot 3 code is given even where nothing
+ * else in the file is Godot 3 any more.
+ */
+export function migrateCSharp(source: string, api: GodotApi, ctx: CSharpMigrationContext = csharpMigrationContext([source]), options: { godot3Project?: boolean } = {}): ScriptMigration {
+  return new CSharpMigrator(api, source, ctx, options.godot3Project === true).migrate();
 }
 
 /**

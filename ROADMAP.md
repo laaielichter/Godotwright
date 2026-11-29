@@ -118,8 +118,8 @@ Godotwright gets better with every use, without collecting anything personal.
     the order of tools and a short spec cheat sheet; `model recipes <kind>` prints a recipe to edit; `model spec --short`.
     Step 3 (done): `lint --archetype` says what it compared (parts found, nodes matched to no part, size checked, or that
     nothing matched), and archetypes for fortifications, creatures, spacecraft, a rowing boat and a campfire.
-    Next: recipes placeable inside a spec, recipes for the new archetypes, then the same six tasks again to measure the
-    difference.
+    Step 4 (done): recipes can be placed inside a spec (`"recipe"` and `"set"` on a node, #149).
+    Next: recipes for the new archetypes, then the same six tasks again to measure the difference.
 
 ## Learning from real projects
 
@@ -191,6 +191,18 @@ Godotwright gets better with every use, without collecting anything personal.
     wrong call is answered with the parameters. Next: measure tool use and task results in the benchmark with and
     without lean mode.
 
+36. **What happens outside the tools.** From issues and competitors' trackers: files moved with `git mv` or an IDE
+    leave their `.uid` behind, the errors of a game the user starts from the editor (F5/F6) never reach the agent, and
+    a finding the team keeps on purpose comes back on every machine, hook and CI run. `godot_uid` (`godotwright uid
+    sync`, `uid check`) puts each `.uid` back next to its file and fails CI while one is left behind; `godot_logs`
+    (`godotwright logs`) reads the errors from the log file the game writes; `# godotwright-ignore:` comments and
+    `godotwright.json` `"review"` keep a finding on purpose in git (#150), and `--rule`, `--category` and `--severity`
+    show only part of a review (#220). The review also follows null values to their use, and reports overrides a base
+    scene dropped, exports no scene sets and typed functions that do not return on every path (#190).
+    *Done when:* a `git mv` of a script is repaired with its references and undone again, the error of a run that
+    Godotwright did not start comes back with its `file:line` and call chain, and an ignored finding leaves the scores
+    and exit code of every caller while the text, JSON and SARIF still say it was ignored, all with tests.
+
 ## After layer 1
 
 - Release on npm and the MCP Registry.
@@ -236,6 +248,8 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 34: C# projects (outline, project map, review rules, dotnet build in check, templates) and the optional editor bridge (`godot_editor`)
 - [x] Step 35: C# finished: a real `dotnet build` behind the check and the templates, the C# language server (csharp-ls) in `godot_code`, rename of C# symbols, `dotnet format` with a guard, and migration of Godot 3 C#
 - [x] Step 33: What competitors have, from the files (scene structure, tilemap cells, animations, formatter, metrics, new projects and scripts, export presets, translations), checked on a real project
+- [x] Step 36: Outside the tools: uid sync and check (`godot_uid`, `godotwright uid sync|check`), the errors of a game the user ran (`godot_logs`, `godotwright logs`), review ignores in code and `godotwright.json` (#150) and filters by rule, category and severity (#220), null flow, orphaned overrides, unset exports and missing returns (#190)
+- [x] Step 21, part 4: recipes placed inside a model spec (#149)
 - [ ] Step 19: Recipes for most archetypes
   - [ ] Contact-sheet render
   - [ ] Archetypes without a recipe: the airplane, and coast, river, biome and settlement
@@ -243,7 +257,7 @@ Godotwright gets better with every use, without collecting anything personal.
   - [x] Open worlds 1: the knowledge (archetypes in `data/archetypes/world.json`)
   - [x] Open worlds 2: `terrain` and `sea`
   - [x] Open worlds 3: a lake
-  - [ ] Rivers that run downhill
-  - [ ] Collision data (`HeightMapShape3D` heights) written next to the tile
+  - [x] Rivers that run downhill
+  - [x] Collision data (`HeightMapShape3D` heights) written next to the tile
   - [ ] Scatter points for plants and settlements
   - [ ] Checks for streaming budgets

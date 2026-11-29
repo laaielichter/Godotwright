@@ -2,7 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { VariantParseError } from "../godot/variant.js";
+import { JournalWriter } from "../journal/journal.js";
 import { fromResPath } from "../project/files.js";
+import { assertWritable } from "../project/protect.js";
 import { changedFiles, fileAt, GitError, mergeBase, stagedFile, unmergedFiles } from "../project/git.js";
 import { projectRootOf } from "../scan/scan.js";
 import { formatMerge, mergeKindOf, mergeText, type MergeKind, type MergeOptions, type MergeResult } from "./merge.js";
@@ -26,6 +28,8 @@ export interface MergeReport {
   others: string[];
   conflicts: number;
   ok: boolean;
+  /** The journal entry of the write (godot_undo puts the files back as git left them). */
+  journal?: number;
 }
 
 export interface MergeProjectOptions extends MergeOptions {
@@ -81,12 +85,19 @@ export function mergeProject(path: string, options: MergeProjectOptions = {}): M
         others.push(u.file);
         continue;
       }
-      const merged = mergeOne(u.file, kind, text(stagedFile(root, 1, u.file)), text(stagedFile(root, 2, u.file)), text(stagedFile(root, 3, u.file)), prefer);
-      if (options.write && merged.result) {
-        writeFileSync(fromResPath(root, u.file), merged.result.text);
-        merged.written = true;
+      files.push(mergeOne(u.file, kind, text(stagedFile(root, 1, u.file)), text(stagedFile(root, 2, u.file)), text(stagedFile(root, 3, u.file)), prefer));
+    }
+    const writes = options.write ? files.filter((f) => f.result) : [];
+    if (writes.length) {
+      // Every file or none: a protected one stops the write before anything changes, and godot_undo takes it all back.
+      for (const f of writes) assertWritable(fromResPath(root, f.file));
+      const journal = new JournalWriter(root, "merge", `merged ${writes.map((f) => f.file).join(", ")}`);
+      for (const f of writes) {
+        journal.write(fromResPath(root, f.file), f.result!.text);
+        f.written = true;
       }
-      files.push(merged);
+      const id = journal.commit();
+      if (id) report.journal = id;
     }
   }
   report.conflicts = files.reduce((n, f) => n + (f.result?.conflicts.length ?? 0), 0);
@@ -111,7 +122,7 @@ export function formatMergeReport(report: MergeReport, limit = 40): string {
   if (report.mode === "conflicts" && n > 0) {
     const written = report.files.filter((f) => f.written).map((f) => f.file.replace(/^res:\/\//, ""));
     if (written.length) {
-      lines.push(`Written: ${written.join(", ")}.${report.conflicts ? " Each CONFLICT above holds the side named there: change it if the other value is right." : ""}`);
+      lines.push(`Written: ${written.join(", ")}${report.journal ? ` (journal #${report.journal}: godot_undo puts back what git left)` : ""}.${report.conflicts ? " Each CONFLICT above holds the side named there: change it if the other value is right." : ""}`);
       lines.push(`Next: review the files (godot_review), then mark them resolved: git add ${written.join(" ")}`);
     } else lines.push("Nothing was written. Pass write: true (CLI: --write) to put the merged files in the working tree; prefer: \"theirs\" makes conflicts take their side.");
   } else if (report.mode === "preview") {
@@ -153,8 +164,6 @@ export function installMergeDriver(path: string, command = "npx -y godotwright")
     }
   };
   run(["rev-parse", "--is-inside-work-tree"]);
-  run(["config", "merge.godotwright.name", "Godotwright: merge Godot scenes and resources by meaning"]);
-  run(["config", "merge.godotwright.driver", driver]);
   const attributes = join(root, ".gitattributes");
   let current = "";
   try {
@@ -164,6 +173,10 @@ export function installMergeDriver(path: string, command = "npx -y godotwright")
   }
   const have = new Set(current.split(/\r?\n/).map((l) => l.trim()));
   const added = ATTRIBUTES.filter((l) => !have.has(l));
+  // Checked before git's config is touched, so a protected project is left exactly as it was.
+  if (added.length) assertWritable(attributes);
+  run(["config", "merge.godotwright.name", "Godotwright: merge Godot scenes and resources by meaning"]);
+  run(["config", "merge.godotwright.driver", driver]);
   if (added.length) writeFileSync(attributes, `${current}${current && !current.endsWith("\n") ? "\n" : ""}${added.join("\n")}\n`);
   return { attributes, added, driver };
 }

@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "n
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { projectRootOf } from "../scan/scan.js";
-import { runGodot } from "./godot.js";
+import { runProcess } from "./godot.js";
 import type { Diagnostic } from "./log.js";
 
 /**
@@ -74,7 +74,8 @@ export function hasCSharpProject(root: string): boolean {
 
 /** The dotnet executable on PATH (or `$DOTNET_ROOT`), or undefined. */
 export function findDotnet(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
-  const names = platform === "win32" ? ["dotnet.exe", "dotnet.cmd", "dotnet"] : ["dotnet"];
+  // No dotnet.cmd: Node starts a batch file only through a shell, and the build is started without one.
+  const names = platform === "win32" ? ["dotnet.exe", "dotnet"] : ["dotnet"];
   const dirs = [...(env["PATH"] ?? env["Path"] ?? "").split(delimiter), ...(env["DOTNET_ROOT"] ? [env["DOTNET_ROOT"]] : [])].filter(Boolean);
   for (const dir of dirs) {
     for (const name of names) {
@@ -182,7 +183,7 @@ export async function buildCSharp(project: string, options: CSharpBuildOptions =
   // --no-incremental: a build that is up to date skips the compiler, and with it every warning it gave last time.
   const args = ["build", target, "--nologo", "-v", "q", "-consoleloggerparameters:NoSummary", "--no-incremental", ...(options.configuration ? ["--configuration", options.configuration] : []), ...(assets ? ["--no-restore"] : [])];
   const timeoutMs = options.timeoutMs ?? 5 * 60_000;
-  const run = await runGodot(dotnet, args, { cwd: root, timeoutMs, env: DOTNET_ENV });
+  const run = await runProcess(dotnet, args, { cwd: root, timeoutMs, env: DOTNET_ENV });
   const log = `${run.stdout}\n${run.stderr}`;
   const diagnostics = parseMsbuildOutput(log, root);
   const errors = diagnostics.filter((d) => d.severity === "error").length;

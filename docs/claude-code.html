@@ -11,7 +11,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Godotwright">
 <meta property="og:title" content="Godotwright for Claude Code: Godot 4 checks in Claude's loop">
-<meta property="og:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, eleven skills, eight subagents and 272 lessons from real projects. One command, MIT.">
+<meta property="og:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, eleven skills, eight subagents and 364 lessons from real projects. One command, MIT.">
 <meta property="og:url" content="https://laaielichter.github.io/Godotwright/claude-code.html">
 <meta property="og:image" content="https://laaielichter.github.io/Godotwright/assets/social.jpg">
 <meta property="og:image:width" content="1280">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Godotwright: make any coding agent better at Godot 4">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Godotwright for Claude Code: Godot 4 checks in Claude's loop">
-<meta name="twitter:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, skills, subagents and 272 lessons.">
+<meta name="twitter:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, skills, subagents and 364 lessons.">
 <meta name="twitter:image" content="https://laaielichter.github.io/Godotwright/assets/social.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -251,10 +251,11 @@ footer a { color: var(--muted); }
 
   <section id="hooks">
     <div class="wrap">
-      <h2>Four hooks: Claude does not have to remember a tool</h2>
-      <p class="sub">An agent with a toolbox still forgets to use it. Hooks run on their own at fixed moments. They say nothing when they have nothing to add, never fail the agent, and <code>GODOTWRIGHT_HOOKS=0</code> turns them off.</p>
-      <ul class="cards four">
+      <h2>Five hooks: Claude does not have to remember a tool</h2>
+      <p class="sub">An agent with a toolbox still forgets to use it. Hooks run on their own at fixed moments. They say nothing when they have nothing to add, never fail the agent (pre-edit only refuses an edit into a protected path), and <code>GODOTWRIGHT_HOOKS=0</code> turns them off.</p>
+      <ul class="cards">
         <li><span class="when">At the start</span><h3>session-start</h3><p>A session in a Godot project starts with its name, Godot version, renderer, scripts, scenes, main scene, autoloads, and whether Godot is installed for the tools that run it.</p></li>
+        <li><span class="when">Before an edit</span><h3>pre-edit</h3><p>An edit by Claude into a path that the <code>protect</code> list in <code>godotwright.json</code> (or the plugin’s protect setting) keeps byte-identical is refused, with the reason. Shell commands are not checked against it.</p></li>
         <li><span class="when">After an edit</span><h3>post-edit</h3><p>After an edit of a <code>.gd</code>, <code>.tscn</code>, <code>.tres</code>, <code>.gdshader</code> or <code>project.godot</code> file, that file is reviewed. Errors go back to Claude at once, with the lessons behind them; warnings come as a note.</p></li>
         <li><span class="when">After a command</span><h3>post-bash</h3><p>When a command’s output holds Godot errors (<code>SCRIPT ERROR</code>, <code>Parse Error</code>, …), the lessons from real projects that explain them are added.</p></li>
         <li><span class="when">Before stopping</span><h3>stop</h3><p>Review errors still open in Godot files changed in this session are named once, before Claude says it is done.</p></li>
@@ -279,7 +280,7 @@ footer a { color: var(--muted); }
   <section id="skills">
     <div class="wrap">
       <h2>Eleven skills</h2>
-      <p class="sub">Seven Claude uses on its own when the work calls for them, and four you start yourself. Each one leans on the MCP tools and on 272 lessons from real Godot 4 projects.</p>
+      <p class="sub">Seven Claude uses on its own when the work calls for them, and four you start yourself. Each one leans on the MCP tools and on 364 lessons from real Godot 4 projects.</p>
       <ul class="cards">
         <li><span class="when">Any Godot work</span><h3>godot</h3><p>The workflow: map the project, look up the exact Godot 4.7 API instead of guessing, review before and after each edit, check with Godot before finishing.</p></li>
         <li><span class="when">Errors and wrong behaviour</span><h3>debug</h3><p>From a Godot error, a crash or a body falling through a floor to the cause, the fix and the proof.</p></li>
@@ -293,6 +294,8 @@ footer a { color: var(--muted); }
         <li><span class="when">You start it</span><h3>/godotwright:learn</h3><p>Teach Godotwright what this session learned, anonymously, so the next session starts smarter. Nothing is sent.</p></li>
         <li><span class="when">You start it</span><h3>/godotwright:dream</h3><p>Look back at past sessions: draft lessons for errors that keep coming back, hints for guessed API names, lessons to merge or retire, each with its evidence. Apply only what you approve; undo takes it back.</p></li>
       </ul>
+      <h3 id="tools">The MCP tools behind them</h3>
+      <p class="sub">The plugin brings the full MCP server: 55 tools on <code>main</code>, 53 in the 0.9.0 release. The skills call them by name, for example <code>godot_api</code> before an engine call, <code>godot_review</code> after an edit, <code>godot_check</code> before Claude says it is done, and <code>godot_rename</code> for a rename that keeps scene connections and <code>.uid</code> files right. Two new ones come in the next release: <code>godot_logs</code>, which the <code>debug</code> skill reads first when you saw an error in a game you ran with F5 or F6, and <code>godot_uid</code>, which puts a <code>.uid</code> file back next to a script that moved outside the editor. Rendering cost (draw calls, shadows, video memory) goes to the separate <a href="https://laaielichter.github.io/godotwright-gameoptimizer/">Game Optimizer</a>; the <code>perf</code> skill gives its install line when it is not connected. <a href="./#tools">All tools</a></p>
     </div>
   </section>
 
@@ -316,7 +319,7 @@ footer a { color: var(--muted); }
     <div class="wrap">
       <h2>What it runs, writes and sends</h2>
       <ul class="facts">
-        <li><b>Runs:</b> <code>npx -y godotwright@0.5.0 mcp --tier premium</code>, an exact version of the <a href="https://www.npmjs.com/package/godotwright">npm package</a>, published from the repository by GitHub Actions with provenance. The tools that run Godot (<code>check</code>, <code>test</code>, <code>play</code>, <code>screenshot</code>) run your Godot 4.7 headless on your project.</li>
+        <li><b>Runs:</b> <code>npx -y godotwright@0.9.0 mcp --tier premium</code>, an exact version of the <a href="https://www.npmjs.com/package/godotwright">npm package</a>, published from the repository by GitHub Actions with provenance. The tools that run Godot (<code>check</code>, <code>test</code>, <code>play</code>, <code>screenshot</code>) run your Godot 4.7 headless on your project.</li>
         <li><b>Hooks:</b> run <code>node</code> with the plugin’s <code>hooks/run.mjs</code>, which starts the same pinned version. They read the file you edited and the output of commands, and keep a small state file per session.</li>
         <li><b>Writes:</b> only inside your project. Tools that change files show the change first and write only when asked.</li>
         <li><b>Sends:</b> nothing. There is no telemetry; opt-in sharing of anonymous counters is off by default (<a href="https://github.com/laaielichter/Godotwright/blob/main/PRIVACY.md">PRIVACY.md</a>).</li>

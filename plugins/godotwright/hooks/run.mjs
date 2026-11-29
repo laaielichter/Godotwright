@@ -48,7 +48,8 @@ try {
   const data = JSON.parse(input || "{}");
   const file = String(data?.tool_input?.file_path ?? data?.tool_input?.notebook_path ?? "");
   if (event === "pre-edit" && !maybeProtected(file, data?.cwd)) process.exit(0);
-  if (event === "post-edit" && !/\.(gd|tscn|tres|gdshader)$|project\.godot$/.test(file)) process.exit(0);
+  // The same files as GODOT_FILE in src/hooks/agent-hooks.ts (a test keeps them in step).
+  if (event === "post-edit" && !/\.(gd|tscn|tres|gdshader|gdshaderinc)$|(^|[\\/])project\.godot$/.test(file)) process.exit(0);
   if (event === "post-bash") {
     const r = data?.tool_response;
     const text = typeof r === "string" ? r : `${r?.stdout ?? ""}\n${r?.stderr ?? ""}`;

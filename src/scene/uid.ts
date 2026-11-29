@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fromResPath } from "../project/files.js";
 
@@ -12,6 +12,14 @@ const MAX_ID = 0x7fffffffffffffffn;
 
 /** Files that get a `.uid` file next to them (Godot 4.7.2 writes one on import for these). */
 export const SIDECAR_EXTENSIONS = ["gd", "gdshader", "gdshaderinc"];
+
+/**
+ * Every kind of file Godot 4.4+ keeps a `.uid` file for: those of SIDECAR_EXTENSIONS, C# scripts (in the .NET build) and
+ * `.gdextension` files. Godot writes one for a file whose loader has no uid of its own (ResourceLoader::
+ * should_create_uid_file: `!loader->has_custom_uid_support()`); in the 4.4 source that is the GDScript, C# script, Shader,
+ * ShaderInclude and GDExtension loaders, while text and binary resources keep the uid inside and imported files in .import.
+ */
+export const UID_FILE_EXTENSIONS = [...SIDECAR_EXTENSIONS, "cs", "gdextension"];
 
 /** The text form of a uid id, as ResourceUID.id_to_text writes it. */
 export function uidText(id: bigint): string {
@@ -32,6 +40,20 @@ export function uidText(id: bigint): string {
 export function generateUid(taken: ReadonlySet<string> = new Set()): string {
   for (;;) {
     const id = randomBytes(8).readBigUInt64BE() & MAX_ID;
+    if (id === 0n) continue;
+    const uid = uidText(id);
+    if (!taken.has(uid)) return uid;
+  }
+}
+
+/**
+ * A uid made from `seed` that is not in `taken`: the same seed always gives the same uid, so a dry run shows the uid
+ * the write gives, and two machines that stamp the same file agree. Godot 4.5+ seeds the uid of a new file from the
+ * project name, the path and the file's MD5 in the same spirit (ResourceUID::create_id_for_path).
+ */
+export function seededUid(seed: string, taken: ReadonlySet<string> = new Set()): string {
+  for (let n = 0; ; n++) {
+    const id = createHash("sha256").update(`${seed}\u0000${n}`).digest().readBigUInt64BE() & MAX_ID;
     if (id === 0n) continue;
     const uid = uidText(id);
     if (!taken.has(uid)) return uid;

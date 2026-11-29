@@ -1,5 +1,5 @@
 import type { ApiMethod } from "../../api/types.js";
-import type { FunctionInfo, LogicalLine } from "../../godot/gdscript.js";
+import { functionArity, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
 import { bodyOf } from "./performance.js";
@@ -337,7 +337,7 @@ function voidReturnValues(pm: ProjectModel, path: string, lines: LogicalLine[]):
 
 const LAMBDA_DECLARATION = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])\s*(?:[\p{XID_Start}_][\p{XID_Continue}_]*\s*)?\(/u;
 
-function opensMultilineLambda(code: string): boolean {
+export function opensMultilineLambda(code: string): boolean {
   const declaration = new RegExp(LAMBDA_DECLARATION, "gu");
   for (let match = declaration.exec(code); match !== null; match = declaration.exec(code)) {
     let depth = 0;
@@ -357,7 +357,7 @@ function opensMultilineLambda(code: string): boolean {
 }
 
 /** Masks inline lambda bodies so their returns do not hide or impersonate enclosing-function returns. */
-function withoutInlineLambdaBodies(code: string): string {
+export function withoutInlineLambdaBodies(code: string): string {
   const masked = code.split("");
   const declaration = new RegExp(LAMBDA_DECLARATION, "gu");
   for (let match = declaration.exec(code); match !== null; match = declaration.exec(code)) {
@@ -645,14 +645,20 @@ function overrideSignatures(pm: ProjectModel, path: string): Finding[] {
       if (fn.static || fn.name === "_init" || fn.name === "_static_init") continue;
       const parent = parentSignature(pm, model, fn.name);
       if (!parent) continue;
+      // Godot: the arguments the override accepts must include every call the parent accepts.
+      const own = functionArity(fn);
+      if (own.min <= parent.min && own.max >= parent.max) continue;
       const count = fn.params.length;
-      const defaults = fn.params.filter((p) => p.hasDefault).length;
       const extra = count - parent.count;
-      if (extra >= 0 && defaults >= parent.defaults + extra) continue;
+      const s = (n: number) => (n === 1 ? "" : "s");
       const why =
-        extra < 0
-          ? `takes ${count} parameter${count === 1 ? "" : "s"} here, but ${parent.where} takes ${parent.count}`
-          : `adds ${extra} parameter${extra === 1 ? "" : "s"} to ${parent.where} without a default`;
+        own.max < parent.max && parent.max === Number.POSITIVE_INFINITY
+          ? `has no rest parameter, but ${parent.where} takes any number of extra arguments`
+          : own.max < parent.max
+            ? `takes ${count} parameter${s(count)} here, but ${parent.where} takes ${parent.count}`
+            : extra > 0
+              ? `adds ${extra} parameter${s(extra)} to ${parent.where} without a default`
+              : `needs ${own.min} argument${s(own.min)}, but ${parent.where} can be called with ${parent.min}`;
       out.push(
         finding(
           "api/override-signature",
@@ -667,16 +673,16 @@ function overrideSignatures(pm: ProjectModel, path: string): Finding[] {
 }
 
 /** The parameters of the function a method overrides: in a script it extends, or a virtual method of the engine class. */
-function parentSignature(pm: ProjectModel, model: ClassModel, name: string): { count: number; defaults: number; where: string } | undefined {
+function parentSignature(pm: ProjectModel, model: ClassModel, name: string): { count: number; min: number; max: number; where: string } | undefined {
   for (const m of pm.chain(model).slice(1)) {
     const f = m.outline.functions.find((x) => x.name === name && !x.static);
-    if (f) return { count: f.params.length, defaults: f.params.filter((p) => p.hasDefault).length, where: `the version in ${m.name ?? m.path}` };
+    if (f) return { count: f.params.length, ...functionArity(f), where: `the version in ${m.name ?? m.path}` };
   }
   const base = pm.nativeOf(model);
   const method = pm.api.member(base, name).find((e) => e.kind === "method")?.item as ApiMethod | undefined;
   if (!method || !/\bvirtual\b/.test(method.qualifiers ?? "") || /\bvararg\b/.test(method.qualifiers ?? "")) return undefined;
   const params = method.params ?? [];
-  return { count: params.length, defaults: params.filter((p) => p.default !== undefined).length, where: `${base}.${name}()` };
+  return { count: params.length, min: params.filter((p) => p.default === undefined).length, max: params.length, where: `${base}.${name}()` };
 }
 
 

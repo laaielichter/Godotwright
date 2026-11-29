@@ -357,7 +357,8 @@ describe("godotwright check options", () => {
     const godot = fakeGodot();
     const { exitCode } = await run(["check", root, "--godot", godot.bin, "--no-import", "--run", "300"]);
     expect(exitCode).toBe(0);
-    expect(godot.calls().at(-1)?.slice(-2)).toEqual(["--quit-after", "300"]);
+    // Then Godot's log, to a temp file instead of the project's user://logs.
+    expect(godot.calls().at(-1)?.slice(-4)).toEqual(["--quit-after", "300", "--log-file", expect.stringMatching(/godotwright-log-.*godot\.log$/)]);
   });
 
   it("refuses --run with a project path after it, instead of checking the current folder", async () => {

@@ -1,6 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, delimiter, join, resolve as resolvePath } from "node:path";
+import { cleanupOnEnd } from "./process-end.js";
 import { CancelledError, ProgressParser, currentRun, phaseOf, throttle } from "./progress.js";
 
 export class GodotNotFoundError extends Error {
@@ -35,9 +37,18 @@ function pathDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
   return (env["PATH"] ?? env["Path"] ?? "").split(platform === "win32" ? ";" : delimiter).filter(Boolean);
 }
 
+/**
+ * The names tried for a command on Windows. A .cmd or .bat launcher is not one of them: Node starts a batch file only
+ * through a shell (spawn without one fails with EINVAL), and Godotwright never starts Godot through a shell.
+ */
+const WINDOWS_EXTS = [".exe", ""];
+
+/** A Windows batch file, which runGodot cannot start. */
+const BATCH = /\.(?:cmd|bat)$/i;
+
 /** The first executable with a bare command name (no folder part) on PATH, as the shell would find it. */
 function onPath(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  const exts = platform === "win32" ? [".exe", ".cmd", ""] : [""];
+  const exts = platform === "win32" ? WINDOWS_EXTS : [""];
   for (const dir of pathDirs(env, platform)) {
     for (const ext of exts) {
       const path = join(dir, name + ext);
@@ -62,7 +73,7 @@ function newer(a: number[], b: number[]): boolean {
 
 /** The Godot binary in a folder: a plain name, else the newest Godot 4 download, also inside Godot* subfolders. */
 function godotIn(dir: string, platform: NodeJS.Platform, subfolders: boolean): string | undefined {
-  const exts = platform === "win32" ? [".exe", ".cmd", ""] : [""];
+  const exts = platform === "win32" ? WINDOWS_EXTS : [""];
   for (const name of NAMES) {
     for (const ext of exts) {
       const path = join(dir, name + ext);
@@ -127,6 +138,9 @@ export function findGodot(explicit?: string, env: NodeJS.ProcessEnv = process.en
       // A bare name such as "godot" is looked up on PATH; a path is checked where it points.
       const bare = !/[\\/]/.test(candidate);
       const found = bare ? onPath(candidate, env, platform) : isExecutable(candidate) ? candidate : undefined;
+      if (found && platform === "win32" && BATCH.test(found)) {
+        throw new Error(`${candidate} is a batch file, which Godotwright cannot start (Node runs .cmd and .bat files only through a shell): point it at the Godot .exe`);
+      }
       if (found) return resolvePath(found);
       throw new Error(`Godot binary not found or not executable: ${candidate}`);
     }
@@ -261,23 +275,76 @@ export function killTree(child: ChildProcess, group: boolean): void {
   child.kill("SIGKILL");
 }
 
-/** Godot process groups still running: stopped when this process exits, since they are not in our group. */
+/**
+ * Godot process groups still running. They are not in our group, so a signal that ends this process does not reach
+ * them: they are stopped when it exits or is ended by SIGINT, SIGTERM or SIGHUP.
+ */
 const groups = new Set<ChildProcess>();
-let exitHook = false;
+const armGroupCleanup = cleanupOnEnd(() => {
+  for (const c of groups) killTree(c, true);
+});
 function trackGroup(child: ChildProcess): void {
   groups.add(child);
-  if (exitHook) return;
-  exitHook = true;
-  process.once("exit", () => {
-    for (const c of groups) killTree(c, true);
-  });
+  armGroupCleanup();
+}
+
+/** The arguments that end Godot's own: what follows is the game's (OS.get_cmdline_user_args()). */
+const USER_ARGS = new Set(["--", "++"]);
+
+/**
+ * `args` with `--log-file <file>` among Godot's own arguments: before the game's (`--` or `++`), else at the end, which
+ * also puts it after Godot's path when a wrapper such as xvfb-run comes first. Godot reads the option anywhere among its
+ * own and takes it out of OS.get_cmdline_args() (main/main.cpp, 4.3 to 4.7, editor and export template builds alike).
+ */
+export function withLogFile(args: readonly string[], file: string): string[] {
+  const at = args.findIndex((a) => USER_ARGS.has(a));
+  const cut = at < 0 ? args.length : at;
+  return [...args.slice(0, cut), "--log-file", file, ...args.slice(cut)];
+}
+
+/** Temp folders that hold the log of a Godot run still going; removed when this process ends, too. */
+const logDirs = new Set<string>();
+const armLogCleanup = cleanupOnEnd(() => {
+  for (const dir of logDirs) removeLogDir(dir);
+});
+
+function removeLogDir(dir: string): void {
+  logDirs.delete(dir);
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // A process Godot started may still hold the file open (Windows): the OS temp folder gets it.
+  }
 }
 
 /**
  * Runs Godot with the given arguments and collects its output. Inside a run context (see progress.ts) it reports
  * the phase and Godot's progress lines, and a cancelled context stops the process tree.
+ *
+ * Godot writes its log to a temp file (`--log-file`), removed after the run, never to the project's
+ * user://logs/godot.log: a run of Godotwright's own (check, play, test, screenshot ...) would otherwise rotate out the
+ * logs of the user's own runs (F5/F6) that godot_logs reads. Everything the log holds is in stdout and stderr as well.
+ * Arguments that already name a log file, and `--version`, are passed as they are.
  */
-export function runGodot(bin: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
+export async function runGodot(bin: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
+  const at = args.findIndex((a) => USER_ARGS.has(a));
+  const own = at < 0 ? args : args.slice(0, at);
+  if (own.includes("--version") || own.includes("--log-file")) return runProcess(bin, args, options);
+  const dir = mkdtempSync(join(tmpdir(), "godotwright-log-"));
+  logDirs.add(dir);
+  armLogCleanup();
+  try {
+    return await runProcess(bin, withLogFile(args, join(dir, "godot.log")), options);
+  } finally {
+    removeLogDir(dir);
+  }
+}
+
+/**
+ * Runs a program (dotnet, or Godot through runGodot) and collects its output: the run context, timeout and cancel of
+ * runGodot, with the arguments exactly as given.
+ */
+export function runProcess(bin: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
   const started = Date.now();
   const context = currentRun();
   const signal = options.signal ?? context?.signal;

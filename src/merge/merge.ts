@@ -232,6 +232,60 @@ function headerOf(tag: string, attrs: Record<string, Variant>): string {
   return `[${[tag, ...Object.entries(attrs).map(([k, v]) => `${k}=${formatVariant(v)}`)].join(" ")}]`;
 }
 
+/**
+ * Header attributes Godot makes itself when it saves, not something a person chose: `load_steps` (recounted after the
+ * merge), and the node ids of Godot 4.6+ (`unique_id`, a random number given on save to a node that has none, and the
+ * id paths built from them, which Godot only reads to find a node whose path is gone). Two sides that each saved the
+ * file give them different values for the same thing; either is right, so ours is kept and no conflict is reported.
+ */
+const GENERATED: Record<string, Set<string>> = {
+  gd_scene: new Set(["load_steps"]),
+  gd_resource: new Set(["load_steps"]),
+  node: new Set(["unique_id", "parent_id_path", "owner_uid_path"]),
+  connection: new Set(["from_uid_path", "to_uid_path"]),
+};
+const generated = (tag: string, attr: string): boolean => GENERATED[tag]?.has(attr) === true;
+
+const UNIQUE_ID = /\bunique_id=(\d+)/;
+const ID_PATH = /\b(parent_id_path|owner_uid_path|from_uid_path|to_uid_path)=PackedInt32Array\(\s*(\d+)/g;
+
+/**
+ * Gives their nodes our node ids (Godot 4.6+ `unique_id`), as alignIds does for resource ids: a node both sides have
+ * gets our id on their side, and the first id of every id path follows (it is the id of a node of this scene; the
+ * rest are ids inside instanced scenes). A node only theirs has keeps its id unless one of ours already has it.
+ */
+function alignNodeIds(ours: string, theirs: string, repaired: string[]): string {
+  const idsOf = (text: string) => {
+    const out = new Map<string, number>();
+    for (const s of split(text).sections) if (s.tag === "node" && typeof s.attrs["unique_id"] === "number") out.set(s.key, s.attrs["unique_id"]);
+    return out;
+  };
+  const [o, t] = [idsOf(ours), idsOf(theirs)];
+  if (!t.size) return theirs;
+  const map = new Map<number, number>();
+  const used = new Set(o.values());
+  const theirIds = new Set(t.values());
+  for (const [key, id] of t) {
+    const mine = o.get(key);
+    if (mine !== undefined) {
+      if (mine !== id) map.set(id, mine);
+    } else if (used.has(id)) {
+      let fresh: number;
+      do fresh = 1 + Math.floor(Math.random() * 0x7ffffffe);
+      while (used.has(fresh) || theirIds.has(fresh));
+      used.add(fresh);
+      map.set(id, fresh);
+      repaired.push(`${key}: unique_id ${id} is another node's on our side, theirs is now ${fresh}`);
+    }
+  }
+  if (!map.size) return theirs;
+  return theirs.replace(/^\[(node|connection)\b[^\n]*/gm, (header) =>
+    header
+      .replace(UNIQUE_ID, (all, id: string) => (map.has(Number(id)) ? `unique_id=${map.get(Number(id))}` : all))
+      .replace(ID_PATH, (all, key: string, id: string) => (map.has(Number(id)) ? `${key}=PackedInt32Array(${map.get(Number(id))}` : all)),
+  );
+}
+
 function mergeSection(base: Raw | undefined, ours: Raw, theirs: Raw, prefer: "ours" | "theirs", out: MergeResult): Raw {
   const where = ours.key;
   const merged: Raw = { tag: ours.tag, attrs: ours.attrs, header: ours.header, props: new Map(), key: ours.key };
@@ -252,7 +306,8 @@ function mergeSection(base: Raw | undefined, ours: Raw, theirs: Raw, prefer: "ou
       const [b, o, t] = [fmt(base), fmt(ours), fmt(theirs)];
       const r = three(b, o, t);
       let take = r.take;
-      if (r.conflict) {
+      if (r.conflict && generated(ours.tag, name)) take = o !== undefined ? "ours" : "theirs";
+      else if (r.conflict) {
         take = prefer;
         out.conflicts.push({ where, what: `${name} (in the header)`, ...(b !== undefined ? { base: b } : {}), ...(o !== undefined ? { ours: o } : {}), ...(t !== undefined ? { theirs: t } : {}), taken: take });
       } else if (take === "theirs") out.applied.push(`~ ${where}: ${name}=${clip(t) ?? "(removed)"}`);
@@ -432,7 +487,8 @@ export function mergeText(base: string, ours: string, theirs: string, kind: Merg
   if (norm(base) === norm(theirs)) return { ...out, trivial: "ours" };
   if (norm(base) === norm(ours)) return { ...out, text: theirs, trivial: "theirs", applied: ["~ only their side changed this file: taken whole"] };
 
-  const [b, o, t] = kind === "settings" ? [base, ours, theirs] : alignIds(base, ours, theirs, out.repaired);
+  const [b, o, aligned] = kind === "settings" ? [base, ours, theirs] : alignIds(base, ours, theirs, out.repaired);
+  const t = kind === "scene" ? alignNodeIds(o, aligned, out.repaired) : aligned;
   const [bd, od, td] = [split(b), split(o), split(t)];
   let sections: Raw[];
   if (kind === "settings") sections = mergeGroup(null, bd.sections, od.sections, td.sections, prefer, out);
@@ -443,6 +499,19 @@ export function mergeText(base: string, ours: string, theirs: string, kind: Merg
     // A section of a kind this merge does not know stays as ours has it.
     sections.push(...od.sections.filter((s) => !known.has(s.tag)));
     sections = repair(sections, [od.sections, td.sections, bd.sections], out);
+    // Two nodes with one unique_id (a node the repair brought back, say): Godot would mix them up, so the later one gets a fresh id.
+    const ids = new Set<number>();
+    sections = sections.map((s) => {
+      const id = s.tag === "node" ? s.attrs["unique_id"] : undefined;
+      if (typeof id !== "number") return s;
+      if (!ids.has(id)) return ids.add(id), s;
+      let fresh: number;
+      do fresh = 1 + Math.floor(Math.random() * 0x7ffffffe);
+      while (ids.has(fresh));
+      ids.add(fresh);
+      out.repaired.push(`${s.key}: unique_id ${id} was another node's too, it is now ${fresh}`);
+      return { ...s, attrs: { ...s.attrs, unique_id: fresh }, header: s.header.replace(UNIQUE_ID, `unique_id=${fresh}`) };
+    });
     const head = sections.find((s) => s.tag === "gd_scene" || s.tag === "gd_resource");
     if (head && "load_steps" in head.attrs) {
       // Godot's own count: every ext_resource and sub_resource, plus one.

@@ -5,9 +5,11 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { findGodot, runGodot } from "../check/godot.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
+import { IGNORE_WARNINGS } from "../check/script-warnings.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { findProjectRoot, fromResPath } from "../project/files.js";
 import { ProtectedPathError, assertWritable } from "../project/protect.js";
+import { resolveScenePath } from "../project/scene-path.js";
 import { projectRootOf } from "../scan/scan.js";
 import { BaselineError, UPDATE_HINT, baselineFiles, baselineName, compareBaseline, compareBaselineFile, formatBaseline, readBaselineMeta, type BaselineMeta, type BaselineResult } from "./baseline.js";
 import { imageStats } from "./diff.js";
@@ -139,19 +141,7 @@ export function screen(): { command: string; prefix: string[] } | { error: strin
   return { error: "no screen to render on: this Linux machine has no display and no xvfb-run. Install it (sudo apt-get install xvfb libgl1-mesa-dri) and try again." };
 }
 
-/** Every GDScript warning of Godot 4.7 (debug/gdscript/warnings/*); the generated script ignores them all. */
-export const GDSCRIPT_WARNINGS = [
-  "unassigned_variable", "unassigned_variable_op_assign", "unused_variable", "unused_local_constant", "unused_private_class_variable",
-  "unused_parameter", "unused_signal", "shadowed_variable", "shadowed_variable_base_class", "shadowed_global_identifier", "unreachable_code",
-  "unreachable_pattern", "standalone_expression", "standalone_ternary", "incompatible_ternary", "untyped_declaration", "inferred_declaration",
-  "unsafe_property_access", "unsafe_method_access", "unsafe_cast", "unsafe_call_argument", "unsafe_void_return", "return_value_discarded",
-  "static_called_on_instance", "missing_tool", "redundant_static_unload", "redundant_await", "missing_await", "assert_always_true",
-  "assert_always_false", "integer_division", "narrowing_conversion", "int_as_enum_without_cast", "int_as_enum_without_match",
-  "enum_variable_without_default", "empty_file", "deprecated_keyword", "confusable_identifier", "confusable_local_declaration",
-  "confusable_local_usage", "confusable_capture_reassignment", "confusable_temporary_modification", "inference_on_variant",
-  "native_method_override", "get_node_default_without_onready", "onready_with_export", "property_used_as_function",
-  "constant_used_as_function", "function_used_as_property",
-];
+export { GDSCRIPT_WARNINGS } from "../check/script-warnings.js";
 
 /** The script that loads the scene or model, frames it when needed, renders and writes the PNG and the coverage. */
 export function screenshotScript(o: { scene?: string; model?: string; views: View[]; frames: number; out: string; width: number; height: number }): string {
@@ -159,7 +149,7 @@ export function screenshotScript(o: { scene?: string; model?: string; views: Vie
   return `extends SceneTree
 # Written by godotwright screenshot; removed after the run.
 # Godot compiles this script with the project's warning settings, and one set to error would stop the picture.
-@warning_ignore_start(${GDSCRIPT_WARNINGS.map((w) => JSON.stringify(w)).join(", ")})
+${IGNORE_WARNINGS}
 
 const VIEWS: Array = ${views}
 const FRAMES := ${o.frames}
@@ -363,7 +353,11 @@ export async function takeScreenshot(path: string, options: ScreenshotOptions = 
       frames: meta.frames,
     };
     if (!options.updateBaseline) {
-      const normal = (k: keyof ScreenshotOptions, v: unknown) => (k === "model" && typeof v === "string" ? (isAbsolute(v) ? v : resolve(path, v)) : k === "scene" && typeof v === "string" && !v.startsWith("res://") ? `res://${v.replace(/^\/+/, "")}` : v);
+      // A scene is compared as render() resolves it, so a uid:// scene matches the res:// path the baseline stored.
+      const askedScene = options.scene === undefined ? undefined : resolveScenePath(root, options.scene);
+      if (options.scene !== undefined && askedScene === undefined && !options.model && !meta.model) throw new ScreenshotError(`${options.scene}: no file in the project has this uid`);
+      const sceneOf = (v: string) => (v === options.scene ? askedScene : resolveScenePath(root, v)) ?? v;
+      const normal = (k: keyof ScreenshotOptions, v: unknown) => (k === "model" && typeof v === "string" ? (isAbsolute(v) ? v : resolve(path, v)) : k === "scene" && typeof v === "string" ? sceneOf(v) : v);
       const asked = (k: keyof ScreenshotOptions, v: unknown, shown: string) => (v === undefined || JSON.stringify(normal(k, v)) === JSON.stringify(normal(k, stored[k])) ? [] : [`${k} ${shown}`]);
       const differ = [
         ...asked("scene", options.scene, `${options.scene} (baseline: ${meta.scene ?? "a model"})`),
@@ -434,8 +428,10 @@ async function render(path: string, options: ScreenshotOptions): Promise<Screens
     const found = projectRootOf(path);
     root = found;
     const settings = parseProjectSettings(readFileSync(join(root, "project.godot"), "utf8"));
-    scene = options.scene ? (options.scene.startsWith("res://") ? options.scene : `res://${options.scene.replace(/^\/+/, "")}`) : settings.mainScene;
-    if (!scene) throw new ScreenshotError("no scene: pass --scene res://..., or set a main scene (application/run/main_scene)");
+    const named = options.scene || settings.mainScene;
+    if (!named) throw new ScreenshotError("no scene: pass --scene res://..., or set a main scene (application/run/main_scene)");
+    scene = resolveScenePath(root, named);
+    if (!scene) throw new ScreenshotError(`${named}: no file in the project has this uid`);
     if (!existsSync(fromResPath(root, scene))) throw new ScreenshotError(`${scene} does not exist in the project`);
   }
   const out = resolve(options.out ?? (model ? model.replace(/\.(glb|gltf)$/i, ".png") : join(root, ".godot", "godotwright", "screenshot.png")));

@@ -7,7 +7,7 @@ import { dirname, join, relative } from "node:path";
 import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import { checkProject, cleanup, runOutput, unexplainedExit } from "../src/check/check.js";
 import { checkerSource } from "../src/check/checker-script.js";
-import { findGodot, GodotNotFoundError, runGodot } from "../src/check/godot.js";
+import { findGodot, GodotNotFoundError, runGodot, runProcess } from "../src/check/godot.js";
 import { alive, trackProcess, waitForExit, within, type FakeProcess } from "./fake-godot.js";
 import { FIXTURES, runCli } from "./helpers.js";
 
@@ -303,7 +303,7 @@ function trackWrapperSleep(pid: number, wrapperPid: number): FakeProcess | undef
   }
 }
 
-describe("runGodot on a timeout", () => {
+describe("runProcess (under runGodot) on a timeout", () => {
   it.skipIf(process.platform !== "linux")("stops what a wrapper such as xvfb-run started, and lets the wrapper clean up", async () => {
     const dir = tempDir("gw-kill-");
     const marker = join(dir, "marker");
@@ -418,7 +418,7 @@ exit 0
 
   it.skipIf(process.platform === "win32")("still kills a process that started nothing at once", async () => {
     const started = Date.now();
-    const result = await runGodot("sleep", ["60"], { timeoutMs: 300 });
+    const result = await runProcess("sleep", ["60"], { timeoutMs: 300 });
     expect(result.timedOut).toBe(true);
     expect(Date.now() - started).toBeLessThan(2000);
   });
@@ -454,7 +454,8 @@ describe("running a scene and reading its output", () => {
     const result = await checkProject(root, { godot, scene: "scenes/Main.tscn" });
     const calls = readFileSync(join(godot, "..", "calls.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
     const run = calls.find((c) => c.includes("--quit-after"))!;
-    expect(run.slice(run.indexOf("--quit-after"))).toEqual(["--quit-after", "120", "res://scenes/Main.tscn"]);
+    // Godot's log goes to a temp file, never to the project's user://logs (see "Godot's own log of a run").
+    expect(run.slice(run.indexOf("--quit-after"))).toEqual(["--quit-after", "120", "res://scenes/Main.tscn", "--log-file", expect.stringMatching(/godotwright-log-.*godot\.log$/)]);
     expect(result.output).toContain("score 3");
     expect(result.output).toContain("(first 51 lines left out)");
     expect(result.output).not.toContain("Godot Engine v");

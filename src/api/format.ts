@@ -107,7 +107,9 @@ export function formatClass(api: GodotApi, cls: ApiClass, detail: Detail = "brie
   const sub = (line: string, description?: string) =>
     detail === "full" && description ? `${line}\n    ${short(description, 400)}` : line;
 
-  section("properties", (cls.members ?? []).map((m) => sub(member(m), m.description)));
+  // A property the class overrides has the description of the class it overrides (GodotApi.member adds it).
+  const doc = (m: ApiMember) => (m.overrides && !m.description ? (api.member(cls.name, m.name).find((e) => e.kind === "property")?.item as ApiMember | undefined)?.description : m.description);
+  section("properties", (cls.members ?? []).map((m) => sub(member(m), doc(m))));
   section("methods", (cls.methods ?? []).map((m) => sub(`${formatMethodSignature(m)}${status(m)}`, m.description)));
   section("signals", (cls.signals ?? []).map((s) => sub(signal(s), s.description)));
   section("enums", api.enums(cls).map((e) => enumLine(e, undefined, detail)));
@@ -157,7 +159,7 @@ export function formatLookup(api: GodotApi, result: LookupResult, detail: Detail
     out.push(`not found in Godot ${api.version}: ${result.query}`);
     if (hints.length) out.push(`learned from earlier lookups, this usually means: ${hints.join(", ")}`);
     if (result.renamed) {
-      out.push(`Godot 3 name: the ${result.renamed.kind} ${result.renamed.from} is called ${result.renamed.to} in Godot 4.`);
+      out.push(`Godot 3 name: the ${result.renamed.kind} ${result.renamed.from} is called ${result.renamed.to} in Godot 4.${result.renamed.note ? ` ${result.renamed.note}` : ""}`);
     }
     out.push(...historyLines(api, result.query));
     if (result.suggestions.length) out.push(`did you mean: ${result.suggestions.join(", ")}`);

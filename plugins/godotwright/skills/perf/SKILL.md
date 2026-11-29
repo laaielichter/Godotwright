@@ -1,6 +1,6 @@
 ---
 name: perf
-description: Use when a Godot game stutters, hitches, loads slowly, has low or uneven fps, uses too much memory or video memory, or when asked to optimise a Godot project. Measures first, finds the cause with Godotwright's performance review and lessons from real projects, fixes one thing at a time and measures again. Also in Dutch: "het hapert", "haperingen", "laadtijd te lang", "lage fps", "sneller maken", "te veel videogeheugen", "optimaliseren".
+description: "Use when a Godot game stutters, hitches, loads slowly, has low or uneven fps, uses too much memory or video memory, or when asked to optimise a Godot project. Measures first, finds the cause with Godotwright's performance review and lessons from real projects, fixes one thing at a time and measures again. Also in Dutch: 'het hapert', 'haperingen', 'laadtijd te lang', 'lage fps', 'sneller maken', 'te veel videogeheugen', 'optimaliseren'."
 argument-hint: "[what is slow, optional]"
 ---
 
@@ -29,5 +29,15 @@ Work on $ARGUMENTS (or what the user named). Never optimise without a number bef
    that streams or reloads. It names the class, script and line of what is left behind per cycle; after the fix it
    must show 0 per cycle.
 7. Keep lessons with `godot_lesson_add` when a cause was hard to find.
+8. **Rendering cost and big worlds: hand over to the Game Optimizer.** When the cause is what the GPU draws rather than
+   what a script does (draw calls, lights and shadows, levels of detail and visibility ranges, video memory and
+   textures, streaming an open world), the optional companion server, the Godotwright Game Optimizer, takes that part:
+   `optimizer_audit` ranks what holds the frame rate back across the whole world and plans the fixes (no Godot
+   needed), `optimizer_bench` measures with the renderer (frame-time percentiles, draw calls, video memory, a screenshot
+   per station on a fixed camera route), and `optimizer_compare` says whether the last fix helped and whether the
+   picture changed. Use it when its tools are there. When they are not, tell the user it would help and give its install
+   line instead of installing it yourself:
+   `claude mcp add gameoptimizer -- npx -y github:laaielichter/godotwright-gameoptimizer mcp`.
+   Scripts stay with Godotwright: `godot_review` and `godot_perf` remain the check for code.
 
 End with a table: change, before, after, kept or dropped.

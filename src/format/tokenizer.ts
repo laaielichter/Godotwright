@@ -81,6 +81,28 @@ export function tokenize(source: string): FormatToken[] {
   /** The last token that is not whitespace or a comment, in this statement. */
   let prev: FormatToken | undefined;
   let continued = false;
+  /**
+   * Lambdas inside brackets. A `func` waits for the `:` of its header at its bracket depth; a header `:` at the end
+   * of a line opens a body there, with the indentation of its first line. In such a body a newline ends a statement,
+   * as at depth 0 (Godot reads the body as a block, not as bracketed text), until a line is indented less.
+   */
+  const lambdaHeads: number[] = [];
+  const lambdaBodies: { depth: number; indent?: number }[] = [];
+  let lambdaColon: FormatToken | undefined;
+  /** Columns of indentation of the next line that holds code (Godot skips blank and comment lines), from `at`. */
+  const nextIndent = (at: number): number | undefined => {
+    let k = at;
+    while (k < source.length) {
+      let width = 0;
+      while (source[k] === " " || source[k] === "\t") width += source[k++] === "\t" ? 4 : 1;
+      if (source[k] === "\r") k++;
+      if (k >= source.length) return undefined;
+      if (source[k] !== "\n" && source[k] !== "#") return width;
+      while (k < source.length && source[k] !== "\n") k++;
+      k++;
+    }
+    return undefined;
+  };
 
   const push = (kind: TokenKind, end: number, extra: Partial<FormatToken> = {}): FormatToken => {
     const text = source.slice(i, end);
@@ -198,10 +220,18 @@ export function tokenize(source: string): FormatToken[] {
     if (ch === "\n" || (ch === "\r" && source[i + 1] === "\n")) {
       const wasContinued = continued;
       continued = false;
+      const opensBody = prev !== undefined && prev === lambdaColon;
       push("newline", i + (ch === "\r" ? 2 : 1));
-      if (brackets.length === 0 && !wasContinued) {
+      if (wasContinued) continue;
+      if (brackets.length === 0) {
         prev = undefined;
+        continue;
       }
+      const indent = nextIndent(i);
+      if (opensBody) lambdaBodies.push({ depth: brackets.length, ...(indent !== undefined ? { indent } : {}) });
+      // A line indented less than the body ends it; the bracket around the lambda goes on.
+      while (lambdaBodies.at(-1)?.depth === brackets.length && indent !== undefined && indent < (lambdaBodies.at(-1)!.indent ?? 0)) lambdaBodies.pop();
+      if (lambdaBodies.at(-1)?.depth === brackets.length) prev = undefined;
       continue;
     }
     if (continued) throw new TokenizeError("text after a line continuation", line);
@@ -270,6 +300,7 @@ export function tokenize(source: string): FormatToken[] {
       const text = source.slice(i, end);
       const afterDot = prev?.kind === "op" && prev.text === ".";
       const exprKeyword = !afterDot && (EXPRESSION_KEYWORDS.has(text) || (text === "match" && prev === undefined));
+      if (text === "func" && !afterDot && brackets.length > 0) lambdaHeads.push(brackets.length);
       push("name", end, exprKeyword ? { exprKeyword: true } : {});
       continue;
     }
@@ -292,9 +323,15 @@ export function tokenize(source: string): FormatToken[] {
       // A closing bracket is still inside: its depth is the depth of what it closes.
       push("op", i + op.length, extra);
       brackets.pop();
+      while ((lambdaHeads.at(-1) ?? 0) > brackets.length) lambdaHeads.pop();
+      while ((lambdaBodies.at(-1)?.depth ?? 0) > brackets.length) lambdaBodies.pop();
       continue;
     }
-    push("op", i + op.length, extra);
+    const token = push("op", i + op.length, extra);
+    if (op === ":" && lambdaHeads.at(-1) === brackets.length) {
+      lambdaHeads.pop();
+      lambdaColon = token;
+    }
   }
   if (brackets.length) throw new TokenizeError("a bracket that is never closed", line);
   if (continued) throw new TokenizeError("a line continuation at the end of the file", line);

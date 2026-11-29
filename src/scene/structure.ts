@@ -83,8 +83,31 @@ function headerAttrs(header: string): { attrs: Map<string, AttrSpan>; close: num
   }
 }
 
+/**
+ * A one-line header with one attribute set, added (before the first of `before` that it has, else last) or, with
+ * undefined, removed; undefined when the header is not one line this can read.
+ */
+export function withHeaderAttr(header: string, key: string, value: string | undefined, before: string[] = []): string | undefined {
+  const parsed = headerAttrs(header);
+  if (!parsed) return undefined;
+  const { attrs, close } = parsed;
+  const have = attrs.get(key);
+  if (have) return value === undefined ? header.slice(0, have.from) + header.slice(have.end) : header.slice(0, have.valueStart) + value + header.slice(have.end);
+  if (value === undefined) return header;
+  const at = before.map((k) => attrs.get(k)?.from).find((v) => v !== undefined) ?? close;
+  return `${header.slice(0, at)} ${key}=${value}${header.slice(at)}`;
+}
+
+/** The text of one attribute's value in a one-line header, as written. */
+export function headerAttrText(header: string, key: string): string | undefined {
+  const span = headerAttrs(header)?.attrs.get(key);
+  return span ? header.slice(span.valueStart, span.end) : undefined;
+}
+
 /** Order Godot writes the attributes of a node header in, as far as this tool adds any. */
 const AFTER_GROUPS = ["instance_placeholder", "instance"];
+/** Where Godot writes node_paths: after unique_id, before groups. */
+export const BEFORE_NODE_PATHS = ["groups", ...AFTER_GROUPS];
 
 /** A file as its sections, so whole nodes can be moved and copied without touching their bytes. */
 interface Piece {
@@ -119,6 +142,9 @@ function relativePath(from: string[], to: string[]): string {
 }
 
 const NODE_PATH = /NodePath\("((?:[^"\\]|\\.)*)"\)/g;
+
+/** Resources whose NodePath values are relative to the scene root (ViewportTexture.viewport_path), not to a node. */
+const ROOT_RELATIVE = new Set(["ViewportTexture"]);
 
 /** A line diff as hunks against `before` (1-based lines), for the plan of a change that moves sections. */
 export function lineHunks(before: string[], after: string[]): { line: number; removed: string[]; added: string[] }[] {
@@ -193,17 +219,8 @@ export function structureEdit(ctx: StructureContext, edit: StructureEdit): Struc
   };
   /** Sets, adds (before the attributes in `before`, else last) or with undefined removes one header attribute. */
   const setAttr = (piece: Piece, key: string, value: string | undefined, before: string[] = []): void => {
-    const header = piece.lines[0] ?? "";
-    const { attrs, close } = attrsOf(piece);
-    const have = attrs.get(key);
-    let next: string;
-    if (have) next = value === undefined ? header.slice(0, have.from) + header.slice(have.end) : header.slice(0, have.valueStart) + value + header.slice(have.end);
-    else if (value === undefined) return;
-    else {
-      const at = before.map((k) => attrs.get(k)?.from).find((v) => v !== undefined) ?? close;
-      next = `${header.slice(0, at)} ${key}=${value}${header.slice(at)}`;
-    }
-    piece.lines = [next, ...piece.lines.slice(1)];
+    attrsOf(piece);
+    piece.lines = [withHeaderAttr(piece.lines[0] ?? "", key, value, before)!, ...piece.lines.slice(1)];
   };
   const hasAttr = (piece: Piece, key: string): boolean => attrsOf(piece).attrs.has(key);
 
@@ -236,16 +253,28 @@ export function structureEdit(ctx: StructureContext, edit: StructureEdit): Struc
           const value = piece.block?.attrs[key];
           if (typeof value === "string" && inside(value, from)) setAttr(piece, key, quote(mapPath(value, from, to)));
         }
+      } else if (piece.tag === "sub_resource" && ROOT_RELATIVE.has(String(piece.block?.attrs["type"]))) {
+        // A ViewportTexture names its SubViewport from the scene root, whichever node shows it.
+        rewriteNodePaths(piece, ".", ".", (p) => mapPath(p, from, to), unique);
       }
     }
   };
 
-  /** Animation tracks are relative to the AnimationPlayer's root node, so they are reported, not changed. */
+  /**
+   * NodePath values in resources that this change cannot follow: animation tracks are relative to the AnimationPlayer's
+   * root node, other resources to the node that uses them. They are reported, not changed.
+   */
   const warnAnimations = (name: string): void => {
     const track = new RegExp(`NodePath\\("(?:[^"]*/)?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[/:"]`);
-    const hit = pieces.find((p) => p.tag === "sub_resource" && p.block?.attrs["type"] === "Animation" && p.lines.some((l) => track.test(l)));
+    const named = (p: Piece) => p.tag === "sub_resource" && p.lines.some((l, i) => i > 0 && track.test(l));
+    const hit = pieces.find((p) => named(p) && p.block?.attrs["type"] === "Animation");
     if (hit) warnings.push(`animation tracks in this scene name "${name}" (from line ${(hit.block?.start ?? 0) + 1}); they are relative to the AnimationPlayer's root node and are not changed: check them`);
+    const other = pieces.find((p) => named(p) && p.block?.attrs["type"] !== "Animation" && !ROOT_RELATIVE.has(String(p.block?.attrs["type"])));
+    if (other) warnings.push(`the ${String(other.block?.attrs["type"])} at line ${(other.block?.start ?? 0) + 1} has a NodePath that names "${name}"; it is relative to the node that uses the resource and is not changed: check it`);
   };
+  /** Nodes owned by this scene that are %unique, by name (a node inside an instance belongs to that scene's names). */
+  const uniqueHolder = (name: string, except: SceneNode[]): SceneNode | undefined =>
+    scene.nodes.find((n) => n.uniqueName && n.name === name && !except.includes(n) && n.path !== "." && (n.type !== undefined || n.instanceRef !== undefined));
 
   const own = (node: SceneNode, what: string): void => {
     if (node.path !== "." && !node.type && !node.instanceRef)
@@ -279,6 +308,8 @@ export function structureEdit(ctx: StructureContext, edit: StructureEdit): Struc
       own(node, "renamed");
       const name = checkName(edit.name);
       if (name === node.name) throw fail(`nothing to change: ${node.path} is already called ${name}`);
+      const holder = node.uniqueName ? uniqueHolder(name, [node]) : undefined;
+      if (holder) throw fail(`%${name} is already the unique name of ${holder.path}; two nodes with one unique name in a scene is an error in Godot, so pick another name`);
       const piece = pieces.find((p) => p.node === node)!;
       const parentPath = parentOf(node.path);
       if (parentPath !== undefined) {
@@ -369,6 +400,11 @@ export function structureEdit(ctx: StructureContext, edit: StructureEdit): Struc
           setAttr(copy, "name", quote(name));
           setAttr(copy, "parent", quote(parent.path));
           if (hasAttr(copy, "index")) setAttr(copy, "index", undefined);
+          // A copy under its old name elsewhere would share the original's unique name.
+          if (from.uniqueName && uniqueHolder(name, [])) {
+            copy.lines = copy.lines.filter((l, i) => i === 0 || !/^unique_name_in_owner\s*=\s*true\s*$/.test(l));
+            dropped.push(name);
+          }
         } else {
           setAttr(copy, "parent", quote(mapPath(parentOf(from.path) ?? ".", node.path, to)));
           // Two nodes with one unique name in a scene is an error in Godot: the copy below the new node loses it.

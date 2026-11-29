@@ -3,7 +3,7 @@
 </p>
 <h1 align="center">Godotwright</h1>
 <p align="center"><b>Big worlds. Better code. Keep creating.</b><br>
-MCP server, CLI and Claude Code plugin for Godot 4.7. Checks what your agent writes, merges scenes by meaning, and finds the commit that broke it.<br>
+The Godot 4.7 toolkit for coding agents: an MCP server, a CLI and a Claude Code plugin. It checks what your agent writes against the real Godot 4.7 API, runs Godot headless, merges scenes by meaning and finds the commit that broke it.<br>
 Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. No editor plugin needed; there is an optional one.</p>
 <p align="center">
   <a href="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -31,16 +31,52 @@ Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. N
   <img src="docs/demo.gif" alt="Demo: godotwright review gives a Godot 3 player script 74/100, godotwright migrate rewrites KinematicBody2D, export var, onready var and yield, and after the last fix by hand the review gives 100/100" width="860"><br>
   <sub>Real output (godotwright 0.1.0). <a href="https://laaielichter.github.io/Godotwright/demo.mp4">Watch as video</a></sub>
 </p>
-<p align="center">
-  <a href="https://laaielichter.github.io/Godotwright/models.html"><img src="docs/gallery/overview.jpg" alt="Cars, aircraft, boats, buildings, trees and terrain built by Godotwright" width="860"></a><br>
-  <sub>And 3D models from code, no Blender: 59 ready-made kinds. <a href="https://laaielichter.github.io/Godotwright/models.html">See the gallery</a></sub>
-</p>
 
 Coding agents learned Godot from years of Godot 3 tutorials. They write `yield`, `export var` and `KinematicBody2D`,
 invent methods, and wire signals to nodes that are not in the scene. Godotwright is the check between the agent and your
 project: the real Godot 4.7 API offline, a scored review of every script, headless Godot runs, and safe edits.
 
-Two things no other Godot server has:
+## Install in your agent
+
+| Client | How |
+| --- | --- |
+| **Claude Code** | `/plugin install godotwright --marketplace laaielichter/Godotwright` (MCP server, hooks, eleven skills, eight subagents) |
+| **Claude Desktop** | Download [`godotwright.mcpb`](https://github.com/laaielichter/Godotwright/releases/latest/download/godotwright.mcpb) and open it |
+| **Cursor** | [Add to Cursor](https://laaielichter.github.io/Godotwright/install.html#cursor) (one click) |
+| **VS Code** (Copilot) | [Install in VS Code](https://laaielichter.github.io/Godotwright/install.html#vscode) (one click) |
+| **Codex** | `codex mcp add godotwright -- npx -y godotwright mcp --tier premium` |
+| **Gemini CLI** | `gemini extensions install https://github.com/laaielichter/Godotwright` |
+| **opencode** | [Add to `opencode.json`](https://laaielichter.github.io/Godotwright/install.html#opencode) |
+| **Windsurf, Zed, others** | [JSON for your client](https://laaielichter.github.io/Godotwright/install.html#other) |
+| **Any MCP client** (stdio) | `npx -y godotwright mcp` |
+
+Run the agent from the Godot project folder, or pass `--project <path>`. `--tier premium` gives full detail for large
+models; `--tier cheap` (the default) gives short output and step-by-step instructions for small ones. Needs Node.js 22.12+.
+
+## Quickstart
+
+**1. Review your game.** Nothing to install:
+
+```sh
+npx -y godotwright review ~/games/my-game
+```
+
+You get a score from 0 to 100 for api, performance, quality and structure, and each finding as
+`res://player.gd:12: error [rule] message` with the Godot 4 fix. No Godot install needed.
+
+**2. Give it to your agent.** Pick your client in the table above. In Claude Code:
+
+```text
+/plugin install godotwright --marketplace laaielichter/Godotwright
+```
+
+On Claude Code older than 2.1.275: `/plugin marketplace add laaielichter/Godotwright`, then
+`/plugin install godotwright@godotwright`.
+
+**3. Ask for something.** For example: *"Review the project and fix what Godotwright finds."* Every Godot file Claude
+edits is now reviewed right after the edit, and its errors go straight back to Claude.
+
+Two things that set it apart:
 
 - **Scenes that merge.** Two branches, or two agents in two worktrees, each add a node to the same scene. Git gives a
   conflict, or a file Godot cannot load. `godotwright merge --install` sets up a git merge driver that merges `.tscn`,
@@ -58,8 +94,11 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | --- | --- | --- |
 | writes GDScript | `yield`, `export var`, `KinematicBody2D`: Godot 3 habits | each line flagged with the Godot 4 fix; `migrate` rewrites the mechanical part |
 | calls an engine method | guesses a name from memory | looks it up in the bundled Godot 4.7 class reference |
+| uses a node that may not be there | `get_node_or_null()`, then `.position`: a null crash at run time | the review follows the value to the use without a check, and names exports no scene sets |
 | renames a signal or moves a file | breaks the scene connections and `.uid` files | `rename` changes code, scenes, connections and `.uid` files together, dry run first |
+| moved a script with `git mv` or an IDE | leaves the `.uid` behind; Godot gives the file a new uid and references by the old one fail to load | `uid sync` moves the `.uid` to the file that moved and fixes the paths; `uid check` fails CI or a pre-commit hook |
 | says "it works" | without running anything | `check`, `test` and `play` run it headless and report `file:line` |
+| hears "it breaks when I press F5" | sees an empty log, says there are no errors and changes the wrong lines | `logs` reads the game's own log file: each error with `file:line`, its call chain and the lessons for it |
 | writes a shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` in a 2D shader | reviewed against Godot 4.7's shader tables and compiled headless; `fix` renames the Godot 3 names |
 | merges two branches that changed one scene | a conflict, or a clean merge of a file Godot cannot load | a git merge driver merges nodes by path and properties one by one, with resource ids renumbered |
 | hears "it worked yesterday" | reads forty diffs | `bisect` names the first commit with the problem |
@@ -71,46 +110,99 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | changes the HUD | cannot see what changed | screenshot baselines with a pixel diff, in scenarios and in CI |
 | needs a 3D model | needs Blender | `model build` makes a clean `.glb` from one of 59 kinds, then lints it |
 | opens a pull request | nobody checks the Godot side | a GitHub Action posts a receipt: review, check and tests |
-
-## Quickstart
-
-**1. Review your game.** Nothing to install:
-
-```sh
-npx -y godotwright review ~/games/my-game
-```
-
-You get a score from 0 to 100 for api, performance, quality and structure, and each finding as
-`res://player.gd:12: error [rule] message` with the Godot 4 fix. No Godot install needed.
-
-**2. Give it to your agent.** In Claude Code:
-
-```text
-/plugin install godotwright --marketplace laaielichter/Godotwright
-```
-
-**3. Ask for something.** For example: *"Review the project and fix what Godotwright finds."* Every Godot file Claude
-edits is now reviewed right after the edit, and its errors go straight back to Claude.
-
-## Install in your agent
-
-| Client | How |
-| --- | --- |
-| **Claude Code** | `/plugin install godotwright --marketplace laaielichter/Godotwright` (MCP server, hooks, eleven skills, eight subagents) |
-| **Claude Desktop** | Download [`godotwright.mcpb`](https://github.com/laaielichter/Godotwright/releases/latest/download/godotwright.mcpb) and open it |
-| **Cursor** | [Add to Cursor](https://laaielichter.github.io/Godotwright/install.html#cursor) (one click) |
-| **VS Code** (Copilot) | [Install in VS Code](https://laaielichter.github.io/Godotwright/install.html#vscode) (one click) |
-| **Codex** | `codex mcp add godotwright -- npx -y godotwright mcp --tier premium` |
-| **Gemini CLI** | `gemini extensions install https://github.com/laaielichter/Godotwright` |
-| **opencode** | [Add to `opencode.json`](https://laaielichter.github.io/Godotwright/install.html#opencode) |
-| **Windsurf, Zed, others** | [JSON for your client](https://laaielichter.github.io/Godotwright/install.html#other) |
-
-Run the agent from the Godot project folder, or pass `--project <path>`. `--tier premium` gives full detail for large
-models; `--tier cheap` (the default) gives short output and step-by-step instructions for small ones. Needs Node.js 22.12+.
+| needs to know what a scene pulls in | opens `.tscn` files one by one | `deps graph` draws what it loads as a Mermaid diagram that GitHub renders |
+| is asked why the game runs slow | guesses at draw calls and shadows | the `perf` skill measures frame times, then hands rendering cost to the [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) |
 
 ## What is new
 
-In 0.9.0:
+### Next release (on `main` now)
+
+These are in the [Unreleased](CHANGELOG.md#unreleased) part of the changelog. Until the release, `npx -y godotwright`
+runs 0.9.0; build from source to try them (`npm ci && npm run build`, then `node dist/cli.js`). The output below is
+real, from a two-scene test project.
+
+- **The errors of a game you ran from the editor.** When you press F5 or F6, Godot shows runtime errors in the
+  editor's Debugger, where an agent cannot see them. `godot_logs` (`godotwright logs`) reads the log file the game
+  writes itself (`user://logs/godot.log`), found as Godot finds it. Each entry comes with `res://file:line`, the
+  function, the GDScript call chain (Godot 4.5+) and the lessons for it, in any editor language. Pass the `since`
+  cursor of the last answer to get only what is new; `--wait` and `--follow` wait for errors. When it cannot read the
+  log it says why and names the setting, and never answers "no errors".
+  [More](docs/reference.md#the-errors-of-a-game-the-user-ran-f5f6)
+- **`.uid` files that follow a move.** Since Godot 4.4 every script and shader has a `.uid` file next to it. A
+  `git mv`, an IDE or an agent leaves it behind, Godot gives the moved file a new uid, and a reference by the old uid
+  fails later. `godot_uid` (`godotwright uid sync`) moves each `.uid` to the file that moved, strongest evidence first,
+  and never guesses between two files. A dry run by default; `--write` applies it, and `godotwright undo` takes it
+  back. `uid check` writes nothing and exits 1 when anything is out of sync, for CI and a pre-commit hook.
+  [More](docs/reference.md#keep-uid-files-in-sync)
+
+  ```text
+  # an IDE moved player.gd to scripts/actors/ and updated the scene, but not the .uid
+  $ godotwright uid sync
+  uid sync: 1 .uid file to move (dry run: pass write to apply)
+  move res://scripts/player.gd.uid -> res://scripts/actors/player.gd.uid (uid://dwf2s73683wfg; references)
+  ```
+
+- **Null crashes caught before they run.** `var n := get_node_or_null("Muzzle") as Marker2D` followed by
+  `n.position` used to pass the review and crash at run time. The review now follows the result of
+  `get_node_or_null()`, `find_child()`, `get_first_node_in_group()`, `instance_from_id()`, `WeakRef.get_ref()`,
+  `Dictionary.get(key)` without a default, an `as` cast of a parameter and a `load()` path no file matches, and
+  reports a use with no check first (`null/node-lookup`, `null/freed-object`, `null/dictionary-get`,
+  `null/failed-cast`, `null/failed-load`).
+  Any check (`if n:`, an early return, `is_instance_valid(n)`, `assert(n)`) keeps it quiet.
+  [More](docs/reference.md#null-flow-and-return-paths)
+
+  ```text
+  $ godotwright review
+  res://scripts/main.gd:7: warning [null/node-lookup] "muzzle" can be null (get_node_or_null() on line 6 returns null when the node is not there) and is used without a check: muzzle.position. Check it first (`if node:` or an early return), or use get_node() if the node must be there.
+  ```
+
+- **More mistakes Godot reports only on load or at run time.** `api/missing-return`: a typed function that does not
+  return on every path, which Godot refuses to load. `structure/orphan-override`: edits an inherited scene keeps for a
+  node its base scene renamed, moved or removed. `structure/unset-export`: an exported node or resource that no scene
+  sets and the script uses without a check. `structure/orphan-uid`: a `.uid` file left behind by a move. Also checked
+  now: member names in strings on a receiver of known type (`timer.call("strat")`, `timer.connect("timeoutt", f)`),
+  literals of the wrong type in engine calls (`api/wrong-argument-type`) and Godot 3 argument order in
+  `apply_impulse()` (`api/zero-impulse`).
+- **Ignore a finding on purpose, where the team sees it.** `# godotwright-ignore: rule-id -- reason` at the end of a
+  line, or on the line above, ignores that rule there. `{"review": {"rules": {"quality/naming": "off"}}}` in
+  `godotwright.json` turns a rule off or sets its level for the whole project. Ignored findings leave the findings,
+  the scores and the exit code, but are never silent: the review counts them, and `--json` and SARIF list them.
+  `review --rule`, `--category` and `--severity` (MCP: `rules`, `categories`, `severities`) show only some findings;
+  the scores and the exit code stay the whole project's.
+
+  ```text
+  $ godotwright review --category structure --severity error
+  findings shown only for: category structure; severity error (scores are for the whole project)
+  ...
+  findings (0):
+    ignored on purpose (not in the findings or the scores): 1 finding by godotwright-ignore comments
+  ```
+
+- **What a scene loads, as a diagram.** `godotwright deps graph` (`godot_deps` op `graph`) draws what the main scene
+  or a given file loads as a Mermaid flowchart, `--depth` levels deep (default 3). Paste it in an issue, a pull request
+  or a Markdown file and GitHub draws it. Missing files and loops are marked, `--later` adds runtime loads, and the node
+  ids are stable, so a diff shows only what changed. Textures and models show as `+N files` on the file that loads
+  them. Thanks to @FLYING-SNUFALUF, who also added `--json` to `deps why`, `deps of` and `deps cycles`.
+  [More](docs/reference.md#dependency-diagrams)
+
+  ```mermaid
+  flowchart LR
+    n0["res://scenes/main.tscn"]
+    n1["res://scenes/player.tscn +1 file"]
+    n2["res://scripts/main.gd"]
+    n3["res://scripts/player.gd"]
+    n0 --> n1
+    n0 --> n2
+    n1 --> n3
+  ```
+
+- **Rendering cost goes to the Game Optimizer.** Godotwright checks that the code is right; the
+  [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) makes the game run fast. The plugin's
+  `perf` skill and `godot-performance` subagent now hand draw calls, lights and shadows, levels of detail, video
+  memory and open-world streaming to its `optimizer_audit`, `optimizer_bench` and `optimizer_compare` tools, and give
+  the install line when it is not connected. See [Sister tools](#sister-tools).
+
+### In 0.9.0
 
 - **Scenes that merge.** Two branches, or two agents in two worktrees, that each add a node to the same scene give git
   a conflict, or a clean merge of a file Godot cannot load (both sides numbered their new resource `3`). `godot_merge`
@@ -153,11 +245,11 @@ the editor; a TileMapLayer cell set by `godot_tilemap` and an animation track fr
 `git merge` with the merge driver finishes by itself and the scene opens with both sides' nodes; and the editor addon
 ran in an editor with a window (play, stop, screenshot). Not run yet: Windows and macOS editors.
 
-In 0.8.0:
+### In 0.8.0
 
-- **A tool list that costs almost nothing.** Every MCP tool definition is sent to the model on every turn: 53 tools
-  are about 28,700 tokens before the agent has done anything, and some clients stop at 40 tools. `godotwright mcp --lean`
-  offers two tools instead (`godot` runs any tool by name, `godot_help` gives its parameters): about 1,000 tokens, 96%
+- **A tool list that costs almost nothing.** Every MCP tool definition is sent to the model on every turn: 55 tools
+  are about 31,000 tokens before the agent has done anything, and some clients stop at 40 tools. `godotwright mcp --lean`
+  offers two tools instead (`godot` runs any tool by name, `godot_help` gives its parameters): about 1,000 tokens, 97%
   less, with the same tools and results behind them.
 - **The whole change, not the one file.** `godot_diff` reads a change by meaning (nodes, properties, connections,
   script functions and exports instead of renumbered ids) and marks what it breaks elsewhere, such as a scene
@@ -165,7 +257,7 @@ In 0.8.0:
   scene, test and saved scenario the change reaches and lists the checks to run; `godot_collisions` maps physics
   layers and masks and says who detects whom, with the exact mask value to set.
 
-Earlier:
+### Earlier
 
 - **Shaders.** `godot_shader` reviews every shader against Godot 4.7's own shader tables (Godot 3 names, built-ins in
   the wrong place, read-only built-ins written, colours without `source_color`) and compiles it with Godot headless,
@@ -191,6 +283,10 @@ All changes: [CHANGELOG.md](CHANGELOG.md).
 
 **Check.** `review` scores your scripts and scenes without Godot: Godot 3 code, unknown classes, methods and signals,
 missing `$Node` paths, scene connections to missing methods, unknown input actions, per-frame lookups, static typing.
+It follows values that can be null (`get_node_or_null()`, `Dictionary.get()`, an `as` cast) to a use without a check,
+and finds typed functions that do not return on every path, edits an inherited scene keeps for a node its base renamed,
+and exported nodes and resources no scene sets. Keep a finding on purpose with `# godotwright-ignore: rule-id` or in
+`godotwright.json`, where the whole team and CI see it; `--rule`, `--category` and `--severity` show only part.
 `api` answers from the official Godot 4.7 class reference (1078 classes), offline. `check` runs Godot headless and
 reports each error once, as `file:line`.
 
@@ -200,7 +296,8 @@ signals and attaches scripts; `tilemap` and `animation` edit TileMapLayer cells 
 file. Each one checks names and types against Godot 4.7, shows a dry run first and touches only its own lines.
 `format` formats GDScript to the official style guide, whitespace only. `new` makes a project, a typed script from a
 template or a shader. `migrate` ports Godot 3 scripts to Godot 4 where that is mechanical
-([more on porting](https://laaielichter.github.io/Godotwright/godot-3-to-4.html)).
+([more on porting](https://laaielichter.github.io/Godotwright/godot-3-to-4.html)). After a `git mv` or a move in an
+IDE, `uid sync` puts the `.uid` left behind next to its file; `uid check` fails CI or a pre-commit hook until it is.
 
 **Work on one project together.** `merge --install` makes git merge scenes, resources and `project.godot` by meaning.
 `diff` shows what a change means and what it breaks elsewhere, `impact` what it reaches, and `bisect` which commit
@@ -220,6 +317,15 @@ edit the open scene (set a property, add, remove or rename a node), each edit on
 
 **Run and see.** `test` runs GUT or GdUnit4 tests and prints only what failed; `play` runs a scene, presses the keys
 you give on the frames you give, and prints the values you watch; `screenshot` renders a scene or a model to a PNG.
+When you run the game yourself (F5/F6), `logs` reads its errors from the log file the game writes, with `file:line`
+and the call chain, and next time only what is new. `deps graph` draws what a scene loads, and `deps unused` lists
+the files nothing reaches. When the game is correct but slow, the
+[Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) takes over.
+
+<p align="center">
+  <a href="https://laaielichter.github.io/Godotwright/models.html"><img src="docs/gallery/overview.jpg" alt="Cars, aircraft, boats, buildings, trees and terrain built by Godotwright" width="860"></a><br>
+  <sub>3D models from code, no Blender: 59 ready-made kinds. <a href="https://laaielichter.github.io/Godotwright/models.html">See the gallery</a></sub>
+</p>
 
 **Build 3D models.** `model build` makes a clean `.glb` with no Blender: one of 59 ready-made kinds (vehicles, aircraft,
 ships, buildings, plants, terrain with lakes and rivers) or your own JSON spec. `model identify` says what a thing is
@@ -312,7 +418,7 @@ godotwright model library furniture/dining-chair-oak-ladder --spec > my-chair.js
 `godotwright model brief <thing>` names the library assets of that thing too. Browse all of them with their Godot
 renders on the [asset library page](https://laaielichter.github.io/Godotwright/library.html); the full list is also in [LIBRARY.md](LIBRARY.md).
 
-## The 53 tools
+## The 55 tools
 
 <details>
 <summary>All MCP tools (most are also CLI commands; <code>--tools core</code> loads 13)</summary>
@@ -323,7 +429,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_scan` | Map the project: scenes and node trees, scripts, signals, autoloads, input map |
 | `godot_api` | Exact Godot 4.7 lookup: signatures, inheritance, Godot 3 names |
 | `godot_api_search` | Search the Godot 4.7 class reference |
-| `godot_review` | AAA review with scores; also reviews unsaved code (`code` + `file`), or only what changed (`only_new`); `from`/`target` for upgrades between 4.x releases |
+| `godot_review` | AAA review with scores; also reviews unsaved code (`code` + `file`), or only what changed (`only_new`); `rules`, `categories` and `severities` narrow the list, not the scores; findings kept on purpose (`# godotwright-ignore:`, `godotwright.json`) are counted apart; `from`/`target` for upgrades between 4.x releases; `include_addons` adds `res://addons/` (a file named there is always reviewed) |
 | `godot_checklist` | Every AAA rule with its fix |
 | `godot_feedback` | Mark a review finding as wrong or right, or say whether a lesson helped, so Godotwright learns from it |
 | `godot_lessons` | Lessons from real Godot projects (symptom, cause, fix, test) by words, Godot error, rule or topic; `gaps` lists what it cannot predict yet |
@@ -335,6 +441,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_merge` | A three-way merge of `.tscn`, `.tres` and `project.godot` by meaning: nodes by path, properties one by one, resource ids of both sides renumbered so they fit, `load_steps` recounted; only a property both sides changed differently is a conflict. Finishes a merge git stopped on, or previews merging a branch; `godotwright merge --install` makes git use it by itself |
 | `godot_bisect` | Which commit broke it: reviews the project as it was at each commit (copies from git, the working tree is not touched) and halves the range to the first commit with the problem, with the findings and the files that commit changed |
 | `godot_format` | Formats GDScript to the official style guide without changing what it means: a guard compares the tokens before and after, and a file that is not valid GDScript is skipped with the reason. C# files go through `dotnet format` and are kept only when their outline is the same and the project still builds |
+| `godot_uid` | After a file moved outside the editor (`git mv`, an IDE): moves the `.uid` left behind next to it, paths follow with the uid kept, files without a `.uid` get one; uid clashes and uids no file has are reported; op `check` for CI and a pre-commit hook |
 | `godot_metrics` | Cyclomatic complexity per function with a grade; the signal flow (who emits, who connects, signals never emitted or never connected, connections to a missing method; also as mermaid); project statistics and the heaviest scenes |
 | `godot_tilemap` | The cells of a TileMapLayer, read from and written to the scene file: a map with a legend, set, fill, erase, clear, checked against the TileSet |
 | `godot_animation` | The animations of an AnimationPlayer in the scene file: read tracks and keyframes, create an animation, add value and method tracks, set keys, length and loop mode |
@@ -361,6 +468,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_scenario` | Keep a passing `godot_play` run as a regression test in the project (`save` runs it once more first), `list` them, `run` one or all with every failing claim, its value and frame |
 | `godot_session` | Load a scene once and keep the game running between calls, headless and paused, until you stop it |
 | `godot_game` | Look at and drive that running game: live tree, get and set values, call, eval, step frames with input until a condition holds, 3D layout (floating, buried, scale), rays, UI issues per window size, hot reload of edited scripts (state kept), new errors with their call chain |
+| `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation. GDScript runtime errors of editor runs reach the log from Godot 4.5 on; for older Godot the answer says to look in the debugger |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
@@ -396,7 +504,7 @@ Method, raw data and a second, harder round: [bench/RESULTS.md](bench/RESULTS.md
 | Finds the commit that broke it | yes (`godot_bisect`) | no | no | no |
 | Scored review (api, performance, quality, structure) | yes | no | style, naming, complexity | no |
 | Godot 3 code | flagged with the Godot 4 fix; `migrate` rewrites scripts | no | no | rewrites scripts, scenes and settings |
-| Live control of the open editor | optional addon (`godot_editor`): open scenes, unsaved state, selection, errors, save, reload, play, stop, screenshot, and scene editing (set a property, add, remove, rename nodes) as undoable editor actions. Run in a headless Godot 4.7.2 editor; not yet in one with a window (screenshot and play untested) | yes, with scene editing | no | no |
+| Live control of the open editor | optional addon (`godot_editor`): open scenes, unsaved state, selection, errors, save, reload, play, stop, screenshot, and scene editing (set a property, add, remove, rename nodes) as undoable editor actions. Run in Godot 4.7.2 editors on Linux, headless and with a window; not yet on Windows or macOS | yes, with scene editing | no | no |
 | Scene editing (nodes, properties, connections) | yes, in the files, with a dry run and undo | yes, through the editor | no | no |
 | TileMap cells and animations | yes, in the scene file (tested on fixtures) | some do, through the editor | no | no |
 | GDScript formatter | yes, whitespace only, with a token guard; `format --check` for CI | some do | yes (`gdformat`) | no |
@@ -404,7 +512,7 @@ Method, raw data and a second, harder round: [bench/RESULTS.md](bench/RESULTS.md
 | Shader review and compile | yes, headless, also in CI | compile through the editor (godot-ai) | no | renames only |
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
 | Visual regression | screenshot baselines in scenarios and CI | screenshot diffs in one fork (grinry) | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~1,000 tokens for all 53), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~1,000 tokens for all 55), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 
@@ -415,8 +523,8 @@ drive the editor, Godotwright to check the code.
 
 ## FAQ
 
-**Does it need Godot installed?** Not for `scan`, `api`, `review`, `migrate`, `format`, `merge`, `bisect` or the
-edits. `check`, `test`, `play` and `screenshot` run Godot 4.7 headless.
+**Does it need Godot installed?** Not for `scan`, `api`, `review`, `migrate`, `format`, `merge`, `bisect`, `uid`,
+`logs` or the edits. `check`, `test`, `play` and `screenshot` run Godot 4.7 headless.
 
 **Does it need an editor plugin?** No. Everything works from the files. `godotwright editor install` adds an optional
 addon for the open editor: what is open and unsaved, save, reload, play, stop, screenshot, and undoable edits of the
@@ -461,7 +569,7 @@ conventions.
 
 If Godotwright is useful to you, a ⭐ on [GitHub](https://github.com/laaielichter/Godotwright) helps other people find it.
 
-Thanks to everyone who has contributed: [@ANO3457](https://github.com/ANO3457), [@tnalbant](https://github.com/tnalbant), [@dannyward630](https://github.com/dannyward630), [@mafujahmedridoy22-commits](https://github.com/mafujahmedridoy22-commits), [@Vamsi-2581](https://github.com/Vamsi-2581) and [@Aaqibhafeezkhan](https://github.com/Aaqibhafeezkhan).
+Thanks to everyone who has contributed: [@ANO3457](https://github.com/ANO3457), [@tnalbant](https://github.com/tnalbant), [@dannyward630](https://github.com/dannyward630), [@mafujahmedridoy22-commits](https://github.com/mafujahmedridoy22-commits), [@Vamsi-2581](https://github.com/Vamsi-2581), [@Aaqibhafeezkhan](https://github.com/Aaqibhafeezkhan), [@bfs2021](https://github.com/bfs2021), [@Golden007-prog](https://github.com/Golden007-prog) and [@FLYING-SNUFALUF](https://github.com/FLYING-SNUFALUF).
 
 Godotwright is free and open source. If it saves you or your agent time, a gift is welcome but never expected. SOL and
 any token on Solana (such as USDC) can be sent to:

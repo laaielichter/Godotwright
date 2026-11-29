@@ -36,7 +36,7 @@ describe("new project", () => {
   it("writes a project Godot 4.7 reads, in the project manager's shape, and the review finds nothing", () => {
     const dir = join(tempFolder("gw-new-"), "my-game");
     const r = newProject(dir, { name: 'My "Game"' });
-    expect(r.created).toEqual(["project.godot", "main.tscn", "main.gd", "main.gd.uid", "icon.svg", ".gitignore", ".gitattributes"]);
+    expect(r.created).toEqual(["project.godot", "main.tscn", "main.gd", "main.gd.uid", "icon.svg", ".gitignore", ".gitattributes", ".editorconfig"]);
     expect(r.skipped).toEqual([]);
     const text = read(dir, "project.godot");
     const s = parseProjectSettings(text);
@@ -44,8 +44,8 @@ describe("new project", () => {
     expect(s.name).toBe('My "Game"');
     expect(s.features).toEqual(["4.7", "Forward Plus"]);
     expect(s.icon).toBe("res://icon.svg");
-    // Forward+ is the default: no [rendering] section, as the project manager writes it.
-    expect(text).not.toContain("[rendering]");
+    // Forward+ is the default: no rendering method, as the editor saves a new project.
+    expect(text).not.toContain("rendering_method");
     expect(text).toMatch(/^; Engine configuration file\.\n/);
     expect(text).toContain('\nconfig_version=5\n\n[application]\n\nconfig/name="My \\"Game\\""\nrun/main_scene="uid://');
     const scene = read(dir, "main.tscn");
@@ -62,20 +62,21 @@ describe("new project", () => {
     expect(read(dir, "icon.svg")).toBe(ICON_SVG);
     expect(ICON_SVG).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
     expect(problems(dir)).toEqual([]);
-    expect(formatNewProject(r)).toContain("created 7: project.godot");
+    expect(formatNewProject(r)).toContain("created 8: project.godot");
   });
 
   it("writes the renderer settings, the root type, the merge lines and .mcp.json when asked", () => {
     const base = tempFolder("gw-new-");
     newProject(join(base, "m"), { renderer: "mobile", kind: "3d" });
-    expect(read(join(base, "m"), "project.godot")).toContain('config/features=PackedStringArray("4.7", "Mobile")\nconfig/icon="res://icon.svg"\n\n[rendering]\n\nrenderer/rendering_method="mobile"\n');
+    expect(read(join(base, "m"), "project.godot")).toContain('config/features=PackedStringArray("4.7", "Mobile")\nconfig/icon="res://icon.svg"\n\n[display]\n');
+    expect(read(join(base, "m"), "project.godot")).toMatch(/\[rendering\]\n\nrendering_device\/driver\.windows="d3d12"\nrenderer\/rendering_method="mobile"\n$/);
     expect(read(join(base, "m"), "main.tscn")).toContain('type="Node3D"');
     expect(parseProjectSettings(read(join(base, "m"), "project.godot")).name).toBe("m");
 
     const c = newProject(join(base, "c"), { renderer: "gl_compatibility", kind: "ui", mergeDriver: true, mcp: true });
     const text = read(c.project, "project.godot");
     expect(text).toContain('PackedStringArray("4.7", "GL Compatibility")');
-    expect(text).toMatch(/\[rendering\]\n\nrenderer\/rendering_method="gl_compatibility"\nrenderer\/rendering_method\.mobile="gl_compatibility"\n$/);
+    expect(text).toMatch(/\[rendering\]\n\nrendering_device\/driver\.windows="d3d12"\nrenderer\/rendering_method="gl_compatibility"\nrenderer\/rendering_method\.mobile="gl_compatibility"\n$/);
     expect(read(c.project, "main.tscn")).toContain('[node name="Main" type="Control"]\nlayout_mode = 3\nanchors_preset = 15\n');
     expect(read(c.project, "main.gd")).toMatch(/^extends Control\n/);
     for (const line of ["*.tscn merge=godotwright", "*.tres merge=godotwright", "project.godot merge=godotwright"]) expect(read(c.project, ".gitattributes")).toContain(`\n${line}\n`);
@@ -98,7 +99,7 @@ describe("new project", () => {
     expect(existsSync(join(full, "project.godot"))).toBe(false);
     const r = newProject(full, { force: true });
     expect(r.skipped).toEqual(["main.gd", ".gitignore"]);
-    expect(r.created).toEqual(["project.godot", "main.tscn", "main.gd.uid", "icon.svg", ".gitattributes"]);
+    expect(r.created).toEqual(["project.godot", "main.tscn", "main.gd.uid", "icon.svg", ".gitattributes", ".editorconfig"]);
     expect(read(full, ".gitignore")).toBe("node_modules/\n");
     expect(read(full, "main.gd")).toBe("extends Node\n");
     expect(read(full, "README.md")).toBe("mine\n");
@@ -109,7 +110,7 @@ describe("new project", () => {
     expect(() => newProject(file)).toThrow(/is a file/);
     // An empty folder that exists is fine.
     const empty = tempFolder("gw-new-");
-    expect(newProject(empty).created).toHaveLength(7);
+    expect(newProject(empty).created).toHaveLength(8);
   });
 });
 

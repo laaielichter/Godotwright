@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { reviewProject } from "../src/review/review.js";
 import { formatProjectMap } from "../src/scan/format.js";
-import { scanProject } from "../src/scan/scan.js";
+import { loadProject, scanProject } from "../src/scan/scan.js";
 import { CAN_SYMLINK, DEMO, makeProject, runCli } from "./helpers.js";
 
 /** Paths (substrings) whose reads fail with EACCES: a test run as root can read anything, so the failure is simulated. */
@@ -140,6 +140,24 @@ describe("scanProject warnings", () => {
     ]);
     // The uid wins over the stale path, like in Godot.
     expect(map.scenes[0]!.rootScript).toBe("res://moved.gd");
+  });
+
+  it("gives the uid of a .uid file left behind to no file, so a reference by it is missing with its path", () => {
+    const root = makeProject({
+      "project.godot": '[application]\nrun/main_scene="res://main.tscn"\n',
+      "main.tscn": '[gd_scene format=3]\n[ext_resource type="Script" uid="uid://bleft0behind1" path="res://old.gd" id="1"]\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n',
+      "new/old.gd": "extends Node\n",
+      "old.gd.uid": "uid://bleft0behind1\n",
+      "pck.txt": "res://shipped.gd\n",
+      "shipped.gd.uid": "uid://bshipped0only1\n",
+      "godotwright.json": JSON.stringify({ baseFiles: ["pck.txt"] }),
+    });
+    const data = loadProject(root);
+    expect(data.map.warnings).toEqual([{ file: "res://main.tscn", line: 2, message: "missing Script: res://old.gd" }]);
+    expect(data.uids.has("uid://bleft0behind1")).toBe(false);
+    expect(data.orphanUids).toEqual([{ file: "res://old.gd.uid", owner: "res://old.gd", uid: "uid://bleft0behind1" }]);
+    // A file only the shipped game has is there: its .uid names it.
+    expect(data.uids.get("uid://bshipped0only1")).toBe("res://shipped.gd");
   });
 
   it("finds the project root from a path inside it", () => {

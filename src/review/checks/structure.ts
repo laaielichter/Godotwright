@@ -152,6 +152,11 @@ export function checkStructure(pm: ProjectModel, options: StructureOptions = {})
   for (const r of map.resources) if (r.script) referenced.add(r.script);
   for (const a of map.autoloads) referenced.add(a.path);
   const text = code + [...pm.data.resources.values()].map((r) => r.extResources.map((e) => e.path).join("\n")).join("\n");
+  // A script loaded by its uid (`preload("uid://...")`) is referred to as well.
+  for (const m of code.matchAll(/\buid:\/\/[a-z0-9]+/g)) {
+    const file = pm.data.uids.get(m[0]);
+    if (file) referenced.add(file);
+  }
   // Every script file name the text mentions, read once. Whole names only: `old_enemy.gd` does not use `enemy.gd`,
   // but `x.enemy.gd` and `res://enemy.gd` do (the name starts after a character that is not a word character).
   const mentioned = new Set<string>();

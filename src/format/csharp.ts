@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DOTNET_ENV, buildCSharp, findCSharpProject, findDotnet, isRestored } from "../check/csharp-build.js";
-import { runGodot } from "../check/godot.js";
+import { runProcess } from "../check/godot.js";
 import { outlineCSharp } from "../godot/csharp.js";
 import type { JournalWriter } from "../journal/journal.js";
 import { fromResPath, toResPath } from "../project/files.js";
@@ -110,7 +110,7 @@ export async function formatCSharpFiles(root: string, files: string[], options: 
       // Nothing is written: dotnet format says which files would change, and where.
       const dir = mkdtempSync(join(tmpdir(), "godotwright-format-"));
       try {
-        const run = await runGodot(dotnet, [...base, ...include, "--verify-no-changes", "--report", dir, "-v", "q"], { cwd: root, timeoutMs, env: DOTNET_ENV });
+        const run = await runProcess(dotnet, [...base, ...include, "--verify-no-changes", "--report", dir, "-v", "q"], { cwd: root, timeoutMs, env: DOTNET_ENV });
         if (run.timedOut || (run.code !== 0 && run.code !== 2)) {
           skipAll(chunk, failed(run));
           continue;
@@ -135,7 +135,7 @@ export async function formatCSharpFiles(root: string, files: string[], options: 
       continue;
     }
 
-    const run = await runGodot(dotnet, [...base, ...include, "-v", "q"], { cwd: root, timeoutMs, env: DOTNET_ENV });
+    const run = await runProcess(dotnet, [...base, ...include, "-v", "q"], { cwd: root, timeoutMs, env: DOTNET_ENV });
     const restore = (file: string) => writeFileSync(fromResPath(root, file), originals.get(file)!);
     if (run.timedOut || run.code !== 0) {
       for (const file of chunk) restore(file);

@@ -195,15 +195,33 @@ function blankLines(out: OutLine[], eol: string): OutLine[] {
       const opensBlock = src(s).kind === "code" && w(s) < wd;
       if (!opensBlock) two.add(g);
     }
-    // The end of the body, and the line after it.
+    // The end of the body: the first statement at the definition's indentation or less. A comment line does not end
+    // it, whatever its column: Godot skips comment lines when it reads indentation (gdscript_tokenizer.cpp
+    // check_indent), so a `#` at column 0 that more body follows (Godot 3's toggle comment) is still in the body.
     let j = d + 1;
     for (; j < n; j++) {
       const line = src(j);
-      if (!line.flow || line.kind === "blank") continue;
+      if (!line.flow || line.kind === "blank" || line.kind === "comment") continue;
       if (w(j) > wd) continue;
       break;
     }
-    if (j < n && !isEndRegion(src(j))) two.add(j);
+    // The comments at that indentation or less between the body and that statement. Those right after the body
+    // (no blank line between) are commented-out code of the body, unless nothing separates them from the next
+    // statement either; the two blank lines go before the first comment after a blank line, else before the statement.
+    let first = j;
+    while (first - 1 > d && (flowBlank(first - 1) || (src(first - 1).flow && src(first - 1).kind === "comment" && w(first - 1) <= wd))) first--;
+    let gapAt = first;
+    while (gapAt < j && !flowBlank(gapAt)) gapAt++;
+    let mark = gapAt === j ? first : j;
+    for (let k = gapAt; k < j; k++) {
+      if (flowBlank(k)) continue;
+      mark = k;
+      break;
+    }
+    // An #endregion right after the body closes the region around the function: no blank lines are added there.
+    let next = first;
+    while (next < j && flowBlank(next)) next++;
+    if (mark < n && !isEndRegion(src(mark)) && !(next < n && isEndRegion(src(next)))) two.add(mark);
   }
 
   const result: OutLine[] = [];

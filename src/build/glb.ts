@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { at } from "../model/num.js";
 import { MATERIALS, type Material } from "./materials.js";
@@ -105,7 +106,8 @@ export function buildGlb(scene: BuildScene, options: GlbOptions = {}): Buffer {
   const nodes: object[] = [];
   const images: object[] = [];
   const textures: object[] = [];
-  const textureIndex = new Map<Buffer, number>();
+  /** Texture index by the PNG's content: two materials of one pattern share its normal map, whatever their colours. */
+  const textureIndex = new Map<string, number>();
   const extensionsUsed = new Set<string>();
   let offset = 0;
 
@@ -134,11 +136,12 @@ export function buildGlb(scene: BuildScene, options: GlbOptions = {}): Buffer {
   };
   /** An embedded PNG as a texture (one sampler: linear, mipmapped, repeating). The same bytes are stored once. */
   const texture = (png: Buffer, name: string): number => {
-    const known = textureIndex.get(png);
+    const key = createHash("sha1").update(png).digest("hex");
+    const known = textureIndex.get(key);
     if (known !== undefined) return known;
     images.push({ name, mimeType: "image/png", bufferView: view(png) });
     textures.push({ sampler: 0, source: images.length - 1 });
-    textureIndex.set(png, textures.length - 1);
+    textureIndex.set(key, textures.length - 1);
     return textures.length - 1;
   };
   const material = (name: string): number => {
@@ -202,28 +205,32 @@ export function buildGlb(scene: BuildScene, options: GlbOptions = {}): Buffer {
   };
   const roots = scene.nodes.map(addNode);
 
+  // glTF allows no empty top-level array and no buffer of 0 bytes: a model without a mesh (only nodes, say sockets)
+  // leaves them out, and has no BIN chunk.
+  const some = <K extends string>(key: K, list: object[]) => (list.length ? { [key]: list } : {}) as Partial<Record<K, object[]>>;
   const json = {
     asset: { version: "2.0", generator: "Godotwright" },
     ...(extensionsUsed.size ? { extensionsUsed: [...extensionsUsed].sort() } : {}),
     scene: 0,
-    scenes: [{ nodes: roots }],
-    nodes,
-    meshes,
-    materials,
+    scenes: [roots.length ? { nodes: roots } : {}],
+    ...some("nodes", nodes),
+    ...some("meshes", meshes),
+    ...some("materials", materials),
     ...(textures.length ? { textures, images, samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }] } : {}),
-    accessors,
-    bufferViews: views,
-    buffers: [{ byteLength: offset }],
+    ...some("accessors", accessors),
+    ...some("bufferViews", views),
+    ...(offset ? { buffers: [{ byteLength: offset }] } : {}),
   };
   const jsonChunk = pad4Json(Buffer.from(JSON.stringify(json)));
   const bin = Buffer.concat(chunks.map((c) => c.data));
   const header = Buffer.alloc(12);
   header.writeUInt32LE(0x46546c67, 0);
   header.writeUInt32LE(2, 4);
-  header.writeUInt32LE(12 + 8 + jsonChunk.length + 8 + bin.length, 8);
+  header.writeUInt32LE(12 + 8 + jsonChunk.length + (bin.length ? 8 + bin.length : 0), 8);
   const jh = Buffer.alloc(8);
   jh.writeUInt32LE(jsonChunk.length, 0);
   jh.writeUInt32LE(0x4e4f534a, 4);
+  if (!bin.length) return Buffer.concat([header, jh, jsonChunk]);
   const bh = Buffer.alloc(8);
   bh.writeUInt32LE(bin.length, 0);
   bh.writeUInt32LE(0x004e4942, 4);

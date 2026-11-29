@@ -58,7 +58,12 @@ export interface ImpactOptions extends LoadOptions {
 }
 
 const toRes = (file: string) => (file.startsWith("res://") ? file : `res://${file.replace(/^(\.\/|\/)+/, "")}`);
-const GRAPHED = /\.(tscn|tres|gd|cs|gdshader|gdshaderinc|json|cfg|csv|txt)$/i;
+/**
+ * Files the graph can give edges for: scenes, resources, code and data, models (their textures and import settings),
+ * translations (their CSV), and any file whose import settings name others. Not every file: an image or a sound
+ * without an .import names nothing.
+ */
+const GRAPHED = /\.(tscn|tres|gd|cs|gdshader|gdshaderinc|json|cfg|csv|txt|geojson|xml|ya?ml|ini|tsv|glb|gltf|blend|fbx|obj|dae|translation)$/i;
 
 export function impactOf(path: string, options: ImpactOptions = {}): ImpactReport {
   const root = projectRootOf(path);
@@ -76,8 +81,9 @@ export function impactOf(path: string, options: ImpactOptions = {}): ImpactRepor
   const data = loadProject(root, { base: options.base, baseFiles: options.baseFiles });
   const g = buildGraph(root);
   const users = new Map<string, { from: string; kind: EdgeKind }[]>();
+  const listed = new Set(data.files);
   for (const file of data.files) {
-    if (!GRAPHED.test(file) || data.external.has(file)) continue;
+    if (!(GRAPHED.test(file) || listed.has(`${file}.import`)) || data.external.has(file)) continue;
     // An editor or build script that names files by folder or by name does not run in the game.
     const tool = g.roots.get(file) === "an editor or tool script";
     for (const e of g.edgesOf(file)) if (!tool || WITH_LOAD.has(e.kind)) users.set(e.to, [...(users.get(e.to) ?? []), { from: file, kind: e.kind }]);
