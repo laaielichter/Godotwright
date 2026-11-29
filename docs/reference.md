@@ -1486,6 +1486,8 @@ release.
 
 ## Review in GitHub Actions
 
+For the full list of review rule IDs, severities and suggested fixes, see the [review rules reference](rules.md).
+
 Save this as `.github/workflows/godot-review.yml` in your game repository. It
 reviews the project on every push and pull request, failing if there are errors
 or the overall score is below 80. The static review needs only Node.js 22.12+

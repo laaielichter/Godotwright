@@ -177,6 +177,8 @@ real, from a two-scene test project.
     ignored on purpose (not in the findings or the scores): 1 finding by godotwright-ignore comments
   ```
 
+  See the [complete review rule reference](docs/rules.md) for every rule, severity and suggested fix.
+
 - **What a scene loads, as a diagram.** `godotwright deps graph` (`godot_deps` op `graph`) draws what the main scene
   or a given file loads as a Mermaid flowchart, `--depth` levels deep (default 3). Paste it in an issue, a pull request
   or a Markdown file and GitHub draws it. Missing files and loops are marked, `--later` adds runtime loads, and the node
