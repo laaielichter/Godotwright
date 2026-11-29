@@ -1,0 +1,105 @@
+{
+ "version": 1,
+ "name": "well",
+ "archetype": "prop.well",
+ "description": "A round stone water well with a recessed shaft and a hand-cranked windlass on two timber posts.",
+ "params": [
+  {
+   "name": "radius",
+   "type": "number",
+   "default": 0.65,
+   "min": 0.55,
+   "max": 0.75,
+   "description": "Outer radius of the stone wall in metres."
+  }
+ ],
+ "nodes": [
+  {
+   "name": "Well",
+   "vars": {
+    "R": "$radius",
+    "I": "$R - 0.17",
+    "P": "$R - 0.085"
+   },
+   "children": [
+    {
+     "name": "Wall",
+     "shape": "lathe",
+     "material": "stone",
+     "segments": 32,
+     "caps": false,
+     "profile": [
+      ["$R", 0],
+      ["$R", 0.85],
+      ["$I", 0.85],
+      ["$I", 0],
+      ["$R", 0]
+     ]
+    },
+    {
+     "name": "Shaft",
+     "shape": "cylinder",
+     "material": "rubber",
+     "radius": "$I + 0.005",
+     "height": 0.02,
+     "segments": 32,
+     "at": [0, 0.51, 0]
+    },
+    {
+     "name": "PostLeft",
+     "shape": "box",
+     "material": "wood",
+     "size": [0.13, 0.83, 0.13],
+     "anchor": "bottom",
+     "at": ["-$P", 0.82, 0]
+    },
+    {
+     "name": "PostRight",
+     "shape": "box",
+     "material": "wood",
+     "size": [0.13, 0.83, 0.13],
+     "anchor": "bottom",
+     "at": ["$P", 0.82, 0]
+    },
+    {
+     "name": "Winch",
+     "shape": "cylinder",
+     "material": "steel",
+     "axis": "x",
+     "radius": 0.035,
+     "height": "2 * ($R + 0.05)",
+     "segments": 16,
+     "at": [0, 1.4, 0],
+     "children": [
+      {
+       "name": "Drum",
+       "shape": "cylinder",
+       "material": "wood",
+       "axis": "x",
+       "radius": 0.095,
+       "height": "2 * ($R - 0.18)",
+       "segments": 24
+      },
+      {
+       "name": "Arm",
+       "shape": "box",
+       "material": "steel",
+       "size": [0.04, 0.22, 0.04],
+       "at": ["$R + 0.05", 0.09, 0]
+      },
+      {
+       "name": "Grip",
+       "shape": "cylinder",
+       "material": "wood",
+       "axis": "x",
+       "radius": 0.025,
+       "height": 0.14,
+       "segments": 16,
+       "at": ["$R + 0.13", 0.18, 0]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
