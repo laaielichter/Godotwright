@@ -145,9 +145,17 @@ C# scripts are read from the files: classes, [Export], [Signal], methods and wha
 
 `godotwright review [files or res:// paths] --rule <id> --category <name> --severity <level>` (godot_review files, rules, categories, severities): show only those findings, alone or together; the scores, the counts, the exit code and MCP `ok`/`errors` stay those of the whole project (or of the files named), and an unknown rule is an error with a "did you mean". A finding the team keeps on purpose: `# godotwright-ignore: rule-id -- reason` at the end of its line (or on the line above), or `{"review": {"rules": {"rule-id": "off"}}}` (or error, warning, info) in godotwright.json; ignored findings leave the list, the scores and the exit code, and are counted (`ignored`, SARIF suppressions).
 
+## Null flow and load-time mistakes
+
+The review follows values that can be null (`get_node_or_null()`, `find_child()`, `get_first_node_in_group()`, `instance_from_id()`, `WeakRef.get_ref()`, `Dictionary.get(key)` without a default, an `as` cast of a parameter, a `load()` path no file matches) to a use with no check first (`null/node-lookup`, `null/freed-object`, `null/dictionary-get`, `null/failed-cast`, `null/failed-load`); any check (`if n:`, an early return, `is_instance_valid(n)`, `assert(n)`) keeps it quiet. It also reports a typed function that does not return on every path (`api/missing-return`), edits an inherited scene keeps for a node its base renamed or removed (`structure/orphan-override`), an exported node or resource no scene sets (`structure/unset-export`) and a `.uid` file left behind by a move (`structure/orphan-uid`).
+
 ## Errors of a game the user ran
 
 `godotwright logs [--since <cursor>] [--wait <s>] [--follow] [--user-dir <dir>] [--where]` (godot_logs): the errors and warnings of a game the user ran from the editor (F5/F6) or any other way, read from the log file the game writes (user://logs/godot.log, found as Godot finds it), with res://file:line, call chain and lessons, in any editor language. `since` returns only what is new and follows new runs and log rotation; when file logging is off it names the setting. GDScript runtime errors of an editor run reach the log from Godot 4.5 on; Godot 4.4 and older send them to the editor's debugger only, and the answer says so.
+
+## Rendering cost
+
+Godotwright checks that the code is right. For draw calls, lights and shadows, levels of detail, video memory and open-world streaming, the Claude Code plugin's `perf` skill and `godot-performance` subagent hand over to the separate [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) MCP server (`optimizer_audit`, `optimizer_bench`, `optimizer_compare`): `claude mcp add gameoptimizer -- npx -y github:laaielichter/godotwright-gameoptimizer mcp`.
 
 ## Workflow for 3D models
 

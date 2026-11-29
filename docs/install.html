@@ -211,7 +211,7 @@ main > section:first-of-type { border-top: 0; padding-top: 0; }
   <div class="tabs" aria-hidden="true"><span class="tab on">Claude Code</span></div>
   <div class="body">
     <h2>Claude Code <span class="tag">plugin</span></h2>
-    <p>The plugin adds the MCP server; hooks that review every Godot file Claude edits and send the errors back, add lessons under Godot errors and name errors left open before Claude stops; skills Claude uses on its own (the Godot workflow, <code>debug</code>, <code>perf</code>, <code>vehicles</code>, <code>world</code>, <code>model</code>, <code>patch</code>); <code>/godotwright:review</code> (review and fix), <code>/godotwright:port</code> (Godot 3 to 4), <code>/godotwright:learn</code> (teach Godotwright what this session learned) and <code>/godotwright:dream</code> (look back at past sessions and apply the proposals you approve); and eight subagents: <code>godot-reviewer</code>, <code>godot-debugger</code>, <code>godot-migrator</code>, <code>godot-performance</code>, <code>godot-shader-specialist</code>, <code>godot-model-builder</code>, <code>godot-test-engineer</code> and <code>godot-dreamer</code>. Type this in Claude Code:</p>
+    <p>The plugin adds the MCP server; hooks that refuse edits into protected paths, review every Godot file Claude edits and send the errors back, add lessons under Godot errors and name errors left open before Claude stops; skills Claude uses on its own (the Godot workflow, <code>debug</code>, <code>perf</code>, <code>vehicles</code>, <code>world</code>, <code>model</code>, <code>patch</code>); <code>/godotwright:review</code> (review and fix), <code>/godotwright:port</code> (Godot 3 to 4), <code>/godotwright:learn</code> (teach Godotwright what this session learned) and <code>/godotwright:dream</code> (look back at past sessions and apply the proposals you approve); and eight subagents: <code>godot-reviewer</code>, <code>godot-debugger</code>, <code>godot-migrator</code>, <code>godot-performance</code>, <code>godot-shader-specialist</code>, <code>godot-model-builder</code>, <code>godot-test-engineer</code> and <code>godot-dreamer</code>. Type this in Claude Code:</p>
 <div class="cmd"><pre><code>/plugin install godotwright --marketplace laaielichter/Godotwright</code></pre><button class="copy" type="button">Copy</button></div>
 <p>On a Claude Code older than 2.1.275, add the marketplace first:</p>
 <div class="cmd"><pre><code>/plugin marketplace add laaielichter/Godotwright
@@ -352,6 +352,12 @@ startup_timeout_sec = 30 # the first npx run downloads the package</code></pre><
 </article>
 </div>
 <p class="sub">Next to it: the sister tool <a href="https://laaielichter.github.io/godotwright-gameoptimizer/">Game Optimizer</a> makes the game run fast. Godotwright checks that the code is correct, the optimizer audits and fixes performance. Claude Code: <code>claude mcp add gameoptimizer -- npx -y github:laaielichter/godotwright-gameoptimizer mcp</code></p>
+<h2 id="first">First commands</h2>
+<p class="sub">Try these in a terminal in your Godot project folder. <code>scan</code> and <code>review</code> need no Godot install.</p>
+<div class="cmd"><pre><code>npx -y godotwright scan            # map scenes, scripts, signals and autoloads
+npx -y godotwright review          # scored review with file:line and the fix
+npx -y godotwright check           # load every script and scene in Godot 4.7, headless</code></pre><button class="copy" type="button">Copy</button></div>
+<p class="sub">On <code>main</code> now, in the next release: <code>godotwright uid check</code> (a <code>.uid</code> file left behind by a move; <code>uid sync --write</code> fixes it), <code>godotwright logs</code> (the errors of the game you ran with F5 or F6) and <code>review --severity error</code> (only the errors). For CI, see <a href="ci.html">GDScript review in CI</a>.</p>
 <p class="sub">Start your agent in the Godot project folder, or pass <code>--project &lt;path&gt;</code>. These setups use <code>--tier premium</code> (full detail). For small, cheap models use <code>--tier cheap</code>: shorter output and step-by-step instructions. <code>check</code>, <code>test</code>, <code>play</code> and <code>screenshot</code> need Godot 4.7; set <code>GODOT</code> to its path if it is not found.</p>
 </div></section>
 </main>
