@@ -115,10 +115,9 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
-### Next release (on `main` now)
+### New in 0.10.0
 
-These are in the [Unreleased](CHANGELOG.md#unreleased) part of the changelog. Until the release, `npx -y godotwright`
-runs 0.9.0; build from source to try them (`npm ci && npm run build`, then `node dist/cli.js`). The output below is
+See [0.10.0 in the changelog](CHANGELOG.md#0100-uid-sync-game-errors-from-editor-play-null-safe-review-55-tools) for the full list. The output below is
 real, from a two-scene test project.
 
 - **The errors of a game you ran from the editor.** When you press F5 or F6, Godot shows runtime errors in the
