@@ -21,6 +21,7 @@ import { newCommand, presetCommand, translationsCommand } from "./commands/scaff
 import { tilemapCommand } from "./commands/tilemap.js";
 import { collisionsCommand } from "./commands/collisions.js";
 import { leaksCommand } from "./commands/leaks.js";
+import { logsCommand } from "./commands/logs.js";
 import { perfCommand } from "./commands/perf.js";
 import { gameCommand, sessionCommand } from "./commands/session.js";
 import { fixCommand } from "./commands/fix.js";
@@ -33,6 +34,7 @@ import { reviewCommand } from "./commands/review.js";
 import { migrateCommand } from "./commands/migrate.js";
 import { usagesCommand } from "./commands/usages.js";
 import { renameCommand } from "./commands/rename.js";
+import { uidCommand } from "./commands/uid.js";
 import { projectCommand } from "./commands/project.js";
 import { resourceCommand } from "./commands/resource.js";
 import { sceneCommand } from "./commands/scene.js";
@@ -65,6 +67,7 @@ export function createProgram(): Command {
     .addCommand(leaksCommand())
     .addCommand(sessionCommand())
     .addCommand(gameCommand())
+    .addCommand(logsCommand())
     .addCommand(scenarioCommand())
     .addCommand(ciCommand())
     .addCommand(screenshotCommand())
@@ -93,6 +96,7 @@ export function createProgram(): Command {
     .addCommand(collisionsCommand())
     .addCommand(usagesCommand())
     .addCommand(renameCommand())
+    .addCommand(uidCommand())
     .addCommand(projectCommand())
     .addCommand(sceneCommand())
     .addCommand(resourceCommand())

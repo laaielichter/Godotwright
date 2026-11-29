@@ -18,6 +18,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [The open editor (optional addon)](#the-open-editor-optional-addon)
 - [Port Godot 3 scripts to Godot 4](#port-godot-3-scripts-to-godot-4)
 - [Shaders](#shaders)
+- [Keep .uid files in sync](#keep-uid-files-in-sync)
 - [Review in GitHub Actions](#review-in-github-actions)
 - [Export, check and run a build](#export-check-and-run-a-build)
 - [Scenarios and JUnit reports](#scenarios-and-junit-reports)
@@ -52,6 +53,7 @@ godotwright fix --stamp-uids --write  # also give scenes, resources, scripts and
 godotwright perf --scene res://level.tscn   # frame times p50/p95/p99 against a budget, the slowest frames and their cause, vs the last run
 godotwright leaks --scene res://chunk.tscn   # load, run and free a scene 5 times: what grows per cycle, by class, script and scene, and where it is made
 godotwright session start             # load the main scene once, headless and paused; it stays up between commands
+godotwright logs                      # the errors of the game the user ran from the editor (F5/F6), from its own log file
 godotwright game step 120 --input "10 tap jump" --watch Hero.position --until "Hero.is_on_floor() == true"   # play frames in the running game
 godotwright game reload               # put the scripts you edited into the running game; every node keeps its values
 godotwright game ui --size 1280x720 --size 720x1280   # clipped labels, off-screen panels, overlapping buttons per window size
@@ -90,6 +92,8 @@ godotwright review [path]             # AAA review with a score per category
 godotwright usages take_damage       # every place a name or res:// path is used: code, scenes, connections, groups, settings
 godotwright rename take_damage apply_damage --write   # rename everywhere (code, scenes, connections, node paths); dry run without --write
 godotwright rename res://a.tscn res://scenes/a.tscn --write   # move a file with its .uid and .import, and every reference
+godotwright uid sync --write          # after a git mv or an IDE move: the .uid left behind goes next to its file, paths follow (uid kept)
+godotwright uid check                 # exit 1 when a .uid is left behind, a script has none, or a uid clashes (CI, pre-commit)
 godotwright rename HealthChanged HpChanged --write    # a C# [Signal]: the C# code by csharp-ls, then scenes and GDScript (--file Player.cs when two classes declare the name)
 godotwright project set display/window/size/viewport_width 1920 --write   # change a setting; name and type checked against Godot 4.7
 godotwright project input add jump --key Space --joy-button A --write   # input map without hand-editing Object(InputEventKey,...)
@@ -119,6 +123,7 @@ godotwright api shader:spatial.fragment   # the built-ins of a shader type and f
 godotwright review --sarif > review.sarif   # for GitHub code scanning: findings inline on pull requests
 godotwright review --github                # GitHub Actions annotations, no code-scanning permission needed
 godotwright review --only-new       # in a fix loop: only what changed since the last review, the rest as one line each
+godotwright review --rule api/infer-variant --severity error   # show only some findings (repeatable, also --category); scores stay the whole project's
 godotwright review --from 4.5 --target 4.6   # moving between 4.x releases: what changes on the way (default: saved version -> 4.7)
 godotwright check --compare-godot ~/Godot_v4.8-beta2   # the same check with a second Godot on a copy: only new and gone errors
 godotwright review [path] --detail full --min-score 90
@@ -167,7 +172,7 @@ each finding as `res://file.gd:12: error [rule] message`:
 
 | Category | What it checks |
 | --- | --- |
-| api | Godot 3 code, unknown classes, functions, members and signals, wrong argument counts, input actions missing from the Input Map |
+| api | Godot 3 code, unknown classes, functions, members and signals (also when named in a string: `call("x")`, `set_deferred("x", v)`, `connect("x", f)`), wrong argument counts, literals of the wrong kind in engine calls, input actions missing from the Input Map |
 | performance | node lookups, `load()`, prints and physics calls in per-frame callbacks, empty callbacks, shadow-casting lights |
 | quality | static typing coverage, long or deeply nested functions, signals never emitted, string-based signals, naming, TODOs |
 | structure | broken references, scene connections to missing methods or signals, `$Node` paths missing from the scene, unknown groups, file naming |
@@ -176,6 +181,36 @@ The checks follow Godot's own rules (inheritance, scripts on more specific nodes
 inherited scenes, built-in scripts, duck typing with `has_method()`), and are tuned
 on the official demo projects so they report real problems, not noise.
 The exit code is 1 when there are errors, or when the score is below `--min-score`.
+
+`--rule <id>`, `--category <name>` and `--severity <level>` (each repeatable; MCP: `rules`, `categories`, `severities`)
+narrow the findings shown, like naming files does, in the text, `--json`, `--sarif` and `--github` output alike. They
+combine with each other, with file names and with `--only-new` (all must match). The scores, the counts and the exit
+code stay those of the whole project, and one line says what is shown. An unknown rule is an error with a "did you
+mean"; an unknown category or severity lists the choices.
+
+A finding the team keeps on purpose is ignored in the code or in `godotwright.json`, so the decision lives in git:
+
+```gdscript
+func _process(_delta: float) -> void:
+	icon.texture = load(icon_path) # godotwright-ignore: performance/load-per-frame
+	# godotwright-ignore: performance/print-per-frame, performance/node-lookup-per-frame -- debug overlay
+	print($Label.text)
+```
+
+```json
+{ "review": { "rules": { "quality/naming": "off", "performance/node-lookup-per-frame": "info" } } }
+```
+
+At the end of a line the comment ignores those rules on that statement (for a statement over several lines, put it on
+the first line, the one the finding names); on a line of its own it covers the next line of code. Text after `--` is
+the reason. It works in `.gd` files and built-in scripts; the same text inside a string ignores nothing. In
+`godotwright.json`, each rule is `off`, `error`, `warning` or `info` for the whole project. Ignored findings leave the
+findings list, the scores and the exit code of every caller (review, fix, doctor, the hooks, `ci`), but are never
+silent: the text says how many were ignored and how, `--json` has an `ignored` entry (counts and the findings),
+`godot_review`'s structured result an `ignored` count, and SARIF keeps them as results with `suppressions` (`inSource`
+for a comment, `external` for `godotwright.json`). An unknown rule id in a comment is reported at its line
+(`quality/ignore-comment`); an unknown rule, level or key in `godotwright.json` stops the review with a message that
+names it.
 
 `model` reads a `.glb` or `.gltf` file without Godot. `model` alone shows the node tree,
 triangle count, materials, textures (with an estimate of texture memory), size and lowest
@@ -210,6 +245,11 @@ to be refined, not hand-sculpted art. Kinds today: `house`, the open-world kinds
 noise whose neighbours continue it exactly, with an optional lake and an optional river carved into it) and `sea` (a subdivided water plane at y = 0 with a floor), plus recipes, which are ready-made specs in
 `data/recipes/`: `car`, `tractor`, `helicopter`, `airliner`, `ship`, `tree`, `conifer`, `wind-turbine`, `shipping-container`, `truck`, `bus`, `motorcycle`, `bicycle`, `train`, `tank`, `light-aircraft`, `fighter`, `drone`, `boat`, `sailboat`, `piston-engine`, `jet-engine`, `barn`, `tower`, `church`, `windmill`, `apartment`, `bridge`, `road`, `railway-track`, `street-lamp`, `traffic-sign`, `guard-rail`, `delineator`, `fence`, `power-pylon`, `palm`, `bush`, `grass`, `flower`, `crate`, `barrel`, `chair`, `table`, `campfire`, `castle`, `crash-barrier`, `dragon`, `grandstand`, `horse`, `humanoid`, `race-kerb`, `rocket`, `rowing-boat`, `satellite` and `spaceship`. Every recipe names its archetype, so `model build` checks
 it as it builds, and every recipe is tested to stay clean at the lowest and highest value of each parameter.
+A spec node can place a recipe: `{ "name": "Barrel_{i}", "recipe": "barrel", "set": { "height": "0.8 + $i * 0.05" }, "repeat": { "count": 4, "step": [0.7, 0, 0] } }`
+makes the node a group at its `at`/`rotate` with the recipe's root inside (and any `children` next to it); `set` takes the
+recipe's parameters, worked out in the spec's scope (`$i`, the spec's parameters) and checked against the recipe's ranges.
+Each placed recipe keeps its own colours: a material whose name the scene already has with other values is renamed
+`<kind>_<name>` (`truck_trim_black`), and the same material is written once.
 
 Small, cheap models can work blind: see [docs/cheap-models.md](cheap-models.md) for a test and what `model view` and the
 floating-part check do about it.
@@ -828,6 +868,34 @@ reimport, the edit ops and save_scene); `play`, `stop` and `screenshot` ran in a
 proven yet: Windows and macOS. Every engine method it calls is also looked up in the bundled
 class reference by a test. How it talks, every op and the manual test: [editor-bridge.md](editor-bridge.md).
 
+## The errors of a game the user ran (F5/F6)
+
+```sh
+godotwright logs                      # the newest run: errors and warnings with file:line, call chain and lessons
+godotwright logs --since <cursor>     # only what was logged after the cursor the last call printed
+godotwright logs --wait 30            # wait up to 30 s for the first error; --follow keeps printing them
+godotwright logs --where              # where user:// and the log are, and the settings that decide it
+```
+
+`logs` (MCP: `godot_logs`) reads the log file the game writes itself, so it sees what Debugger > Errors shows without
+the editor's UI, the addon or the editor's language. A game started from the editor is its own process; Godot logs to
+`debug/file_logging/log_path` (default `user://logs/godot.log`) when `debug/file_logging/enable_file_logging` is on,
+which its `.pc` override makes the default on Windows, macOS and Linux. The editor itself writes no such log.
+
+- user:// is worked out as Godot does it: `application/config/name` cleaned as `OS::get_safe_dir_name` cleans it
+  (`: * ? " < > | / \` become `-`, trailing periods go), or `use_custom_user_dir` with `custom_user_dir_name`, under
+  `%APPDATA%` (Windows), `~/Library/Application Support` (macOS) or `$XDG_DATA_HOME`, else `~/.local/share` (Linux),
+  in `Godot/app_userdata/` (`godot/` on Linux). Feature overrides (`name.windows`), `override.cfg` and a `--log-file` in
+  `editor/run/main_run_args` count. `--user-dir` (MCP: `user_dir`) names the folder when the game runs elsewhere.
+- Each run empties the log; with `max_log_files` above 1 Godot first copies it to `godot<date>T<hh.mm.ss>.log`. The
+  cursor (`since`) holds the byte offset, a fingerprint of the bytes before it and the newest copy it knew, so the next
+  call returns the rest of that run from its copy and then every newer run. A run of Godotwright's own headless tools
+  (their marker lines) is skipped; a plain headless run of the main scene is not told apart.
+- `godot_editor play` takes a cursor just before the game starts and returns it: until that game writes, the log is the
+  run before it and is ignored.
+- A GDScript runtime error stops a game started from the editor in the debugger (the VM prints it, then breaks), so the
+  error is in the log while the game waits.
+
 ## Find leaks
 
 ```sh
@@ -1022,6 +1090,8 @@ repaired mechanically, through the undo journal. Each rule was reproduced with G
 | `structure/section-order` | An ext_resource after a sub_resource or node, or a sub_resource after a node or `[resource]`: "Parse Error" | by hand |
 | `structure/unused-resource` (info) | A section nothing uses: still loaded with the file | `safe`: removed |
 | `structure/locked-instance-edit` | An override of a node inside an instanced scene, a node added below one, or a connection to one, without `[editable path=...]` for every instance on the way: applied on load, dropped on the next editor save | `check`: adds `[editable path=...]` |
+| `structure/orphan-override` | An inherited scene or an editable instance overrides a node the base no longer has (renamed, moved or removed there, or renamed by a model reimport), or adds a node under one: Godot drops the override with only a warning ("was modified from inside an instance, but it has vanished"), and moves an added node to the root as `Parent#Name`. Bases are read through every inherited and instanced `.tscn`, and the node names inside `.glb` and `.gltf` models (from their glTF JSON). When the section's `unique_id` still finds the node (scenes saved by Godot 4.6 and later), it is an info: Godot recovers it and warns on every load until the scene is re-saved | by hand; the message names the node it most likely became (a type with the overridden properties, the closest name) |
+| `structure/unset-export` | An `@export` Object, Node, Resource or NodePath variable (or C# `[Export]`) that no scene on the way sets (the node's own scene, its base scenes, every scene that instances or inherits it), no code assigns, and the script uses without a check: null when the node runs, so that line stops with a null error. Reported on the scene node, with the script line | by hand: assign it in the scene, or check it first |
 
 ```sh
 godotwright review                      # the findings, with file:line
@@ -1038,6 +1108,68 @@ Godot's own uid warnings with the rule that predicts them (`[structure/duplicate
 instance that is not editable, unless you pass `--make-editable` (MCP: `make_editable`); `scene editable` (MCP: op
 `set_editable`) adds or removes the entry by itself. Files in a base project or only in a `.pck` list are context: their
 uids count, their own problems are not reported.
+
+## Null flow and return paths
+
+GDScript has no nullable types, and Godot refuses a script whose typed function can end without a value. The review
+reads both from the code alone, and reports only what it is sure of.
+
+| Rule | What it reports |
+| --- | --- |
+| `null/node-lookup` | `get_node_or_null()`, `find_child()`, `find_parent()`, `get_first_node_in_group()` or `gui_get_focus_owner()` whose result is used (`n.position`, `n.show()`, `n[0]`) in straight-line code of the same block, with no check first. Quiet when the scenes that use the script have the node (a literal path or name) |
+| `null/freed-object` | The same for `instance_from_id()` and `WeakRef.get_ref()`, which return null once the object is freed |
+| `null/dictionary-get` | `Dictionary.get(key)` without a default, on a value typed `Dictionary` |
+| `null/failed-cast` | `param as Class` of a function parameter that can be of another class (`body as Player` in a signal handler), with no `is` test before |
+| `null/failed-load` | `load()` of a path made at run time (`"res://levels/level_%d.tscn" % n`, `"res://a/" + name + ".tscn"`) that no file of the project can match |
+| `api/missing-return` (error) | A function declared `-> Type` (not `void` or `Variant`) whose body has no `return` at all, ends in an `if` chain without `else`, or ends in a `for` loop: "Not all code paths return a value", and the script does not load. Quiet for `while`, `match`, `await`, `assert(false)`, `breakpoint` and stubs that only report an error |
+
+Any other mention of the value before the use ends the tracking: `if n:`, `if n == null: return`,
+`is_instance_valid(n)`, `assert(n)`, `n and n.foo`, `n.foo if n else ...`, a new value, or passing it on. So does a use
+in a nested block, where a check of its own may sit.
+
+## Keep .uid files in sync
+
+Since Godot 4.4 every script, C# script, shader, shader include and `.gdextension` file has a `.uid` file next to it.
+Move one outside the editor (`git mv`, a shell, VS Code, Rider, an agent) and the `.uid` stays behind: Godot gives the
+moved file a new uid on its next scan (in 4.5 and later one made from the project name, the file's path and its
+content, so a checkout with other line endings gets another one), and nothing says so until a reference by the old uid
+fails to load. `godotwright uid sync` (MCP: `godot_uid`, op `sync`) repairs that from the files, without Godot:
+
+- Each `.uid` whose file is gone is paired with the file that moved, strongest evidence first: a git rename (staged,
+  or in the last 300 commits, followed through later renames), references that already name the uid with the new
+  path, the same content as the file had at the last commit (a move and rename with a plain `mv`), and the same name
+  when the file declares what its references use (the properties set on the nodes, the methods connected, the shader
+  parameters of the materials). Two files that both fit are never guessed: they are listed as `by hand`.
+- The `.uid` moves next to its file, `ext_resource` paths to the old place follow (the uid is kept; a path written
+  relative to the scene stays relative), and so do quoted `res://` paths in code and settings (`preload`, autoloads).
+  A scene moved outside the editor keeps its uid in its header: paths that name its old place follow it too.
+- A script or shader without a `.uid` gets the uid its references use (it lost its `.uid`), or a new one, so every
+  machine has the same. A `.uid` whose file is gone and that nothing uses is deleted; one that something still uses is
+  listed. Where git ignores `*.uid`, files without one are not counted.
+- Uid clashes (two files with one uid) and references to uids no file has are reported; `godotwright fix` repairs
+  the clashes and the `ext_resource` uids (`structure/duplicate-uid`, `structure/unknown-uid`). A `"uid://..."` string
+  no file has (a `preload`, a setting) is listed with its line.
+
+```sh
+godotwright uid sync            # the plan: move, path, new, restore, delete, by hand, clash, unowned
+godotwright uid sync --write    # apply it through the journal; godotwright undo takes it back
+godotwright uid check           # write nothing; exit 1 when anything is out of sync
+```
+
+To stop a commit that leaves a `.uid` behind, add a git pre-commit hook (`.git/hooks/pre-commit`, executable):
+
+```sh
+#!/bin/sh
+npx -y godotwright uid check || {
+  echo "uid files are out of sync: run 'npx godotwright uid sync --write', then git add the .uid files" >&2
+  exit 1
+}
+```
+
+In CI, `npx -y godotwright uid check` fails the job the same way. To fold the `.uid` files under their scripts in VS Code,
+set `"explorer.fileNesting.enabled": true` and `"explorer.fileNesting.patterns": { "*.gd": "${capture}.gd.uid",
+"*.gdshader": "${capture}.gdshader.uid", "*.cs": "${capture}.cs.uid" }`. For a move you have not made yet, use
+`godotwright rename res://old.gd res://new.gd --write` (MCP: `godot_rename`): it moves the file with its `.uid`.
 
 ## Visual regression: screenshot baselines
 
@@ -1205,6 +1337,10 @@ jobs:
 Run this from the repository root and point `review` at the project folder
 (for example `review game --sarif`): SARIF paths are relative to the repository
 root, so code scanning can place the findings on the right files.
+
+`--rule`, `--category` and `--severity` narrow the SARIF results and the `--github` annotations too (for example
+`review game --sarif --severity error`); the gate (`--min-score`, errors) stays the whole project's. Findings ignored
+with `# godotwright-ignore:` or `godotwright.json` `"review"` are written as suppressed results.
 
 ## Export, check and run a build
 
@@ -1425,6 +1561,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_merge` | A three-way merge of `.tscn`, `.tres` and `project.godot` by meaning: nodes by path, properties one by one, resource ids of both sides renumbered so they fit, `load_steps` recounted; only a property both sides changed differently is a conflict. Finishes a merge git stopped on, or previews merging a branch; `godotwright merge --install` makes git use it by itself |
 | `godot_bisect` | Which commit broke it: reviews the project as it was at each commit (copies from git, the working tree is not touched) and halves the range to the first commit with the problem, with the findings and the files that commit changed |
 | `godot_format` | Formats GDScript to the official style guide without changing what it means: a guard compares the tokens before and after, and a file that is not valid GDScript is skipped with the reason. C# files go through `dotnet format` and are kept only when their outline is the same and the project still builds |
+| `godot_uid` | Keep `.uid` files (Godot 4.4+) next to their files after a move outside the editor: each `.uid` left behind is paired with the file that moved (git renames, references, content, a name that fits; never a guess between two) and moved there, paths follow with the uid kept, files without a `.uid` get one; uid clashes and uids no file has are reported. Op `check` for CI |
 | `godot_metrics` | Cyclomatic complexity per function with a grade; the signal flow (who emits, who connects, signals never emitted or never connected, connections to a missing method; also as mermaid); project statistics and the heaviest scenes |
 | `godot_tilemap` | The cells of a TileMapLayer, read from and written to the scene file: a map with a legend, set, fill, erase, clear, checked against the TileSet |
 | `godot_animation` | The animations of an AnimationPlayer in the scene file: read tracks and keyframes, create an animation, add value and method tracks, set keys, length and loop mode |
@@ -1451,6 +1588,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_scenario` | Keep a passing `godot_play` run as a regression test in the project (`save` runs it once more first), `list` them, `run` one or all with every failing claim, its value and frame |
 | `godot_session` | Load a scene once and keep the game running between calls, headless and paused, until you stop it |
 | `godot_game` | Look at and drive that running game: live tree, get and set values, call, eval, step frames with input until a condition holds, 3D layout (floating, buried, scale), rays, UI issues per window size, hot reload of edited scripts (state kept), new errors with their call chain |
+| `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
@@ -1641,6 +1779,9 @@ Godotwright learns from every use, on your machine:
   confirmed, its findings become warnings, marked as hints.
 - **False alarms.** `godotwright learn feedback wrong "<finding line>"` (or the
   `godot_feedback` MCP tool) hides that finding in later reviews.
+  This is a vote that the rule was wrong, kept on this machine only. A finding the team keeps on purpose belongs in
+  the project instead: a `# godotwright-ignore: rule-id` comment or `godotwright.json` `"review"` (see the review
+  section), which every machine, the hooks and CI read, and which is never feedback.
 - **API lookups.** When a lookup finds nothing and the next one does, the next failed
   lookup of the same name says what it usually means.
 - **Rules that cry wolf.** A rule whose findings were marked wrong 5 times here, and wrong at least three times as

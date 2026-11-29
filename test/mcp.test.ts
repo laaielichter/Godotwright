@@ -50,6 +50,7 @@ describe("MCP server (cheap profile)", () => {
       "godot_leaks",
       "godot_lesson_add",
       "godot_lessons",
+      "godot_logs",
       "godot_merge",
       "godot_metrics",
       "godot_migrate",
@@ -78,6 +79,7 @@ describe("MCP server (cheap profile)", () => {
       "godot_test",
       "godot_tilemap",
       "godot_translations",
+      "godot_uid",
       "godot_undo",
       "godot_usages",
     ]);
