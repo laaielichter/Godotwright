@@ -1,6 +1,7 @@
 import { VERSION } from "../version.js";
 import type { ReviewReport } from "./review.js";
-import { RULES, type Severity } from "./rules.js";
+import { RULES, type Finding, type Severity } from "./rules.js";
+import type { IgnoredFinding } from "./control.js";
 import { withoutSubResource } from "../project/files.js";
 
 const LEVEL: Record<Severity, "error" | "warning" | "note"> = { error: "error", warning: "warning", info: "note" };
@@ -14,10 +15,12 @@ export function sarifUri(file: string, prefix = ""): string {
 
 /**
  * The review as SARIF 2.1.0, the format GitHub code scanning reads: every finding becomes a result with its rule,
- * level, message and location, so it shows inline on a pull request.
+ * level, message and location, so it shows inline on a pull request. A finding ignored on purpose stays a result, with
+ * `suppressions`: kind `inSource` for a godotwright-ignore comment, `external` for a rule off in godotwright.json.
  */
 export function toSarif(report: ReviewReport, options: { prefix?: string } = {}): object {
-  const used = [...new Set(report.findings.map((f) => f.rule))].sort();
+  const ignored = report.ignored?.findings ?? [];
+  const used = [...new Set([...report.findings, ...ignored].map((f) => f.rule))].sort();
   const rules = used.map((id) => {
     const rule = RULES[id];
     return {
@@ -30,7 +33,7 @@ export function toSarif(report: ReviewReport, options: { prefix?: string } = {})
     };
   });
   const index = new Map(used.map((id, i) => [id, i]));
-  const results = report.findings.map((f) => ({
+  const result = (f: Finding | IgnoredFinding) => ({
     ruleId: f.rule,
     ruleIndex: index.get(f.rule),
     level: LEVEL[f.severity],
@@ -43,7 +46,9 @@ export function toSarif(report: ReviewReport, options: { prefix?: string } = {})
         },
       },
     ],
-  }));
+    ...("by" in f ? { suppressions: [suppression(f)] } : {}),
+  });
+  const results = [...report.findings.map(result), ...ignored.map(result)];
   return {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -58,8 +63,18 @@ export function toSarif(report: ReviewReport, options: { prefix?: string } = {})
           },
         },
         results,
-        properties: { overall: report.overall, categories: Object.fromEntries(report.categories.map((c) => [c.category, c.score])), godot: report.godot },
+        properties: {
+          overall: report.overall,
+          categories: Object.fromEntries(report.categories.map((c) => [c.category, c.score])),
+          godot: report.godot,
+          ...(report.ignored ? { ignored: report.ignored.count } : {}),
+        },
       },
     ],
   };
+}
+
+function suppression(f: IgnoredFinding): { kind: "inSource" | "external"; justification: string } {
+  if (f.by === "config") return { kind: "external", justification: "rule turned off in godotwright.json (review.rules)" };
+  return { kind: "inSource", justification: f.reason ? `godotwright-ignore comment: ${f.reason}` : "godotwright-ignore comment" };
 }

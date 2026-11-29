@@ -57,6 +57,7 @@ const words = (text: string): string[] =>
     .map(stem);
 
 export interface SearchOptions {
+  /** Only lessons of this topic (before the limit, so a narrowed search still fills it). */
   topic?: LessonTopic;
   limit?: number;
   learning?: LearningData;
@@ -97,11 +98,12 @@ export function errorTemplate(message: string, api: GodotApi = GodotApi.load()):
 }
 
 /** Lessons whose Godot messages match this one: a fragment of a bundled lesson, or the template of a local one. */
-export function lessonsForError(message: string, options: Omit<SearchOptions, "topic"> = {}): LessonHit[] {
+export function lessonsForError(message: string, options: SearchOptions = {}): LessonHit[] {
   const lower = message.toLowerCase();
   const template = errorTemplate(message);
   const hits: LessonHit[] = [];
   for (const { lesson, local } of allLessons(options.learning)) {
+    if (options.topic && lesson.topic !== options.topic) continue;
     const errors = lesson.errors ?? [];
     const match = errors.some((e) => (local ? e === template || lower.includes(e.toLowerCase()) : lower.includes(e.toLowerCase())));
     if (!match) continue;
@@ -113,9 +115,10 @@ export function lessonsForError(message: string, options: Omit<SearchOptions, "t
 }
 
 /** Lessons that explain a review or model rule. */
-export function lessonsForRule(rule: string, options: Omit<SearchOptions, "topic"> = {}): LessonHit[] {
+export function lessonsForRule(rule: string, options: SearchOptions = {}): LessonHit[] {
   const hits: LessonHit[] = [];
   for (const { lesson, local } of allLessons(options.learning)) {
+    if (options.topic && lesson.topic !== options.topic) continue;
     if (!lesson.rules?.includes(rule)) continue;
     const { helped, wrong } = statsOf(lesson.id, options.learning, options.shared);
     const hit = { lesson, local, score: weight(helped, wrong), helped, wrong };
@@ -125,10 +128,11 @@ export function lessonsForRule(rule: string, options: Omit<SearchOptions, "topic
 }
 
 /** Lessons for the kind of thing a model is: an archetype id and its parents (`vehicle.road.car` -> `vehicle`). */
-export function lessonsForArchetype(chain: string[], options: Omit<SearchOptions, "topic"> = {}): LessonHit[] {
+export function lessonsForArchetype(chain: string[], options: SearchOptions = {}): LessonHit[] {
   const ids = new Set(chain);
   const hits: LessonHit[] = [];
   for (const { lesson, local } of allLessons(options.learning)) {
+    if (options.topic && lesson.topic !== options.topic) continue;
     const depth = Math.max(-1, ...(lesson.archetypes ?? []).map((a) => (ids.has(a) ? chain.indexOf(a) : -1)));
     if (depth < 0) continue;
     const { helped, wrong } = statsOf(lesson.id, options.learning, options.shared);

@@ -31,18 +31,18 @@ function parseLimit(value: string): number {
 export function findLessons(query: string, options: Omit<SearchOptions, "json" | "detail">): LessonHit[] {
   const learning = currentLearning();
   const shared = bundledLearning();
-  const common = { learning, shared, limit: options.limit };
   if (options.topic !== undefined && !isTopic(options.topic)) {
     const near = nearest(options.topic, LESSON_TOPICS);
     throw new Error(`unknown topic "${options.topic}"${near.length ? `; did you mean ${near.join(", ")}?` : ""} (topics: ${LESSON_TOPICS.join(", ")})`);
   }
-  const topic = isTopic(options.topic) ? options.topic : undefined;
+  // --topic narrows every way of finding lessons, not only words.
+  const common = { learning, shared, limit: options.limit, topic: isTopic(options.topic) ? options.topic : undefined };
   let hits: LessonHit[];
   const byId = query && findLesson(query.trim(), learning);
   if (byId) hits = [{ ...byId, score: 1, helped: 0, wrong: 0 }];
   else if (options.error) hits = lessonsForError(options.error, common);
   else if (options.rule) hits = lessonsForRule(options.rule, common);
-  else hits = searchLessons(query, { ...common, topic });
+  else hits = searchLessons(query, common);
   if (options.local) hits = hits.filter((h) => h.local);
   return hits;
 }

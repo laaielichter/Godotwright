@@ -2,14 +2,17 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import type {
   ApiClass,
+  ApiConstant,
   ApiData,
   ApiEntry,
+  ApiMember,
   ApiMethod,
   ApiParam,
   EntryKind,
   EnumInfo,
   ApiShaderType,
 } from "./types.js";
+import { forceRename, functionRename, propertyRename, signalRename } from "./renames.js";
 
 const DATA_URL = new URL("../../data/godot-api.json.gz", import.meta.url);
 
@@ -20,6 +23,8 @@ export interface Rename {
   kind: "class" | "function" | "property" | "signal" | "constant" | "type" | "shader name";
   from: string;
   to: string;
+  /** What else changed with the name (a force call's arguments and lifetime in 2D). */
+  note?: string;
 }
 
 export interface LookupResult {
@@ -155,13 +160,27 @@ export class GodotApi {
     const chain = this.ancestors(className);
     for (const cls of chain) {
       const found = this.ownMembers(cls, name).filter((e) => e.kind !== "theme_item");
-      if (found.length) return found;
+      if (found.length) return found.map((e) => this.withOverriddenDoc(e));
     }
     for (const cls of chain) {
       const found = this.ownMembers(cls, name);
       if (found.length) return found;
     }
     return [];
+  }
+
+  /**
+   * A property a class overrides (Label.mouse_filter, with its own default) has no description of its own in Godot's
+   * reference: it gets the one of the class it overrides, keeping its own default.
+   */
+  private withOverriddenDoc(entry: ApiEntry): ApiEntry {
+    const item = entry.item as ApiMember;
+    if (entry.kind !== "property" || !item.overrides || item.description) return entry;
+    const base = this.ancestors(item.overrides)
+      .flatMap((c) => this.ownMembers(c, item.name))
+      .find((e) => e.kind === "property" && (e.item as ApiMember).description)?.item as ApiMember | undefined;
+    if (!base) return entry;
+    return { ...entry, item: { ...item, description: base.description, ...(base.keywords && !item.keywords ? { keywords: base.keywords } : {}) } };
   }
 
   hasMethod(className: string, name: string): boolean {
@@ -202,6 +221,8 @@ export class GodotApi {
       const memberName = query.slice(dot + 1);
       const cls = this.getClass(className);
       if (!cls) {
+        const global = this.globalEnumLookup(query);
+        if (global) return { ...result, ...global };
         result.renamed = this.renamedClass(className);
         result.suggestions = this.closeClassNames(className);
         return result;
@@ -224,8 +245,14 @@ export class GodotApi {
           }
         }
       }
+      // Variant.Type.TYPE_INT: Variant is a class, and its Type enum is @GlobalScope's.
+      const global = result.entries.length === 0 && !enumSuggestions && !GLOBAL_SCOPES.includes(cls.name) ? this.globalEnumLookup(query) : undefined;
+      if (global) {
+        result.entries = global.entries;
+        if (!global.entries.length) enumSuggestions = global.suggestions;
+      }
       if (result.entries.length === 0) {
-        result.renamed = this.renamedMember(memberName);
+        result.renamed = this.renamedMember(memberName, cls.name);
         result.suggestions = enumSuggestions ?? this.closeMemberNames(cls.name, memberName);
       }
       return result;
@@ -265,6 +292,23 @@ export class GodotApi {
       result.suggestions = closest(query, [...this.classes.keys()]);
     }
     return result;
+  }
+
+  /**
+   * A global enum or one of its values, written without the scope as GDScript does: `Key.KEY_A`, `Error.OK`,
+   * `Variant.Type`. When the enum is there and the value is not, no entries and the enum's values as suggestions.
+   */
+  private globalEnumLookup(query: string): Pick<LookupResult, "entries" | "suggestions"> | undefined {
+    const head = query.slice(0, query.lastIndexOf("."));
+    for (const scope of GLOBAL_SCOPES) {
+      const scopeClass = this.classes.get(scope);
+      if (!scopeClass) continue;
+      const found = this.lookup(`${scope}.${query}`);
+      const entries = found.entries.filter((e) => e.kind === "enum" || (e.kind === "constant" && (e.item as ApiConstant).enum !== undefined));
+      if (entries.length) return { entries, suggestions: [] };
+      if (this.ownMembers(scopeClass, head).some((e) => e.kind === "enum")) return { entries: [], suggestions: found.suggestions };
+    }
+    return undefined;
   }
 
   /** The shader types Godot 4.7 has (spatial, canvas_item, particles, sky, fog, texture_blit). */
@@ -328,18 +372,33 @@ export class GodotApi {
     return undefined;
   }
 
-  renamedMember(name: string): Rename | undefined {
+  /**
+   * A Godot 3 member name and its Godot 4 name, from Godot's table with the fixes of renames.ts (rect_rotation, tangent,
+   * tab_close). A force call (add_force) is renamed by the dimension of `className` when it is given (forceRename).
+   */
+  renamedMember(name: string, className?: string): Rename | undefined {
+    const force = forceRename(name, this.physicsDimension(className));
+    if (force) return { kind: "function", from: name, to: force.to, ...(force.note ? { note: force.note } : {}) };
     const r = this.data.renames;
-    const table: [Rename["kind"], Record<string, string> | undefined][] = [
-      ["function", r.functions],
-      ["property", r.properties],
-      ["signal", r.signals],
-      ["constant", r.constants],
+    const table: [Rename["kind"], string | undefined][] = [
+      ["function", functionRename(r, name)],
+      ["property", propertyRename(r, name)],
+      ["signal", signalRename(r, name)],
+      ["constant", ownRename(r.constants, name)],
     ];
-    for (const [kind, map] of table) {
-      const to = ownRename(map, name);
-      if (to) return { kind, from: name, to };
-    }
+    for (const [kind, to] of table) if (to) return { kind, from: name, to };
+    return undefined;
+  }
+
+  /** 2 or 3 for a class (Godot 4 or Godot 3 name) that is a 2D or a 3D physics body, body state or server. */
+  physicsDimension(className: string | undefined): 2 | 3 | undefined {
+    if (!className) return undefined;
+    const r = this.data.renames;
+    const name = r.classes && Object.hasOwn(r.classes, className) ? r.classes[className]! : className;
+    if (/^PhysicsServer2D(?:Manager|Extension)?$/.test(name)) return 2;
+    if (/^PhysicsServer3D(?:Manager|Extension)?$/.test(name)) return 3;
+    if (this.inheritsFrom(name, "CollisionObject2D") || this.inheritsFrom(name, "PhysicsDirectBodyState2D")) return 2;
+    if (this.inheritsFrom(name, "CollisionObject3D") || this.inheritsFrom(name, "PhysicsDirectBodyState3D")) return 3;
     return undefined;
   }
 

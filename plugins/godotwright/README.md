@@ -12,15 +12,22 @@ In Claude Code:
 /plugin install godotwright --marketplace laaielichter/Godotwright
 ```
 
+On Claude Code older than 2.1.275, add the marketplace first:
+
+```text
+/plugin marketplace add laaielichter/Godotwright
+/plugin install godotwright@godotwright
+```
+
 ## What you get
 
 - **The MCP server** with all its tools (`godot_doctor`, `godot_scan`, `godot_api`, `godot_review`, `godot_fix`,
-  `godot_check`, `godot_play`, `godot_session`, `godot_game`, `godot_perf`, `godot_scene_edit`, `godot_merge`, `godot_bisect`, `godot_format`, `godot_model_build`, `godot_lessons` and more: 53 in all). See the [full list](https://github.com/laaielichter/Godotwright#the-53-tools).
+  `godot_check`, `godot_play`, `godot_session`, `godot_game`, `godot_perf`, `godot_scene_edit`, `godot_merge`, `godot_bisect`, `godot_format`, `godot_uid`, `godot_logs`, `godot_model_build`, `godot_lessons` and more: 55 in all). See the [full list](https://github.com/laaielichter/Godotwright#the-55-tools).
 - **Hooks that put Godotwright in Claude's loop,** so it does not have to remember a tool:
   - before Claude writes or edits a file (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) inside a path a
     `godotwright.json` `"protect"` list or the "Protected paths" setting keeps byte-identical, the edit is denied with
     the reason. Bash commands are not parsed, so a `cp` or `sed -i` into such a folder is not stopped;
-  - after every edit of a `.gd`, `.tscn`, `.tres`, `.gdshader` or `project.godot` file, that file is reviewed and its
+  - after every edit of a `.gd`, `.tscn`, `.tres`, `.gdshader`, `.gdshaderinc` or `project.godot` file, that file is reviewed and its
     errors go straight back to Claude (warnings as a note);
   - when a command prints Godot errors (`SCRIPT ERROR`, `Parse Error`, ...), the lessons from real projects that
     explain them are added;
@@ -34,7 +41,8 @@ In Claude Code:
 - **Skills Claude uses on its own** when the work calls for them:
   - `godot`: the workflow for any Godot work (map, look up, review before and after each edit, check with Godot);
   - `debug`: from a Godot error or wrong behaviour to the cause, the fix and the proof;
-  - `perf`: stutter, load times, fps and memory, measured before and after;
+  - `perf`: stutter, load times, fps and memory, measured before and after (rendering cost and open worlds go to the
+    optional Godotwright Game Optimizer server when it is connected);
   - `vehicles`: helicopters, aircraft, cars, trains, ships, moving platforms and decks;
   - `world`: terrain, streaming, levels of detail, road, rail and water networks;
   - `model`: 3D models built, viewed and linted against what the thing really is;

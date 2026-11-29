@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync,
+  chmodSync, closeSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -8,9 +8,9 @@ import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { checkProject, cleanup, runOutput, unexplainedExit } from "../src/check/check.js";
 import { checkerSource } from "../src/check/checker-script.js";
 import * as godotRunner from "../src/check/godot.js";
-import { findGodot, GodotNotFoundError, runGodot } from "../src/check/godot.js";
+import { findGodot, GodotNotFoundError, runGodot, runProcess } from "../src/check/godot.js";
 import { CancelledError, withRun } from "../src/check/progress.js";
-import { alive, trackProcess, waitForExit, within, type FakeProcess } from "./fake-godot.js";
+import { alive, trackProcess, waitForExit, waitForFakeProcesses, within, type FakeProcess } from "./fake-godot.js";
 import { FIXTURES, runCli } from "./helpers.js";
 
 /** Temp folders this file creates; removed once the tests are done. */
@@ -35,26 +35,73 @@ function fakeGodot(behavior: {
   runLog?: string;
   runOut?: string;
   holdPipes?: boolean;
-  importAttempts?: { log?: string; exit?: number | NodeJS.Signals; hang?: boolean }[];
+  importAttempts?: {
+    log?: string;
+    exit?: number | NodeJS.Signals;
+    wait?: "hang" | "timeout-crash" | "cancel";
+    holdPipes?: boolean;
+  }[];
+  userLog?: string;
   runExit?: number | NodeJS.Signals;
   verboseOut?: string;
 }): string {
   const dir = tempDir("fake-godot-");
   const bin = join(dir, "godot");
+  writeFileSync(join(dir, "shutdown-helper.cjs"), String.raw`
+const fs = require("node:fs");
+const path = require("node:path");
+const [dir, logFile, parentPid] = process.argv.slice(2);
+process.once("SIGTERM", () => {
+  // The direct process and its output pipes can close before this helper finishes shutting down.
+  process.kill(Number(parentPid), "SIGTERM");
+  setTimeout(() => {
+    const receipt = path.join(dir, "shutdown.log");
+    try {
+      fs.appendFileSync(logFile, "helper finished shutting down\n");
+      fs.writeFileSync(receipt, fs.readFileSync(logFile));
+    } catch (err) {
+      fs.writeFileSync(receipt, String(err.code));
+    }
+    process.exit(0);
+  }, 350);
+});
+fs.writeFileSync(path.join(dir, "child.pid"), String(process.pid));
+setTimeout(() => process.exit(0), 20000);
+`);
   const script = `const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
 const b = ${JSON.stringify(behavior)};
-const calls = ${JSON.stringify(join(dir, "calls.log"))};
+const dir = ${JSON.stringify(dir)};
+const calls = path.join(dir, "calls.log");
 fs.appendFileSync(calls, JSON.stringify(args) + "\\n");
 if (args.includes("--version")) { console.log(b.version ?? "4.7.2.stable.official.fake"); process.exit(0); }
+const logAt = args.indexOf("--log-file");
+const logFile = logAt >= 0 ? args[logAt + 1] : b.userLog;
+if (logFile) fs.writeFileSync(logFile, "Godotwright ran this step\\n");
 function exitWith(code) { if (typeof code === "string") process.kill(process.pid, code); else process.exit(code); }
 if (args.includes("--import")) {
-  const number = fs.readFileSync(calls, "utf8").trimEnd().split("\\n").filter((line) => JSON.parse(line).includes("--import")).length;
-  const { log = "", exit = 0, hang = false } = b.importAttempts?.[number - 1] ?? {};
+  const imports = fs.readFileSync(calls, "utf8").trimEnd().split("\\n").map((line) => JSON.parse(line)).filter((args) => args.includes("--import"));
+  const { log = "", exit = 0, wait, holdPipes } = b.importAttempts?.[imports.length - 1] ?? {};
+  if (imports.length === 2) {
+    const first = imports[0];
+    const at = first.indexOf("--log-file");
+    fs.writeFileSync(path.join(dir, "first-log-dir"), at >= 0 && !fs.existsSync(path.dirname(first[at + 1])) ? "removed" : "present");
+  }
   fs.writeSync(1, "Godot Engine v4.7.2.stable.official.fake - https://godotengine.org\\n");
   fs.writeSync(2, log);
-  if (hang) setInterval(() => {}, 1000);
+  if (holdPipes || wait === "timeout-crash" || wait === "cancel") {
+    const helperArgs = wait === "cancel"
+      ? [path.join(dir, "shutdown-helper.cjs"), dir, logFile, String(process.pid)]
+      : ["-e", "setTimeout(() => {}, 20000)"];
+    const helper = require("node:child_process").spawn(process.execPath, helperArgs, {
+      stdio: holdPipes ? "inherit" : "ignore",
+    });
+    if (wait !== "cancel") fs.writeFileSync(path.join(dir, "child.pid"), String(helper.pid));
+    fs.writeFileSync(path.join(dir, "godot.pid"), String(process.pid));
+    if (wait === "timeout-crash") helper.once("exit", () => exitWith("SIGSEGV"));
+  }
+  if (wait) setInterval(() => {}, 1000);
   else exitWith(exit);
   return;
 }
@@ -75,7 +122,7 @@ if (scriptAt >= 0 && b.holdPipes) {
   return;
 }
 if (args.includes("--quit-after") && args.includes("--verbose")) { process.stdout.write(b.verboseOut ?? ""); process.stderr.write(b.runLog ?? ""); process.exit(0); }
-if (args.includes("--quit-after")) { process.stdout.write(b.runOut ?? ""); process.stderr.write(b.runLog ?? ""); exitWith(b.runExit ?? 0); }
+if (args.includes("--quit-after")) { fs.writeSync(1, b.runOut ?? ""); fs.writeSync(2, b.runLog ?? ""); exitWith(b.runExit ?? 0); }
 process.exit(0);
 `;
   writeFileSync(`${bin}.cjs`, script);
@@ -252,16 +299,42 @@ describe.skipIf(process.platform === "win32")("retrying Godot import", () => {
 
   it("retries an abort with a parsed error and reports one successful import", async () => {
     const root = copyFixture("demo");
-    const godot = fakeGodot({ importAttempts: [{ log: firstError, exit: "SIGABRT" }, { log: "second import succeeded\n" }] });
+    const user = tempDir("editor-user-");
+    const userLog = join(user, "logs", "godot.log");
+    const editorLog = Buffer.from([
+      "Godot Engine v4.7.2.stable.official.fake - https://godotengine.org",
+      "SCRIPT ERROR: Existing editor error",
+      "   at: _ready (res://scripts/main.gd:7)",
+      "",
+      "The game continued.",
+      "",
+    ].join("\r\n"));
+    mkdirSync(dirname(userLog));
+    writeFileSync(userLog, editorLog);
+    const godot = fakeGodot({
+      userLog,
+      importAttempts: [{ log: firstError, exit: "SIGABRT" }, { log: "second import succeeded\n" }],
+    });
     const run = vi.spyOn(godotRunner, "runGodot");
     try {
       const result = await checkProject(root, { godot, timeoutMs: 5000, keepLogs: true });
       expect(result.diagnostics).toEqual([]);
       const importArgs = ["--headless", "--path", root, "--import"];
-      expect(godotCalls(godot)).toEqual([
-        ["--headless", "--version"], importArgs, importArgs,
-        ["--headless", "--path", root, "--script", "res://.godot/godotwright/check/check.gd"],
+      const tempLog = expect.stringMatching(/godotwright-log-[^/]+\/godot\.log$/);
+      const calls = godotCalls(godot);
+      expect(calls).toEqual([
+        ["--headless", "--version"], [...importArgs, "--log-file", tempLog], [...importArgs, "--log-file", tempLog],
+        ["--headless", "--path", root, "--script", "res://.godot/godotwright/check/check.gd", "--log-file", tempLog],
       ]);
+      const logPaths = calls.slice(1).map((args) => args.at(-1)!);
+      expect(new Set(logPaths).size).toBe(3);
+      expect(readFileSync(join(dirname(godot), "first-log-dir"), "utf8")).toBe("removed");
+      for (const log of logPaths) expect(existsSync(dirname(log))).toBe(false);
+      expect(readFileSync(userLog)).toEqual(editorLog);
+      const editor = await runCli(["logs", root, "--user-dir", user]);
+      expect(editor.exitCode).toBe(1);
+      expect(editor.output).toContain("Existing editor error");
+      expect(editor.output).not.toContain("first import failed");
       expect(run.mock.calls.filter(([, args]) => args.includes("--import"))).toEqual([
         [godot, importArgs, { cwd: root, timeoutMs: 5000 }], [godot, importArgs, { cwd: root, timeoutMs: 5000 }],
       ]);
@@ -283,7 +356,7 @@ describe.skipIf(process.platform === "win32")("retrying Godot import", () => {
   it("reports the second crash with its own output and stops after two imports", async () => {
     const godot = fakeGodot({ importAttempts: [
       { exit: "SIGSEGV", log: "first crash tail\n" },
-      { exit: "SIGABRT", log: "second crash tail\n" },
+      { exit: "SIGABRT", log: "second crash tail\n========\nhandle_crash: Program crashed with signal 11\n[1] address\n" },
     ] });
     const result = await checkProject(copyFixture("demo"), { godot });
     expect(godotCalls(godot).filter((args) => args.includes("--import"))).toHaveLength(2);
@@ -291,7 +364,7 @@ describe.skipIf(process.platform === "win32")("retrying Godot import", () => {
     expect(result.steps[0]).toMatchObject({ exitCode: null, timedOut: false });
     expect(result.logs).toBeUndefined();
     expect(result.diagnostics).toEqual([
-      { severity: "error", message: "import was killed by SIGABRT; last output: second crash tail", source: "import" },
+      { severity: "error", message: "import was killed by SIGABRT: Godot crashed (signal 11); last output before the crash: second crash tail", source: "import" },
     ]);
   });
 
@@ -304,10 +377,38 @@ describe.skipIf(process.platform === "win32")("retrying Godot import", () => {
     expect(result.diagnostics).toEqual([{ severity: "error", message: "final import failed", source: "import" }]);
   });
 
-  it.each([1, 2])("reports a timeout on import attempt %d", async (attempt) => {
-    const godot = fakeGodot({ importAttempts: attempt === 1 ? [{ hang: true }] : [{ exit: "SIGABRT", log: firstError }, { hang: true }] });
+  it("keeps the first crash and skips the retry if a helper still holds the output at the deadline", async () => {
+    const godot = fakeGodot({ importAttempts: [{ exit: "SIGABRT", log: "first crash with open pipes\n", holdPipes: true }] });
+    let helper: FakeProcess | undefined;
+    try {
+      const result = await checkProject(copyFixture("demo"), { godot, timeoutMs: 2000, keepLogs: true });
+      helper = trackProcess(Number(readFileSync(join(dirname(godot), "child.pid"), "utf8")));
+      expect(helper && alive(helper)).toBe(true);
+      expect(godotCalls(godot).filter((args) => args.includes("--import"))).toHaveLength(1);
+      expect(result.steps[0]).toMatchObject({ name: "import", exitCode: null, timedOut: false });
+      expect(result.diagnostics).toEqual([
+        { severity: "error", message: "import was killed by SIGABRT; last output: first crash with open pipes", source: "import" },
+      ]);
+      expect(Object.keys(result.logs!)).toEqual(["import", "check"]);
+      expect(result.logs!.import).toContain("first crash with open pipes");
+    } finally {
+      if (helper && alive(helper)) process.kill(helper.pid, "SIGTERM");
+      if (helper) await waitForExit([helper]);
+    }
+  });
+
+  it.each(["timeout-crash", "hang"] as const)("does not retry after %s reaches the deadline", async (wait) => {
+    const godot = fakeGodot({ importAttempts: wait === "timeout-crash" ? [{ wait }] : [{ exit: "SIGABRT", log: firstError }, { wait }] });
+    const run = vi.spyOn(godotRunner, "runGodot");
+    onTestFinished(() => { run.mockRestore(); });
     const result = await checkProject(copyFixture("demo"), { godot, timeoutMs: 2000 });
-    expect(godotCalls(godot).filter((args) => args.includes("--import"))).toHaveLength(attempt);
+    const attempts = godotCalls(godot).filter((args) => args.includes("--import"));
+    expect(attempts).toHaveLength(wait === "timeout-crash" ? 1 : 2);
+    if (wait === "timeout-crash") {
+      const index = run.mock.calls.findIndex(([, args]) => args.includes("--import"));
+      expect(await run.mock.results[index]!.value).toMatchObject({ code: null, signal: "SIGSEGV", timedOut: true });
+    }
+    for (const args of attempts) expect(existsSync(dirname(args.at(-1)!))).toBe(false);
     expect(result.steps.map((step) => step.name)).toEqual(["import", "check"]);
     expect(result.steps[0]).toMatchObject({ exitCode: null, timedOut: true });
     expect(result.diagnostics).toEqual([{ severity: "error", message: "import timed out after 2s", source: "import" }]);
@@ -318,15 +419,63 @@ describe.skipIf(process.platform === "win32")("retrying Godot import", () => {
     const root = copyFixture("demo");
     const controller = new AbortController();
     const progress: string[] = [];
+    const temp = tempDir("retry-tmp-");
+    vi.stubEnv("TMPDIR", temp);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     await expect(withRun({
       signal: controller.signal,
       onProgress: (message) => {
         progress.push(message);
-        if (progress.length === 2) controller.abort();
+        if (progress.length === 2) {
+          expect(readdirSync(temp)).toHaveLength(1);
+          controller.abort();
+        }
       },
     }, () => checkProject(root, { godot }))).rejects.toBeInstanceOf(CancelledError);
     expect(progress).toEqual(["import: started", "import: started"]);
-    expect(godotCalls(godot)).toEqual([["--headless", "--version"], ["--headless", "--path", root, "--import"]]);
+    expect(godotCalls(godot)).toEqual([
+      ["--headless", "--version"],
+      ["--headless", "--path", root, "--import", "--log-file", expect.stringContaining(temp)],
+    ]);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("waits for the running retry's helper to finish writing before cancellation removes its log", { timeout: 25_000 }, async () => {
+    const godot = fakeGodot({ importAttempts: [{ exit: "SIGSEGV" }, { wait: "cancel" }] });
+    const root = copyFixture("demo");
+    const controller = new AbortController();
+    const processes: FakeProcess[] = [];
+    const check = withRun({ signal: controller.signal }, () => checkProject(root, { godot, timeoutMs: 12_000 }));
+    const cancelled = expect(check).rejects.toBeInstanceOf(CancelledError);
+    try {
+      try {
+        await waitForFakeProcesses({ bin: godot, dir: dirname(godot) }, processes);
+      } finally {
+        controller.abort();
+        await cancelled;
+      }
+      const receipt = join(dirname(godot), "shutdown.log");
+      const writtenAtCancellation = existsSync(receipt) ? readFileSync(receipt, "utf8") : undefined;
+      const aliveAtCancellation = processes.some(alive);
+      // Let the helper record ENOENT in the regression case, then check what was true when cancellation settled.
+      await waitForExit(processes);
+      const expectedLog = "Godotwright ran this step\nhelper finished shutting down\n";
+      expect(readFileSync(receipt, "utf8")).toBe(expectedLog);
+      expect(writtenAtCancellation).toBe(expectedLog);
+      expect(aliveAtCancellation).toBe(false);
+    } finally {
+      for (const child of processes) {
+        if (alive(child)) process.kill(child.pid, "SIGKILL");
+      }
+      await waitForExit(processes, 5000);
+    }
+    const calls = godotCalls(godot);
+    expect(calls).toEqual([
+      ["--headless", "--version"],
+      ...Array.from({ length: 2 }, () => ["--headless", "--path", root, "--import", "--log-file", expect.any(String)]),
+    ]);
+    for (const args of calls.slice(1)) expect(existsSync(dirname(args.at(-1)!))).toBe(false);
+    expect(existsSync(join(root, ".godot", "godotwright", "check"))).toBe(false);
   });
 
   it("propagates a spawn failure without retrying or starting the checker", async () => {
@@ -358,6 +507,16 @@ describe.skipIf(process.platform === "win32")("retrying Godot import", () => {
     expect(result.steps.map((step) => step.name)).toEqual(["import", "check"]);
     expect(result.diagnostics).toEqual([
       { severity: "error", message: "checker did not finish (exit code null); last output: checker crash tail", source: "check" },
+    ]);
+  });
+
+  it("does not retry a scene run that crashes", async () => {
+    const godot = fakeGodot({ runExit: "SIGSEGV", runLog: "scene crash tail\n" });
+    const result = await checkProject(copyFixture("demo"), { godot, runFrames: 10 });
+    expect(godotCalls(godot).filter((args) => args.includes("--quit-after"))).toHaveLength(1);
+    expect(result.steps.map((step) => step.name)).toEqual(["import", "check", "run"]);
+    expect(result.diagnostics).toEqual([
+      { severity: "error", message: "run was killed by SIGSEGV; last output: scene crash tail", source: "run" },
     ]);
   });
 });
@@ -447,7 +606,7 @@ function trackWrapperSleep(pid: number, wrapperPid: number): FakeProcess | undef
   }
 }
 
-describe("runGodot on a timeout", () => {
+describe("runProcess (under runGodot) on a timeout", () => {
   it.skipIf(process.platform !== "linux")("stops what a wrapper such as xvfb-run started, and lets the wrapper clean up", async () => {
     const dir = tempDir("gw-kill-");
     const marker = join(dir, "marker");
@@ -562,7 +721,7 @@ exit 0
 
   it.skipIf(process.platform === "win32")("still kills a process that started nothing at once", async () => {
     const started = Date.now();
-    const result = await runGodot("sleep", ["60"], { timeoutMs: 300 });
+    const result = await runProcess("sleep", ["60"], { timeoutMs: 300 });
     expect(result.timedOut).toBe(true);
     expect(Date.now() - started).toBeLessThan(2000);
   });
@@ -598,7 +757,8 @@ describe("running a scene and reading its output", () => {
     const result = await checkProject(root, { godot, scene: "scenes/Main.tscn" });
     const calls = godotCalls(godot);
     const run = calls.find((c) => c.includes("--quit-after"))!;
-    expect(run.slice(run.indexOf("--quit-after"))).toEqual(["--quit-after", "120", "res://scenes/Main.tscn"]);
+    // Godot's log goes to a temp file, never to the project's user://logs (see "Godot's own log of a run").
+    expect(run.slice(run.indexOf("--quit-after"))).toEqual(["--quit-after", "120", "res://scenes/Main.tscn", "--log-file", expect.stringMatching(/godotwright-log-.*godot\.log$/)]);
     expect(result.output).toContain("score 3");
     expect(result.output).toContain("(first 51 lines left out)");
     expect(result.output).not.toContain("Godot Engine v");

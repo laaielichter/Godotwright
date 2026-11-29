@@ -29,6 +29,7 @@ export const TOOLSETS = {
     "godot_lesson_add",
     "godot_dream",
     "godot_format",
+    "godot_uid",
     "godot_tilemap",
     "godot_animation",
     "godot_new",
@@ -38,7 +39,7 @@ export const TOOLSETS = {
   // The whole change, read from the files: what changed by meaning, what it reaches, and the physics layers.
   verify: ["godot_diff", "godot_impact", "godot_merge", "godot_bisect", "godot_collisions", "godot_metrics"],
   run: ["godot_test", "godot_play", "godot_scenario", "godot_perf", "godot_leaks", "godot_screenshot"],
-  game: ["godot_session", "godot_game", "godot_editor"],
+  game: ["godot_session", "godot_game", "godot_editor", "godot_logs"],
   export: ["godot_export", "godot_export_run", "godot_deps"],
   model: [
     "godot_model_brief",
@@ -84,7 +85,7 @@ export function enabledTools(list?: string | readonly string[]): Set<string> {
 /** Tools a read-only server leaves out: they always change project files. */
 export const WRITE_ONLY_TOOLS: readonly string[] = ["godot_undo", "godot_model_build", "godot_export_run"];
 
-const DRY_RUN_TOOLS = new Set(["godot_format", "godot_tilemap", "godot_animation", "godot_preset", "godot_translations", "godot_merge", "godot_fix", "godot_rename", "godot_scene_edit", "godot_project_edit", "godot_resource_edit", "godot_migrate"]);
+const DRY_RUN_TOOLS = new Set(["godot_format", "godot_uid", "godot_tilemap", "godot_animation", "godot_preset", "godot_translations", "godot_merge", "godot_fix", "godot_rename", "godot_scene_edit", "godot_project_edit", "godot_resource_edit", "godot_migrate"]);
 
 /**
  * Why a read-only server refuses this call, or undefined when it may run. Edit tools still show their dry run;
@@ -101,8 +102,9 @@ export function readOnlyRefusal(tool: string, args: Record<string, unknown>): st
   if (tool === "godot_scenario" && args["op"] === "save") return no("op save");
   if (tool === "godot_dream" && args["apply"] !== undefined) return no("with apply") + " Leave apply out to see the proposals.";
   if (tool === "godot_game" && ["set", "call", "eval"].includes(String(args["op"]))) return no(`op ${String(args["op"])}`);
-  if (tool === "godot_screenshot" && (args["model"] !== undefined || args["baseline"] !== undefined))
-    return no("with model or baseline (it writes the picture into the project)");
+  // update_baseline alone writes the "auto" baseline (.godotwright/baselines/) into the project too.
+  if (tool === "godot_screenshot" && (args["model"] !== undefined || args["baseline"] !== undefined || args["update_baseline"] === true))
+    return no("with model, baseline or update_baseline (it writes the picture into the project)");
   return undefined;
 }
 

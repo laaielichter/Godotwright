@@ -249,7 +249,8 @@ describe("migrate a script", () => {
     const source = "extends RigidBody\n\nfunc _ready():\n\tmode = MODE_RIGID\n\tmode = MODE_STATIC # stop\n\tself.mode = RigidBody.MODE_KINEMATIC\n\tmode = MODE_CHARACTER\n\tset_mode(MODE_STATIC)\n\tif mode == MODE_STATIC:\n\t\tpass\n";
     const m = migrateScript(source, api);
     expect(m.code).toBe("extends RigidBody3D\n\nfunc _ready():\n\tfreeze = false\n\tfreeze_mode = FREEZE_MODE_STATIC # stop\n\tfreeze = true\n\tself.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC\n\tself.freeze = true\n\tmode = MODE_CHARACTER\n\tset_mode(MODE_STATIC)\n\tif mode == MODE_STATIC:\n\t\tpass\n");
-    expect(m.left.map((l) => l.line)).toEqual([7, 8, 9]);
+    // Lines of the migrated code: the two `freeze = true` lines push the TO DOs down.
+    expect(m.left.map((l) => l.line)).toEqual([9, 10, 11]);
     expect(m.left[0]?.message).toContain("RigidBody.mode is gone in Godot 4: use freeze = true with freeze_mode = FREEZE_MODE_STATIC");
     expect(m.code).not.toMatch(/(?<!freeze_)mode\b.*FREEZE_MODE_|set_mode\(FREEZE/);
     const twice = migrateScript(m.code, api);

@@ -84,9 +84,10 @@ import { compareGodot, formatCompare } from "../check/compare.js";
 import { GodotNotFoundError } from "../check/godot.js";
 import { formatDiagnostic } from "../check/log.js";
 import { findProjectRoot, listProjectFiles } from "../project/files.js";
-import { formatFinding } from "../review/format.js";
-import type { ReviewReport } from "../review/review.js";
-import { CATEGORIES, RULES } from "../review/rules.js";
+import { formatControls, formatFinding } from "../review/format.js";
+import { checkView, countsInAll, filesOnly, inView, narrowsKinds, showsInfos, viewLabel, SEVERITIES, type FindingView } from "../review/control.js";
+import { reviewScope, type ReviewReport } from "../review/review.js";
+import { CATEGORIES, RULES, type Category, type Severity } from "../review/rules.js";
 import { formatProjectMap, plural, type Detail } from "../scan/format.js";
 import { ProjectNotFoundError, scanProject } from "../scan/scan.js";
 import {
@@ -100,6 +101,7 @@ import { PlayError, formatPlay, playScene } from "../play/play.js";
 import { formatLeaks, leakScene } from "../perf/leaks.js";
 import { formatPerf, perfScene } from "../perf/perf.js";
 import { formatGame, formatStart } from "../session/format.js";
+import { formatGameLog, logProblem, waitGameLog } from "../logs/logs.js";
 import { checkExport, formatExportCheck } from "../export/export.js";
 import { patchExport } from "../export/patch.js";
 import { formatExportRun, inspectPack, runExport, smokePack } from "../export/run.js";
@@ -113,6 +115,7 @@ import { bisectProject, formatBisect } from "../bisect/bisect.js";
 import { diffProject, formatDiff } from "../diff/diff.js";
 import { formatMergeReport, mergeProject } from "../merge/project.js";
 import { formatFormatReport, formatProjectAll } from "../format/project.js";
+import { formatUidSync, syncUids } from "../uid/sync.js";
 import { addonState, editorCall, EditorBridgeError, EditorInstallError, EDITOR_OP_NAMES, formatAddonState, formatEditorOps, formatEditorResult, formatInstall, formatUninstall, installAddon, uninstallAddon } from "../editor/index.js";
 import { AnimationError, editAnimation, formatAnimationPlan, formatAnimationReport, readAnimations, type AnimationEditArgs } from "../animation/animation.js";
 import { complexityReport, formatComplexity } from "../metrics/complexity.js";
@@ -394,41 +397,46 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "AAA review",
       description:
-        "Static AAA review of the project, no Godot needed: API correctness (Godot 3 code, unknown classes, members and signals, wrong argument counts, missing input actions), performance, code quality and structure. Returns a 0-100 score per category, then one line per finding, `res://file.gd:12: error [rule] message`, and the same as JSON (structuredContent); `detail` full adds each fix. `files` lists only findings in files you changed. `code` + `file` reviews GDScript before you write it. `only_new: true` while fixing: new findings in full, ones you saw as one short line, and how many are fixed. An older 4.x project also gets what changes on the way to 4.7; `from`/`target` set that range. It never changes your code (it keeps the last review in .godot/godotwright/ for only_new and counts rule hits in the local learning file). For errors only the engine finds, run godot_check; godot_checklist lists every rule.",
+        "Static AAA review, no Godot needed: API correctness (Godot 3 code, unknown classes, members and signals, argument counts, input actions), performance, code quality, structure. A 0-100 score per category, then one line per finding (`res://file.gd:12: error [rule] message`); `detail` full adds fixes. `files`, `rules`, `categories`, `severities` narrow the list, not the scores. `code` + `file`: review unsaved GDScript. `only_new` in a fix loop: new findings in full, seen ones short, the number fixed. Older 4.x projects also get the changes up to 4.7 (`from`/`target`). Never changes code (keeps the last review in .godot/godotwright/, counts rule hits locally). Keep a finding on purpose: `# godotwright-ignore: rule-id` on its line or the one above, or godotwright.json review.rules {id: off|error|warning|info}; counted in `ignored`. Engine-only errors: godot_check; all rules: godot_checklist.",
       inputSchema: {
         path: pathParam,
         files: z
           .array(z.string())
           .optional()
-          .describe("only show findings in these res:// files"),
+          .describe("res:// files"),
+        rules: z.array(z.string()).optional().describe("e.g. api/infer-variant"),
+        categories: z.array(z.enum(CATEGORIES as [Category, ...Category[]])).optional(),
+        severities: z.array(z.enum(SEVERITIES as [Severity, ...Severity[]])).optional(),
         code: z
           .string()
           .optional()
-          .describe("unsaved GDScript to review in place of the file on disk"),
+          .describe("unsaved GDScript for `file`"),
         file: z
           .string()
           .optional()
-          .describe("res:// path the code belongs to (required with code)"),
+          .describe("res:// path of `code` (required with it)"),
         only_new: z
           .boolean()
           .optional()
-          .describe(
-            "show only what changed since the last review of this project (saves tokens in a fix loop)",
-          ),
+          .describe("only what changed since the last review"),
         target: z
           .string()
           .optional()
-          .describe('Godot release the project moves to, "4.1" to "4.7" (default 4.7)'),
+          .describe("release it moves to, 4.1 to 4.7 (default 4.7)"),
         from: z
           .string()
           .optional()
-          .describe("release it comes from (default: the version saved in project.godot)"),
+          .describe("release it comes from (default: as saved)"),
+        include_addons: z
+          .boolean()
+          .optional()
+          .describe("also review res://addons/ (always for files there)"),
         detail: detailParam,
       },
       outputSchema: ReviewOutput,
       annotations: writesLearning,
     },
-    async ({ path, files, code, file, only_new, target: targetVersion, from, detail }) =>
+    async ({ path, files, rules, categories, severities, code, file, only_new, target: targetVersion, from, include_addons, detail }) =>
       guard(() => {
         if (code !== undefined && !file)
           return failure("Pass `file` (a res:// path) together with `code`.");
@@ -436,40 +444,54 @@ export function createServer(options: ServerOptions = {}): McpServer {
         const overrides =
           code !== undefined && target ? { [target]: code } : undefined;
         const dir = where(path);
+        const focus = [...(files ?? []), ...(target ? [target] : [])].map(
+          resPath,
+        );
+        // Rules, categories and severities narrow what is shown, like files; a rule id that does not exist is an error.
+        const view: FindingView = { files: focus, rules: rules ?? [], categories: categories ?? [], severities: severities ?? [] };
+        checkView(view);
+        // Addons are left out of a project review, but a file named there is reviewed (only that one): "no errors" for
+        // a file that was never looked at is a false all-clear.
+        const scope = { includeAddons: include_addons === true, alsoInScope: focus.filter(inAddons) };
         const report = reviewLearning(dir, {
           base: options.base,
           baseFiles: options.baseFiles,
           overrides,
+          ...scope,
           ...(targetVersion ? { target: targetVersion } : {}),
           ...(from ? { from } : {}),
         });
-        const focus = [...(files ?? []), ...(target ? [target] : [])].map(
-          resPath,
-        );
         const missing = focus.length
           ? unknownFiles(dir, focus, overrides ?? {})
           : [];
         // Unsaved code is a what-if: it does not become the memory the next delta compares with.
         const delta = reviewDelta(dir, report, {
           remember: code === undefined,
+          reviewed: reviewScope(scope),
         });
+        // Infos are left out of brief output, unless a rule or the severity info was asked for by name.
+        const noInfos = !profile.infos && (detail ?? profile.detail) === "brief" && !showsInfos(view);
+        const shown = inView(view);
         const body = only_new
           ? `AAA review: ${report.project} (Godot ${report.godot}) overall ${report.overall}/100${upgradeNote(report)}\n${report.categories.map((c) => `${c.category} ${c.score}`).join(", ")}; static typing ${report.typing.percent}%\n` +
-            formatDelta(delta, {
+            (narrowsKinds(view) ? `findings shown only for ${viewLabel(view)} (scores are for the whole project); ${countsInAll(report.findings, view)}\n` : "") +
+            formatDelta({ ...delta, fresh: delta.fresh.filter(shown), open: delta.open.filter(shown) }, {
               cap: profile.findings,
-              focus,
-              noInfos: !profile.infos && (detail ?? profile.detail) === "brief",
-            })
+              noInfos,
+            }) +
+            missing.map((f) => `no such file in the project: ${f}\n`).join("") +
+            formatControls(report).map((line) => `${line}\n`).join("")
           : formatReviewFor(
               report,
               detail ?? profile.detail,
               profile,
-              focus,
+              view,
               missing,
+              noInfos,
             );
-        const noInfos = !profile.infos && (detail ?? profile.detail) === "brief";
-        const list = report.findings.filter((f) => (!focus.length || focus.includes(f.file)) && !(noInfos && f.severity === "info"));
-        const data = reviewData(report, list, profile.findings);
+        const list = report.findings.filter((f) => shown(f) && !(noInfos && f.severity === "info"));
+        // ok, errors and warnings: the files focus or the whole project, whatever the rules, categories and severities show.
+        const data = reviewData(report, list, profile.findings, report.findings.filter(inView(filesOnly(view))));
         return result(body, data, missing.length > 0);
       }),
   );
@@ -509,7 +531,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "Rename everywhere",
       description:
-        "Rename a function, signal, variable, class_name, autoload, input action, group or node name everywhere it is used (GDScript, scene connections, node paths, groups, project settings), or move a res:// file together with its .uid and .import files and every reference to it. `from` and `to` are both names or both res:// paths. Without `write` it changes nothing and returns the exact lines it would change and what it could not change; with `write: true` it applies them and reports the review errors before and after (an error result when there are more after). Refuses, with an error, when the new name is already taken. Call godot_usages first to see what it will touch. For a setting value, an input event or a node property, use godot_project_edit or godot_scene_edit instead. A name declared in C# (a class, method, property, field or `[Signal]` delegate, with or without `EventHandler`) is renamed by the C# language server csharp-ls, never as text: the C# code first, then the names Godot generates for it (`SignalName.X`, `EmitSignalX`, `MethodName.X`, `PropertyName.X`), scene connections to the method or of the signal, the exported property stored in scenes and resources, GDScript that uses the member, and for a script class its file. Pass `file` when several C# classes declare the name. It is refused, with the reason, when csharp-ls is not installed (the answer names the install command) or when the compiler would report an error after the rename.",
+        "Rename a function, signal, variable, class_name, autoload, input action, group or node name everywhere it is used (GDScript, scene connections, node paths, groups, project settings), or move a res:// file together with its .uid and .import files and every reference to it. `from` and `to` are both names or both res:// paths. Without `write` it changes nothing and returns the exact lines it would change and what it could not change; with `write: true` it applies them and reports the review errors before and after (an error result when there are more after). Refuses, with an error, when the new name is already taken (for a node: by a sibling, also one an instanced or inheriting scene adds); with a protected file it writes nothing. Godot's own members and strings of the same name stay and are listed to check by hand (anim.play() on an AnimationPlayer, print(\"jump\")). Call godot_usages first to see what it will touch. For a setting value, an input event or a node property, use godot_project_edit or godot_scene_edit instead. A name declared in C# (a class, method, property, field or `[Signal]` delegate, with or without `EventHandler`) is renamed by the C# language server csharp-ls, never as text: the C# code first, then the names Godot generates for it (`SignalName.X`, `EmitSignalX`, `MethodName.X`, `PropertyName.X`), scene connections to the method or of the signal, the exported property stored in scenes and resources, GDScript that uses the member, and for a script class its file. Pass `file` when several C# classes declare the name. It is refused, with the reason, when csharp-ls is not installed (the answer names the install command) or when the compiler would report an error after the rename.",
       inputSchema: {
         from: z.string().describe("the current name, or a res:// path"),
         to: z.string().describe("the new name, or the new res:// path"),
@@ -908,6 +930,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
         const focus = [...(files ?? []), ...(target ? [target] : [])].map(resPath);
         const report = await shaderReport(where(path), {
           ...(focus.length ? { files: focus } : {}),
+          // A shader named in res://addons/ is checked, not answered with "no shader at this path".
+          ...(focus.some(inAddons) ? { includeAddons: true } : {}),
           ...(overrides ? { overrides } : {}),
           ...(compile !== undefined ? { compile } : {}),
           ...(gpu ? { gpu: true } : {}),
@@ -943,27 +967,51 @@ export function createServer(options: ServerOptions = {}): McpServer {
   );
 
   tool(
+    "godot_uid",
+    {
+      title: "Keep .uid files in sync",
+      description:
+        "Since Godot 4.4 every script and shader has a .uid file next to it. A file moved outside the editor (git mv, a shell, an IDE, an agent) leaves its .uid behind, Godot gives the moved file a new uid, and nothing says so until a reference by the old uid fails to load. op sync (default) pairs each .uid whose file is gone with the file that moved: git renames first (staged or committed), then a case-only rename, then references that name the uid with the new path, then the content the file had at the last commit, then the same name when the file declares what its references use; two files that both fit, or one that only has the name, are never guessed but listed to check by hand, and a moved file the editor gave a new uid nothing uses gets the old one back. It moves the .uid there, rewrites ext_resource paths and quoted res:// paths that name the old place (uid kept), gives scripts and shaders without a .uid the uid their references use or a new one (so every machine has the same), deletes a .uid whose file is gone when nothing uses it, and reports uid clashes and references to uids no file has. Dry run by default: one line per change (`move`, `path`, `new`, `restore`, `delete`) or problem (`by hand`, `clash`, `unowned`); write: true applies it through the journal (godot_undo reverts it). op check writes nothing and says `in sync` or `out of sync` with the same lines. For a move you have not made yet, use godot_rename: it moves the file with its .uid.",
+      inputSchema: {
+        path: pathParam,
+        op: z.enum(["sync", "check"]).optional().describe("sync (default): the plan, applied with write: true; check: only what is out of sync"),
+        write: z.boolean().optional().describe("sync: apply the plan (default false: show it)"),
+        git: z.boolean().optional().describe("ask git for renames and committed versions (default true when the project is in git)"),
+        include_addons: z.boolean().optional().describe("also give scripts and shaders in res://addons/ without a .uid one"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ path, op, write, git, include_addons }) =>
+      guard(() => {
+        if (op === "check" && write) return failure("op check never writes; use op sync with write: true.");
+        const report = syncUids(where(path), { ...(write ? { write: true } : {}), ...(git === false ? { git: false } : {}), ...(include_addons ? { includeAddons: true } : {}) });
+        return text(formatUidSync(report, { check: op === "check", limit: profile.detail === "full" ? 200 : 40 }));
+      }),
+  );
+
+  tool(
     "godot_editor",
     {
       title: "See and drive the open Godot editor",
       description:
-        `Talks to the Godot editor the user has open, through the optional Godotwright addon (127.0.0.1 only, a new token every start). Everything else in Godotwright works without it. op install copies the addon into the project and enables it (the user then restarts the editor or enables it under Project Settings > Plugins); op uninstall removes it; op addon says whether it is installed and running; op ops lists every op with its arguments. Reading: status (open scenes, which is current, unsaved changes, whether the game runs), selection, tree (the edited scene as the editor has it now, unsaved changes included), inspect (a node's stored properties), errors (errors and warnings the editor logged, Godot 4.5+; pass since to get only new ones), is_scanning. Acting: open_scene, select, edit_node, save_scene, save_all, reload_scene (after you changed a scene file, so the editor shows it; refuses unsaved editor changes unless discard: true), close_scene, filesystem_scan, reimport, play (main, current or a scene), stop, screenshot (editor, viewport_2d or viewport_3d; a PNG under .godot/godotwright/). Editing the open scene, each as one undoable editor action (Ctrl+Z in the editor takes it back; the scene stays unsaved until save_scene): set_property (path, property, value as Variant text such as "Vector2(1, 2)"), add_node (a type or a scene instance under parent, with name and properties), remove_node, rename_node; each answer names the undo step. For edits to files that are not open, or many at once, use godot_scene_edit, then reload_scene. Errors of the running game are not seen here: use godot_session or godot_play. Ops: ${EDITOR_OP_NAMES.join(", ")}.`,
+        `Talks to the Godot editor the user has open, through the optional Godotwright addon (127.0.0.1 only, a new token every start). Everything else in Godotwright works without it. op install copies the addon into the project and enables it (the user then restarts the editor or enables it under Project Settings > Plugins); op uninstall removes it; op addon says whether it is installed and running; op ops lists every op with its arguments. Reading: status (open scenes, which is current, unsaved changes, whether the game runs), selection, tree (the edited scene as the editor has it now, unsaved changes included), inspect (a node's stored properties), errors (errors and warnings the editor logged, Godot 4.5+; pass since to get only new ones), is_scanning. Acting: open_scene, select, edit_node, save_scene, save_all, reload_scene (after you changed a scene file, so the editor shows it; refuses unsaved editor changes unless discard: true), close_scene, filesystem_scan, reimport, play (main, current or a scene), stop, screenshot (editor, viewport_2d or viewport_3d; a PNG under .godot/godotwright/). Editing the open scene, each as one undoable editor action (Ctrl+Z in the editor takes it back; the scene stays unsaved until save_scene): set_property (path, property, value as Variant text such as "Vector2(1, 2)"), add_node (a type or a scene instance under parent, with name and properties), remove_node, rename_node; each answer names the undo step. For edits to files that are not open, or many at once, use godot_scene_edit, then reload_scene. Errors of a game started from the editor are not in op errors: godot_logs reads them from the game's log file (play returns its cursor). Ops: ${EDITOR_OP_NAMES.join(", ")}.`,
       inputSchema: {
         path: pathParam,
         op: z.string().describe("install, uninstall, addon, ops, or an editor op such as status, tree, errors, reload_scene, play, screenshot"),
         args: z.record(z.string(), z.unknown()).optional().describe('arguments of the editor op, e.g. {"path": "res://main.tscn"} or {"since": 12}'),
         timeout_seconds: z.number().min(1).max(120).optional().describe("how long to wait for the editor (default 10)"),
+        user_dir: z.string().optional().describe("play: the folder user:// is, as you pass it to godot_logs (another user, WSL, a container, a Flatpak), so the log cursor play returns is taken there"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ path, op, args, timeout_seconds }) => {
+    async ({ path, op, args, timeout_seconds, user_dir }) => {
       try {
         const project = where(path);
         if (op === "ops") return text(formatEditorOps());
         if (op === "addon") return text(formatAddonState(addonState(project)));
         if (op === "install") return text(formatInstall(installAddon(project)));
         if (op === "uninstall") return text(formatUninstall(uninstallAddon(project)));
-        const out = await editorCall(project, op, args ?? {}, timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {});
+        const out = await editorCall(project, op, args ?? {}, { ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}), ...(user_dir ? { userDir: where(user_dir) } : {}) });
         return text(formatEditorResult(op, out));
       } catch (error) {
         if (error instanceof EditorBridgeError || error instanceof EditorInstallError || error instanceof SettingsError || error instanceof ProjectNotFoundError) return failure(error.message);
@@ -1652,6 +1700,34 @@ export function createServer(options: ServerOptions = {}): McpServer {
   );
 
   tool(
+    "godot_logs",
+    {
+      title: "Read the errors of the game the user ran",
+      description:
+        "The errors and warnings of a game the user ran from the editor (F5/F6) or any other way, read from the log file the game writes itself (user://logs/godot.log), so they reach you whatever the editor's language and without the addon. user:// is found as Godot finds it (project name, custom user dir, the OS folder). Each entry: res://file:line, severity, message and the GDScript call chain (Godot 4.5+), with the lessons for the message. Before 4.5, Godot sends a GDScript runtime error of an editor run to the debugger only, not the log; the answer says so. Without `since` it reads the newest run (Godotwright's own Godot runs log to a temp file, never here); pass the `since` of the last answer to get only what is new: a new run of the game and Godot's log rotation are followed. godot_editor play returns a cursor for the run it starts. `wait_seconds` waits for the first error. When file logging is off it says so and names the setting to turn on. Read-only (it counts shown lessons in the local learning file).",
+      inputSchema: {
+        path: pathParam,
+        since: z.string().optional().describe("the cursor the last answer gave (next: since ...); leave it out for the newest run"),
+        wait_seconds: z.number().min(0).max(120).optional().describe("wait up to this long for an error or warning (default 0: read once)"),
+        limit: z.number().int().min(1).max(200).optional().describe(`errors and warnings to list (default ${profile.detail === "full" ? 60 : 20})`),
+        where: z.boolean().optional().describe("also show where user:// and the log are, and the settings that decide it"),
+        user_dir: z.string().optional().describe("the folder user:// is, when the game runs as another user, in WSL, in a container or in a Flatpak (a Flathub editor's sandbox is found by itself on Linux)"),
+      },
+      annotations: writesLearning,
+    },
+    async ({ path, since, wait_seconds, limit, where: show, user_dir }) =>
+      guardAsync(async () => {
+        const report = await waitGameLog(where(path), {
+          ...(since ? { since } : {}),
+          ...(user_dir ? { userDir: where(user_dir) } : {}),
+          waitMs: (wait_seconds ?? 0) * 1000,
+        });
+        const body = formatGameLog(report, { limit: limit ?? (profile.detail === "full" ? 60 : 20), where: show === true });
+        return logProblem(report) ? failure(body) : text(body);
+      }),
+  );
+
+  tool(
     "godot_perf",
     {
       title: "Measure a scene's frame times",
@@ -1734,6 +1810,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
     },
   );
 
+  // Problems the doctor shows in full: fewer on the cheap tier, which keeps its answers short.
+  const doctorLimit = profile.detail === "brief" ? 8 : 12;
   tool(
     "godot_doctor",
     {
@@ -1745,7 +1823,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         files: z.array(z.string()).optional().describe("only problems in these res:// files"),
         symptom: z.string().optional().describe("what you see going wrong, in plain words"),
         godot: z.boolean().optional().describe("run Godot too when it is installed (default true)"),
-        limit: z.number().int().min(1).max(100).optional().describe("problems shown in full (default 12)"),
+        limit: z.number().int().min(1).max(100).optional().describe(`problems shown in full (default ${doctorLimit})`),
         detail: detailParam,
       },
       outputSchema: DoctorOutput,
@@ -1758,7 +1836,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
           ...(symptom ? { symptom } : {}),
           godot: godot !== false,
           godotPath: options.godot,
-          limit: limit ?? (profile.detail === "brief" ? 8 : 12),
+          limit: limit ?? doctorLimit,
         });
         return result(formatDoctor(report, detail ?? profile.detail), doctorData(report, profile.findings), false);
       } catch (error) {
@@ -1857,6 +1935,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
             compareGodot: compare_godot === "next" ? undefined : compare_godot,
             runFrames: run_frames ?? (scene ? 120 : 0),
             ...(scene ? { scene } : {}),
+            ...(shaders ? { shaders: true } : {}),
             timeoutMs: (timeout_seconds ?? 600) * 1000,
           });
           const hints = lessonHintsForMessages(compared.onlyOther.map((d) => d.message));
@@ -2218,7 +2297,9 @@ export function createServer(options: ServerOptions = {}): McpServer {
         if (op === "list") return text(formatScenarioList(chosen));
         if (!chosen.length) return failure(`no scenarios${name ? ` matching "${name}"` : ""} in .godotwright/scenarios; make one with op save`);
         const results = [];
-        for (const { file, scenario } of chosen) results.push(await runScenario(root, file, scenario, run));
+        // A read-only session reports a missing screenshot baseline as missing, as CI does, instead of saving one.
+        const runOptions = options.readOnly ? { ...run, createMissing: false } : run;
+        for (const { file, scenario } of chosen) results.push(await runScenario(root, file, scenario, runOptions));
         const body = formatScenarios(results, { brief: true });
         return results.every((r) => r.ok) ? text(body) : failure(body);
       } catch (error) {
@@ -2374,13 +2455,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
         const shared = bundledLearning();
         if (gaps) return text(formatGaps(findGaps(learning ?? readLearning(), shared, limit ?? 20)));
         const listing = !query?.trim() && !error && !rule;
-        const common = { learning, shared, limit: limit ?? (listing ? 20 : 5) };
+        // `topic` narrows every way of finding lessons, not only words.
+        const common = { learning, shared, limit: limit ?? (listing ? 20 : 5), topic: isTopic(topic) ? topic : undefined };
         let hits: LessonHit[];
         const byId = query ? findLesson(query.trim(), learning) : undefined;
         if (byId) hits = [{ ...byId, score: 1, helped: 0, wrong: 0 }];
         else if (error) hits = lessonsForError(error, common);
         else if (rule) hits = lessonsForRule(rule, common);
-        else hits = searchLessons(query ?? "", { ...common, topic: isTopic(topic) ? topic : undefined });
+        else hits = searchLessons(query ?? "", common);
         if (learning) recordShown(hits.map((h) => h.lesson.id));
         const out = formatLessons(hits, byId ? "full" : (detail ?? profile.detail), query ?? error ?? rule ?? "");
         return hits.length ? text(out) : failure(out);
@@ -2888,6 +2970,9 @@ function resPath(file: string): string {
   return `res://${posix.normalize(file.replace(/^res:\/\//, "").replace(/^\/+/, ""))}`;
 }
 
+/** Whether a res:// path is inside res://addons/, which a project review leaves out unless asked. */
+const inAddons = (file: string): boolean => file.startsWith("res://addons/");
+
 /** The focus paths that are not files of the project or unsaved code under review (a typo, or a path outside the project). */
 function unknownFiles(
   dir: string,
@@ -2910,9 +2995,11 @@ function formatReviewFor(
   report: ReviewReport,
   detail: Detail,
   profile: Profile,
-  focus: string[],
+  view: FindingView,
   missing: string[],
+  noInfos: boolean,
 ): string {
+  const focus = view.files ?? [];
   const out: string[] = [];
   out.push(
     `AAA review: ${report.project} (Godot ${report.godot}) overall ${report.overall}/100${upgradeNote(report)}`,
@@ -2921,22 +3008,25 @@ function formatReviewFor(
     report.categories.map((c) => `${c.category} ${c.score}`).join(", ") +
       `; static typing ${report.typing.percent}%`,
   );
-  let list = report.findings;
-  if (focus.length) list = list.filter((f) => focus.includes(f.file));
-  if (!profile.infos && detail === "brief")
-    list = list.filter((f) => f.severity !== "info");
+  let list = report.findings.filter(inView(view));
+  if (noInfos) list = list.filter((f) => f.severity !== "info");
   const shown = list.slice(0, profile.findings);
   const errors = list.filter((f) => f.severity === "error").length;
-  out.push(
-    `${focus.length ? `findings in ${focus.join(", ")}` : "findings"}: ${list.length} (${plural(errors, "error")})`,
-  );
+  // Files alone keep the short heading; rules, categories or severities say that the scores are the whole project's.
+  const heading = narrowsKinds(view)
+    ? `findings shown only for ${viewLabel(view)} (scores are for the whole project)`
+    : focus.length
+      ? `findings in ${focus.join(", ")}`
+      : "findings";
+  out.push(`${heading}: ${list.length} (${plural(errors, "error")})${narrowsKinds(view) ? `; ${countsInAll(report.findings, view)}` : ""}`);
   for (const f of shown) {
     out.push(formatFinding(f));
     if (detail === "full") out.push(`  fix: ${RULES[f.rule]?.fix ?? ""}`);
   }
   if (list.length > shown.length)
     out.push(`+${list.length - shown.length} more`);
-  if (errors === 0 && focus.length && missing.length === 0)
+  // Only when errors could be listed: with a rule, category or severity filter, none shown is no all-clear.
+  if (errors === 0 && focus.length && missing.length === 0 && !narrowsKinds(view))
     out.push("No errors in these files.");
   for (const file of missing) out.push(`no such file in the project: ${file}`);
   if (report.learning?.hidden)
@@ -2951,6 +3041,7 @@ function formatReviewFor(
     out.push(
       `Learned: ${report.learning.softened.join(", ")} shown one level lower; marked as false alarms far more often than right.`,
     );
+  out.push(...formatControls(report));
   out.push(...lessonHintsForRules(shown.map((f) => f.rule)));
   return `${out.join("\n")}\n`;
 }

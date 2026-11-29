@@ -19,7 +19,8 @@ Review the Godot project (or only $ARGUMENTS, when given) and fix what the revie
 6. Leave infos the user did not ask about; list them at the end instead.
 7. When Godot is installed, finish with `godot_check` (and `godot_test` if the project has tests).
 8. End with the score before and after, what you changed per file, and anything left that needs a
-   decision from the user. Report verified false alarms with `godot_feedback`.
+   decision from the user. Report verified false alarms with `godot_feedback`. A finding the user decides to keep on
+   purpose goes in the code (`# godotwright-ignore: <rule> -- <reason>`) or `godotwright.json`, not in feedback.
 
 Do not change gameplay or behaviour to make a finding go away. If a fix would change what the game
 does, ask first.

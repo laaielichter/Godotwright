@@ -29,11 +29,25 @@ function storePath(path: string): string | undefined {
   return root ? join(root, STORE) : undefined;
 }
 
+/** The file of a remembered key (keys are `file|rule|message`). */
+const fileOfKey = (key: string): string => key.slice(0, key.indexOf("|"));
+
+export interface DeltaOptions {
+  /** Remember this report for the next time (default true; false for unsaved code, a what-if). */
+  remember?: boolean;
+  /**
+   * The files this review looked at (`reviewScope` of its options). Only the remembered findings of these files are
+   * compared, and the memory of the others is kept as it was: a review that also looked at a named addon file, or at
+   * all of res://addons/, does not make the next review without them report those findings as fixed. Default: all.
+   */
+  reviewed?: (file: string) => boolean;
+}
+
 /**
  * Compares the report with the previous review of this project and remembers the report for the next time.
  * The memory lives in `.godot/godotwright/`, which Godot projects ignore in git.
  */
-export function reviewDelta(path: string, report: ReviewReport, options: { remember?: boolean } = {}): ReviewDelta {
+export function reviewDelta(path: string, report: ReviewReport, options: DeltaOptions = {}): ReviewDelta {
   const file = storePath(path);
   let before: string[] | undefined;
   if (file && existsSync(file)) {
@@ -45,21 +59,25 @@ export function reviewDelta(path: string, report: ReviewReport, options: { remem
     }
   }
   const now = report.findings.map(keyOf);
+  const reviewed = options.reviewed;
+  // What the last review found in files this one did not look at stays remembered, and is not compared.
+  const compared = reviewed && before ? before.filter((k) => reviewed(fileOfKey(k))) : before;
+  const kept = reviewed && before ? before.filter((k) => !reviewed(fileOfKey(k))) : [];
   if (file && options.remember !== false) {
     try {
       mkdirSync(join(file, ".."), { recursive: true });
-      writeFileSync(file, `${JSON.stringify({ keys: now })}\n`);
+      writeFileSync(file, `${JSON.stringify({ keys: [...kept, ...now] })}\n`);
     } catch {
       // A read-only project is reviewed all the same; only the memory is lost.
     }
   }
-  if (!before) return { fresh: report.findings, open: [], fixed: 0, previous: 0, first: true };
-  const seen = new Set(before);
+  if (!compared) return { fresh: report.findings, open: [], fixed: 0, previous: 0, first: true };
+  const seen = new Set(compared);
   const fresh = report.findings.filter((f) => !seen.has(keyOf(f)));
   const open = report.findings.filter((f) => seen.has(keyOf(f)));
   const current = new Set(now);
-  const fixed = before.filter((k) => !current.has(k)).length;
-  return { fresh, open, fixed, previous: before.length, first: false };
+  const fixed = compared.filter((k) => !current.has(k)).length;
+  return { fresh, open, fixed, previous: compared.length, first: false };
 }
 
 /** Forgets the previous review of a project (the next delta starts over). */

@@ -3,13 +3,14 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
-import { findGodot, runGodot } from "../check/godot.js";
+import { findGodot, runGodot, withLogFile } from "../check/godot.js";
 import { CancelledError, currentRun, throwIfCancelled } from "../check/progress.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { isObject, parseVariant } from "../godot/variant.js";
 import { parseCondition, parseTimeline, PlayError } from "../play/play.js";
 import { fromResPath, listProjectFiles } from "../project/files.js";
+import { resolveScenePath } from "../project/scene-path.js";
 import { projectRootOf } from "../scan/scan.js";
 import { inputEventText } from "../settings/edit.js";
 import { SESSION_MARK, sessionScript } from "./script.js";
@@ -61,7 +62,20 @@ const paths = (root: string) => ({
   info: join(root, ...DIR.split("/"), "session.json"),
   script: join(root, ...DIR.split("/"), "session.gd"),
   log: join(root, ...DIR.split("/"), "session.log"),
+  /**
+   * Godot's own log of the game (`--log-file`), removed when the session stops: never the project's
+   * user://logs/godot.log, whose runs (the user's F5/F6) godot_logs reads. The output is read from `log`.
+   */
+  godotLog: join(root, ...DIR.split("/"), "session-godot.log"),
 });
+
+function removeFile(file: string): void {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Still held by a game that is ending (Windows): the next start writes it anew.
+  }
+}
 
 function projectRoot(path: string): string {
   const root = projectRootOf(path);
@@ -149,8 +163,10 @@ export async function startSession(path: string, options: SessionOptions = {}): 
     // No project.godot: no settings.
   }
   const settings = parseProjectSettings(projectText);
-  const scene = options.scene ? (options.scene.startsWith("res://") ? options.scene : `res://${options.scene.replace(/^\/+/, "")}`) : settings.mainScene;
-  if (!scene) throw new PlayError("no scene: pass scene (a res:// path), or set a main scene (application/run/main_scene)");
+  const named = options.scene || settings.mainScene;
+  if (!named) throw new PlayError("no scene: pass scene (a res:// path), or set a main scene (application/run/main_scene)");
+  const scene = resolveScenePath(root, named);
+  if (!scene) throw new PlayError(`${named}: no file in the project has this uid`);
   if (!existsSync(fromResPath(root, scene))) throw new PlayError(`${scene} does not exist in the project`);
   const fps = Number(settings.values["physics/common/physics_ticks_per_second"] ?? 60) || 60;
   const bin = findGodot(options.godot);
@@ -166,7 +182,10 @@ export async function startSession(path: string, options: SessionOptions = {}): 
   const started = Date.now();
   const child = spawn(
     bin,
-    ["--headless", "--path", root, "--fixed-fps", String(fps), "-s", `res://${DIR}/session.gd`, "--", `--gw-port=${port}`, `--gw-token=${token}`, `--gw-scene=${scene}`, `--gw-idle=${Math.round((options.idleMinutes ?? 15) * 60)}`],
+    withLogFile(
+      ["--headless", "--path", root, "--fixed-fps", String(fps), "-s", `res://${DIR}/session.gd`, "--", `--gw-port=${port}`, `--gw-token=${token}`, `--gw-scene=${scene}`, `--gw-idle=${Math.round((options.idleMinutes ?? 15) * 60)}`],
+      p.godotLog,
+    ),
     { cwd: root, detached: true, stdio: ["ignore", log, log] },
   );
   child.unref();
@@ -211,6 +230,9 @@ export async function startSession(path: string, options: SessionOptions = {}): 
       }
       await sleep(100);
     }
+  } catch (error) {
+    removeFile(p.godotLog);
+    throw error;
   } finally {
     closeSync(log);
   }
@@ -266,6 +288,7 @@ export async function stopSession(path: string): Promise<boolean> {
   }
   rmSync(p.info, { force: true });
   rmSync(p.script, { force: true });
+  removeFile(p.godotLog);
   return stopped;
 }
 
@@ -341,6 +364,6 @@ export function stepPayload(options: { frames: number; input?: string; watch?: s
     every: options.every ?? Math.max(1, Math.ceil(options.frames / 10)),
     watch: options.watch ?? [],
     inputs,
-    until: until ? [until.node, until.prop, until.op, until.value] : [],
+    until: until ? [until.node, until.prop, until.op, until.value, ...(until.literal !== undefined ? [until.literal] : [])] : [],
   };
 }

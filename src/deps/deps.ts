@@ -3,7 +3,7 @@ import { dirname, posix } from "node:path";
 import { closest } from "../api/api.js";
 import { matchesFilter, parsePresets } from "../export/export.js";
 import { maskCSharp } from "../godot/csharp.js";
-import { shaderIncludes } from "../godot/shader.js";
+import type { ScriptOutline } from "../godot/gdscript.js";
 import { fromResPath } from "../project/files.js";
 import { baseRoots, listedFiles, loadProject, type ProjectData, projectRootOf } from "../scan/scan.js";
 
@@ -27,6 +27,10 @@ const DEFAULT_FILES: Record<string, string> = {
 const DATA = /\.(json|csv|txt|cfg|geojson|xml|ya?ml|ini|tsv)$/i;
 const MODEL = /\.(glb|gltf|blend|fbx|obj|dae)$/i;
 const IMAGE = /\.(png|jpe?g|webp|tga|bmp|exr|hdr|ktx2?|dds)$/i;
+/** Code right before a string that is the base class: `extends "..."`, also after `class_name X` on one line. */
+const EXTENDS = /(?:^|[\s;])extends\s*$/;
+/** A res:// path inside text. A backslash ends it: in a .tscn the quotes of stored code are escaped (\"res://a.gd\"). */
+const RES_IN_TEXT = /res:\/\/[^\s"'\\[\]()<>,;]+/g;
 /** A file name in a string: enough to count the file as used when code builds the rest of the path. */
 const NAMED = /\.(tscn|scn|tres|res|gd|gdshader|png|jpe?g|webp|svg|glb|gltf|wav|ogg|mp3|ttf|otf|json|csv|txt|cfg|bin|geojson)$/i;
 
@@ -82,6 +86,34 @@ function readText(roots: string[], file: string): string {
   return "";
 }
 
+/**
+ * The `#include "path"` lines of shader code. Comments are cut the way Godot's shader preprocessor cuts them
+ * (CommentRemover): not inside a string, so the `//` of `"res://common.gdshaderinc"` starts no comment.
+ */
+function shaderIncludes(source: string): { path: string; line: number }[] {
+  let code = "";
+  let quoted = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === "/" && source[i + 1] === "/") {
+      while (i < source.length && source[i] !== "\n") i++;
+    } else if (!quoted && ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      code += source.slice(i, end < 0 ? source.length : end + 2).replace(/[^\n]/g, "");
+      i = end < 0 ? source.length : end + 1;
+      continue;
+    }
+    if (i < source.length) code += source[i];
+  }
+  const out: { path: string; line: number }[] = [];
+  code.split("\n").forEach((l, i) => {
+    const m = /^[ \t]*#[ \t]*include[ \t]+"([^"]*)"/.exec(l);
+    if (m) out.push({ path: m[1]!, line: i + 1 });
+  });
+  return out;
+}
+
 /** A string in code with a file extension, as a pattern over project paths: %s, %d and {name} match anything. */
 function namePattern(literal: string): RegExp | undefined {
   if (!NAMED.test(literal) || literal.length > 200) return undefined;
@@ -100,6 +132,10 @@ export function buildGraph(path: string): DepsGraph {
   }
   const fileSet = new Set(data.files);
   const exists = (f: string) => fileSet.has(f) || data.shipped.has(f);
+  // A .uid left behind by a move still names the file it was written for: following it to that missing file lets deps
+  // report the reference as broken, with the path, instead of dropping it (the scan no longer trusts such a uid).
+  const uids = new Map(data.uids);
+  for (const o of data.orphanUids) if (o.uid.startsWith("uid://") && !uids.has(o.uid)) uids.set(o.uid, o.owner);
   const assets = data.files.filter((f) => ASSET.test(f) && !NOT_ASSET.test(f) && !data.external.has(f) && !f.startsWith("res://addons/"));
   const assetList = data.files.filter((f) => ASSET.test(f) && !NOT_ASSET.test(f));
   const byName = new Map<string, string[]>();
@@ -109,9 +145,27 @@ export function buildGraph(path: string): DepsGraph {
   }
   const classes = new Map<string, string>();
   for (const [file, outline] of data.scripts) if (outline.className && !file.includes("::")) classes.set(outline.className, file);
+  /** Built-in scripts and shader code a scene or resource holds (`res://scene.tscn::Id`), by that file. */
+  const embedded = new Map<string, { scripts: { outline: ScriptOutline; line: number }[]; shaders: { source: string; line: number }[] }>();
+  const embeddedOf = (host: string) => {
+    let entry = embedded.get(host);
+    if (!entry) embedded.set(host, (entry = { scripts: [], shaders: [] }));
+    return entry;
+  };
+  for (const [key, outline] of data.scripts) {
+    const cut = key.indexOf("::");
+    if (cut < 0) continue;
+    const host = key.slice(0, cut);
+    const sub = data.resources.get(host)?.subResources.find((s) => s.id === key.slice(cut + 2));
+    embeddedOf(host).scripts.push({ outline, line: sub?.propLines["script/source"] ?? sub?.line ?? 1 });
+  }
+  for (const [key, shader] of data.shaders) {
+    if (shader.embedded === undefined) continue;
+    embeddedOf(key.includes("::") ? key.slice(0, key.indexOf("::")) : key).shaders.push({ source: shader.source, line: shader.embedded });
+  }
   /** A path as written (res://, uid:// or relative to the file) as a res:// path. */
   const resolve = (from: string, ref: string): string | undefined => {
-    if (ref.startsWith("uid://")) return data.uids.get(ref);
+    if (ref.startsWith("uid://")) return uids.get(ref);
     const rest = ref.startsWith("res://") ? ref.slice(6) : `${dirname(from).slice(6)}/${ref}`;
     const normal = posix.normalize(rest).replace(/^\/+/, "");
     return normal.startsWith("..") ? undefined : `res://${normal}`;
@@ -142,18 +196,6 @@ export function buildGraph(path: string): DepsGraph {
     const folder = (prefix: string, line: number) => {
       for (const f of assetList) if (f.startsWith(prefix) && f !== file) add(f, "folder", line);
     };
-    const resource = data.resources.get(file);
-    if (resource) {
-      for (const ext of resource.extResources) add(ext.path && exists(ext.path) ? ext.path : ((ext.uid && data.uids.get(ext.uid)) ?? ext.path), "ext_resource", ext.line);
-      // Paths in properties (an exported String with a scene path, say).
-      const text = readText(dirs, file);
-      const lines = text.split("\n");
-      lines.forEach((l, i) => {
-        if (l.startsWith("[ext_resource")) return;
-        // Also inside longer text: BBCode [img]res://icon.png[/img], a path in a description.
-        for (const m of l.matchAll(/res:\/\/[^\s"'[\]()<>,;]+/g)) add(m[0].replace(/[.:]+$/, ""), "path in text", i + 1);
-      });
-    }
     /** The strings on a line of code: full paths, folders a path is built under, and file names. */
     const literals = (text: string, line: number) => {
       for (const m of text.matchAll(/(["'])((?:(?!\1)[^\\\n]|\\.)*)\1(\s*[+%])?/g)) {
@@ -169,15 +211,48 @@ export function buildGraph(path: string): DepsGraph {
             continue;
           }
           const before = text.slice(0, m.index);
-          add(resolve(file, literal), /\bpreload\s*\(\s*$/.test(before) ? "preload" : /\b(?:load|Load|load_threaded_request|open|get_file_as_string|get_file_as_bytes|ResourceLoader\.\w+)(?:<\w+>)?\s*\(\s*$/.test(before) ? "load" : "path in text", line);
+          // `extends "res://base.gd"` loads the base with the script, as preload does.
+          add(resolve(file, literal), /\bpreload\s*\(\s*$/.test(before) || EXTENDS.test(before) ? "preload" : /\b(?:load|Load|load_threaded_request|open|get_file_as_string|get_file_as_bytes|ResourceLoader\.\w+)(?:<\w+>)?\s*\(\s*$/.test(before) ? "load" : "path in text", line);
         } else if (NAMED.test(literal)) {
           // A path relative to the script ("../motion.gd" after extends), else a file name the code completes.
           const relative = !literal.includes("%") && !literal.includes("{") ? resolve(file, literal) : undefined;
-          if (relative && exists(relative)) add(relative, /^\s*extends\b/.test(text) ? "preload" : "path in text", line);
+          if (relative && exists(relative)) add(relative, EXTENDS.test(text.slice(0, m.index)) ? "preload" : "path in text", line);
           else named(literal, line);
         }
       }
     };
+    /** A GDScript's paths and class_name uses; `offset` moves its lines to where the code stands in its file. */
+    const scriptEdges = (outline: ScriptOutline, offset: number) => {
+      for (const ll of outline.logicalLines) {
+        literals(ll.text, ll.line + offset);
+        // class_name references: the blanked text has no strings, so names inside them do not count.
+        for (const m of ll.code.matchAll(/\b[A-Z]\w*\b/g)) {
+          const target = classes.get(m[0]);
+          if (target && target !== file) add(target, "class_name", ll.line + offset);
+        }
+      }
+    };
+    const resource = data.resources.get(file);
+    if (resource) {
+      for (const ext of resource.extResources) add(ext.path && exists(ext.path) ? ext.path : ((ext.uid && uids.get(ext.uid)) ?? ext.path), "ext_resource", ext.line);
+      // Code stored in the file: built-in scripts and shaders. Godot writes their quotes escaped (\"res://a.gd\"), so
+      // they are read from the parsed code, with their own kinds (preload, include) and relative paths.
+      const inside = embedded.get(file);
+      for (const s of inside?.scripts ?? []) scriptEdges(s.outline, s.line - 1);
+      for (const s of inside?.shaders ?? []) for (const inc of shaderIncludes(s.source)) add(resolve(file, inc.path), "include", s.line + inc.line - 1);
+      const coded = new Set(out.filter((e) => e.kind !== "ext_resource").map((e) => e.to));
+      // Paths in properties (an exported String with a scene path, say).
+      const text = readText(dirs, file);
+      const lines = text.split("\n");
+      lines.forEach((l, i) => {
+        if (l.startsWith("[ext_resource")) return;
+        // Also inside longer text: BBCode [img]res://icon.png[/img], a path in a description.
+        for (const m of l.matchAll(RES_IN_TEXT)) {
+          const to = m[0].replace(/[.:]+$/, "");
+          if (!coded.has(to)) add(to, "path in text", i + 1);
+        }
+      });
+    }
     // C#: comments and inactive #if branches blanked, strings kept; a multi-line string counts on the line it starts.
     const csharp = data.csharp.get(file);
     if (csharp) {
@@ -186,16 +261,7 @@ export function buildGraph(path: string): DepsGraph {
         .forEach((l, i) => literals(l, i + 1));
     } else if (/\.cs$/i.test(file)) readText(dirs, file).split("\n").forEach((l, i) => literals(l.replace(/(^|[\s;{})])\/\/.*$/, "$1"), i + 1));
     const outline = data.scripts.get(file);
-    if (outline) {
-      for (const ll of outline.logicalLines) {
-        literals(ll.text, ll.line);
-        // class_name references: the blanked text has no strings, so names inside them do not count.
-        for (const m of ll.code.matchAll(/\b[A-Z]\w*\b/g)) {
-          const target = classes.get(m[0]);
-          if (target && target !== file) add(target, "class_name", ll.line);
-        }
-      }
-    }
+    if (outline) scriptEdges(outline, 0);
     if (/\.(gdshader|gdshaderinc)$/i.test(file)) {
       for (const inc of shaderIncludes(readText(dirs, file))) add(resolve(file, inc.path), "include", inc.line);
     }
@@ -203,12 +269,12 @@ export function buildGraph(path: string): DepsGraph {
       readText(dirs, file)
         .split("\n")
         .forEach((l, i) => {
-          for (const m of l.matchAll(/res:\/\/[^\s"'[\]()<>,;]+/g)) add(m[0].replace(/[.:]+$/, ""), "path in text", i + 1);
+          for (const m of l.matchAll(RES_IN_TEXT)) add(m[0].replace(/[.:]+$/, ""), "path in text", i + 1);
           for (const m of l.matchAll(/"([^"\n]{1,200})"/g)) if (!m[1]!.startsWith("res://") && NAMED.test(m[1]!)) named(m[1]!, i + 1);
         });
     }
     // Translations made from a CSV (text.en.translation) come from the CSV next to them.
-    const translation = /^(.*)\.[A-Za-z_]+\.translation$/.exec(file);
+    const translation = /^(.*)\.[^./]+\.translation$/.exec(file);
     if (translation) add(`${translation[1]}.csv`, "import");
     // A .gltf names its buffers (.bin) and images by relative uri.
     if (/\.gltf$/i.test(file)) {
@@ -245,7 +311,7 @@ export function buildGraph(path: string): DepsGraph {
     for (const m of line.matchAll(/"\*?((?:res|uid):\/\/[^":]+)(?::[A-Za-z_]+)?"/g)) {
       let target = resolve("res://project.godot", m[1]!);
       // Translations Godot makes from a CSV on import are not in the folder until then: the CSV is what counts.
-      const csv = target && !exists(target) ? /^(.*)\.[A-Za-z_]+\.translation$/.exec(target) : null;
+      const csv = target && !exists(target) ? /^(.*)\.[^./]+\.translation$/.exec(target) : null;
       if (csv) target = `${csv[1]}.csv`;
       if (target && exists(target)) roots.set(target, `project.godot: ${section ? `${section}/` : ""}${key ?? "setting"}`);
     }
@@ -301,7 +367,7 @@ export function buildGraph(path: string): DepsGraph {
     }
     run();
   }
-  return { root, mainScene: data.map.project.mainScene, uids: data.uids, dirs, assets, roots, parent, edgesOf, missing, exists };
+  return { root, mainScene: data.map.project.mainScene, uids, dirs, assets, roots, parent, edgesOf, missing, exists };
 }
 
 export interface UnusedReport {

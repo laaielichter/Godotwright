@@ -800,7 +800,7 @@ describe("C# scaffolding", () => {
     expect(() => newProject(join(dir, "..", "bad"), { name: "A/B", dotnet: true })).toThrow(/characters a file name cannot hold/);
     // Without the option nothing about C# is written.
     const plain = newProject(join(dir, "..", "plain"));
-    expect(plain.created).toHaveLength(7);
+    expect(plain.created).toHaveLength(8);
     expect(readFileSync(join(plain.project, "project.godot"), "utf8")).not.toMatch(/dotnet|C#/);
   });
 });

@@ -39,6 +39,7 @@ interface OpOptions {
   args?: Record<string, unknown>;
   json?: boolean;
   timeout?: number;
+  userDir?: string;
 }
 
 /**
@@ -77,16 +78,18 @@ export function editorCommand(): Command {
 
   for (const name of EDITOR_OP_NAMES) {
     const op = EDITOR_OPS[name as EditorOpName];
-    editor
+    const sub = editor
       .command(name)
       .description(name === "status" ? `is the addon installed and enabled, and what the editor has open: ${op.what}` : `${op.what}. args: ${op.args}`)
       .argument("[path]", "project directory (or any path inside it)", ".")
       .option("--args <json>", `the op's arguments as JSON: ${op.args}`, parseArgs)
       .option("--json", "print the editor's answer as JSON")
-      .option("--timeout <seconds>", "how long to wait for the editor", seconds)
-      .action((path: string, o: OpOptions, command: Command) =>
+      .option("--timeout <seconds>", "how long to wait for the editor", seconds);
+    // play returns a log cursor for `godotwright logs --since`; it must be taken where logs will read.
+    if (name === "play") sub.option("--user-dir <dir>", "the folder user:// is, as you pass it to `godotwright logs --user-dir` (another user, WSL, a container, a Flatpak)");
+    sub.action((path: string, o: OpOptions, command: Command) =>
         guarded(command, async () => {
-          const call = () => editorCall(path, name, o.args ?? {}, o.timeout ? { timeoutMs: o.timeout * 1000 } : {});
+          const call = () => editorCall(path, name, o.args ?? {}, { ...(o.timeout ? { timeoutMs: o.timeout * 1000 } : {}), ...(o.userDir ? { userDir: o.userDir } : {}) });
           if (name !== "status") {
             const result = await call();
             return o.json ? `${JSON.stringify(result, null, 2)}\n` : formatEditorResult(name, result);

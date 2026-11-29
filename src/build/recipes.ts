@@ -14,6 +14,12 @@ export interface Recipe {
   spec: Record<string, unknown>;
 }
 
+/**
+ * The kinds `model build` makes in code (src/build/generators/), not from a recipe: a spec cannot place them. Kept here
+ * so the spec reader need not load the generators; a test checks it against GENERATORS.
+ */
+export const GENERATOR_KINDS: readonly string[] = ["house", "terrain", "sea"];
+
 let cached: Map<string, Recipe> | undefined;
 
 export function loadRecipes(dir: string = DIR): Map<string, Recipe> {

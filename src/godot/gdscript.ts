@@ -26,11 +26,16 @@ export interface Param {
   inferred: boolean;
   hasDefault: boolean;
   default?: string;
+  /** True for a rest parameter, `...args: Array` (Godot 4.5+). */
+  rest?: boolean;
 }
 
 export interface FunctionInfo {
   name: string;
+  /** The positional parameters. A rest parameter is not one of them (Godot keeps it apart too): see `rest`. */
   params: Param[];
+  /** The rest parameter, `...args: Array`: the function takes any number of arguments after `params`. */
+  rest?: Param;
   returnType?: string;
   static: boolean;
   annotations: string[];
@@ -166,7 +171,8 @@ export function logicalLines(source: string): LogicalLine[] {
       // Godot 4 also lets a plain string run over lines; one that never closes ends at its line.
       let firstBreak = -1;
       while (j < src.length && !src.startsWith(quote, j)) {
-        if (src[j] === "\\" && !raw) j++;
+        // A raw string keeps its backslashes, but `\"` and `\\` still do not end it (Godot's tokenizer reads them as pairs).
+        if (src[j] === "\\" && (!raw || src[j + 1] === ch || src[j + 1] === "\\")) j++;
         else if (src[j] === "\n" && !triple && firstBreak < 0) firstBreak = j;
         j++;
       }
@@ -291,10 +297,11 @@ export function splitTopLevel(text: string, sep = ","): string[] {
 
 export function parseParams(text: string): Param[] {
   return splitTopLevel(text).map((raw) => {
-    const match = re`^(${IDENT})\s*(.*)$`.exec(raw);
+    const match = re`^(\.\.\.\s*)?(${IDENT})\s*(.*)$`.exec(raw);
     if (!match) return { name: raw, inferred: false, hasDefault: false };
-    const param: Param = { name: match[1]!, inferred: false, hasDefault: false };
-    let rest = match[2]!.trim();
+    const param: Param = { name: match[2]!, inferred: false, hasDefault: false };
+    if (match[1]) param.rest = true;
+    let rest = match[3]!.trim();
     if (rest.startsWith(":=")) {
       param.inferred = true;
       param.hasDefault = true;
@@ -481,9 +488,12 @@ function parseMember(text: string, ll: LogicalLine, annotations: string[]): Memb
   }
   if ((match = re`^(static\s+)?var\s+(${IDENT})\s*(.*)$`.exec(text))) {
     const tail = match[3]!;
-    const typed = /^:\s*([^=:]+?)\s*(?=(?::?=|:\s*$|$))/.exec(tail);
+    // `var x: get = _get_x, set = _set_x`: an accessor right after the colon, so no type and no value.
+    const accessor = /^:\s*(?:get|set)\b/.test(tail);
+    // The type ends at the value (`= 1`) or at the colon of an accessor (`var x: int: set = _set_x`) or a property block.
+    const typed = accessor ? null : /^:\s*([^=:]+?)\s*(?=:?=|:|$)/.exec(tail);
     const inferred = /^:=/.test(tail);
-    const hasDefault = /^(?::\s*[^=]+?)?\s*:?=/.test(tail) || inferred;
+    const hasDefault = !accessor && (/^(?::\s*[^=:]+?)?\s*:?=/.test(tail) || inferred);
     const exportAnnotation = annotations.find((a) => /^@export\b|^@export_/.test(a));
     return {
       kind: "var",
@@ -508,11 +518,14 @@ function parseMember(text: string, ll: LogicalLine, annotations: string[]): Memb
     const ret =
       /^\s*->\s*([^:]+?)\s*:/.exec(after) ??
       (annotations.includes("@abstract") ? /^\s*->\s*(.+?)\s*$/.exec(after) : undefined);
+    const params = parseParams(text.slice(open + 1, close));
+    const rest = params.find((p) => p.rest);
     return {
       kind: "func",
       info: {
         name: match[2]!,
-        params: parseParams(text.slice(open + 1, close)),
+        params: params.filter((p) => !p.rest),
+        ...(rest ? { rest } : {}),
         returnType: ret?.[1],
         static: match[1] !== undefined,
         annotations,
@@ -528,10 +541,16 @@ function parseMember(text: string, ll: LogicalLine, annotations: string[]): Memb
   return undefined;
 }
 
-export function formatParams(params: Param[]): string {
-  return params
+/** How many arguments a call of the function may pass: the least and the most (Infinity with a rest parameter). */
+export function functionArity(fn: Pick<FunctionInfo, "params" | "rest">): { min: number; max: number } {
+  const min = fn.params.filter((p) => !p.hasDefault).length;
+  return { min, max: fn.rest ? Number.POSITIVE_INFINITY : fn.params.length };
+}
+
+export function formatParams(params: Param[], rest?: Param): string {
+  return [...params, ...(rest ? [rest] : [])]
     .map((p) => {
-      let out = p.name;
+      let out = `${p.rest ? "..." : ""}${p.name}`;
       if (p.type) out += `: ${p.type}`;
       if (p.inferred) out += ` := ${p.default ?? ""}`;
       else if (p.hasDefault) out += ` = ${p.default ?? ""}`;
@@ -541,5 +560,5 @@ export function formatParams(params: Param[]): string {
 }
 
 export function formatSignature(fn: FunctionInfo): string {
-  return `${fn.static ? "static " : ""}${fn.name}(${formatParams(fn.params)})${fn.returnType ? ` -> ${fn.returnType}` : ""}`;
+  return `${fn.static ? "static " : ""}${fn.name}(${formatParams(fn.params, fn.rest)})${fn.returnType ? ` -> ${fn.returnType}` : ""}`;
 }

@@ -1,9 +1,13 @@
+import { IGNORE_WARNINGS } from "./script-warnings.js";
+
 /**
  * GDScript that Godot runs headless to load every script and scene of the
  * project, and to compile every .gdshader (load() alone does not compile a shader; get_rid() makes the headless
  * renderer run Godot's shader compiler). Errors go to stderr; markers tell which file was being loaded.
  */
 export const CHECKER_SCRIPT = `extends SceneTree
+# Godot compiles this script with the project's warning settings, and one set to error would stop the check.
+${IGNORE_WARNINGS}
 
 const MARKER: String = "GODOTWRIGHT"
 

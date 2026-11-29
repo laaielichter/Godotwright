@@ -69,6 +69,7 @@ export function checkCommand(): Command {
             ...(options.scene ? { scene: options.scene } : {}),
             exclude: options.exclude,
             includeAddons: options.includeAddons,
+            ...(options.shaders ? { shaders: true } : {}),
             timeoutMs: options.timeout * 1000,
           });
           if (options.json) {

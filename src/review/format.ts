@@ -23,10 +23,11 @@ export function formatReviewSummary(report: ReviewReport): string {
   return `${out.join("\n")}\n`;
 }
 
-export function formatReview(report: ReviewReport, detail: Detail = "brief"): string {
+/** `infos`: list infos in brief output too (the findings were narrowed to a rule or to infos by name). */
+export function formatReview(report: ReviewReport, detail: Detail = "brief", options: { infos?: boolean } = {}): string {
   const out: string[] = [formatReviewSummary(report).trimEnd()];
 
-  const shown = detail === "full" ? report.findings : report.findings.filter((f) => f.severity !== "info").slice(0, BRIEF_FINDINGS);
+  const shown = detail === "full" ? report.findings : report.findings.filter((f) => options.infos || f.severity !== "info").slice(0, BRIEF_FINDINGS);
   const hidden = report.findings.length - shown.length;
   out.push("");
   out.push(`findings (${report.findings.length}):`);
@@ -38,5 +39,24 @@ export function formatReview(report: ReviewReport, detail: Detail = "brief"): st
   if (report.learning?.hidden) out.push(`  ${report.learning.hidden} ${report.learning.hidden === 1 ? "finding" : "findings"} hidden because they were marked as wrong (godotwright learn reset undoes this)`);
   if (report.learning?.downgraded.length) out.push(`  learned: ${report.learning.downgraded.join(", ")} reported as warnings, because Godot did not confirm them`);
   if (report.learning?.softened?.length) out.push(`  learned: ${report.learning.softened.join(", ")} reported one level lower, because they were marked as false alarms far more often than right`);
+  out.push(...formatControls(report).map((line) => `  ${line}`));
   return `${out.join("\n")}\n`;
+}
+
+/**
+ * What the project decided on purpose, so it is never silent: how many findings godotwright-ignore comments and rules
+ * turned off in godotwright.json left out (of the whole project), and the rules godotwright.json gives another level.
+ */
+export function formatControls(report: Pick<ReviewReport, "ignored" | "ruleLevels">): string[] {
+  const out: string[] = [];
+  const ignored = report.ignored;
+  if (ignored) {
+    const parts: string[] = [];
+    if (ignored.comments || !ignored.off.length) parts.push(`${plural(ignored.comments, "finding")} by godotwright-ignore comments`);
+    if (ignored.off.length) parts.push(`${plural(ignored.config, "finding")} of ${plural(ignored.off.length, "rule")} turned off in godotwright.json (${ignored.off.join(", ")})`);
+    out.push(`ignored on purpose (not in the findings or the scores): ${parts.join(", ")}`);
+  }
+  const levels = Object.entries(report.ruleLevels ?? {});
+  if (levels.length) out.push(`level set in godotwright.json: ${levels.map(([rule, level]) => `${rule} ${level}`).join(", ")}`);
+  return out;
 }

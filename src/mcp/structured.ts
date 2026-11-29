@@ -38,6 +38,8 @@ export const ReviewOutput = {
   project: z.string(),
   overall: z.number(),
   categories: z.record(z.string(), z.number()),
+  /** Findings of the whole project left out on purpose (godotwright-ignore comments, rules off in godotwright.json). */
+  ignored: z.number(),
 };
 export const CheckOutput = {
   ...common,
@@ -88,15 +90,24 @@ function capped(items: Item[], cap: number) {
   return { errors, warnings, findings: items.slice(0, cap), truncated: Math.max(0, items.length - cap) };
 }
 
-/** The review: scores and the findings the text lists (same focus and info filter), capped. */
-export function reviewData(report: ReviewReport, list: Finding[], cap: number): z.infer<typeof schemas.review> {
+/**
+ * The review: scores and the findings the text lists (same focus and info filter), capped. `ok`, `errors` and
+ * `warnings` count `counted` (default the list): the findings of the files focus, or of the whole project, whatever
+ * rules, categories or severities narrow the list to, so a filter that shows no errors is no all-clear.
+ */
+export function reviewData(report: ReviewReport, list: Finding[], cap: number, counted: Finding[] = list): z.infer<typeof schemas.review> {
   const counts = capped(list.map(fromFinding), cap);
+  const errors = counted.filter((f) => f.severity === "error").length;
+  const warnings = counted.filter((f) => f.severity === "warning").length;
   return {
-    ok: counts.errors === 0,
+    ok: errors === 0,
     ...counts,
+    errors,
+    warnings,
     project: report.project,
     overall: report.overall,
     categories: Object.fromEntries(report.categories.map((c) => [c.category, c.score])),
+    ignored: report.ignored?.count ?? 0,
   };
 }
 
