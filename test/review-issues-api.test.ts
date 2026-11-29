@@ -228,7 +228,8 @@ describe("a member named in a string (#219)", () => {
       'res://main.gd:4: error [api/unknown-signal] Signal "network_peer_connected" (named in connect()) is not declared on SceneTree, its parents or any class below it in this project. In Godot 4 it is a signal of MultiplayerAPI: multiplayer.peer_connected.',
       'res://main.gd:5: error [api/unknown-signal] Signal "connected_to_server" (named in connect()) is not declared on SceneTree, its parents or any class below it in this project. In Godot 4 it is a signal of MultiplayerAPI: multiplayer.connected_to_server.',
       'res://main.gd:7: error [api/unknown-signal] Signal "text_entered" (named in connect()) is not declared on LineEdit, its parents or any class below it in this project. In Godot 4 it is `text_submitted` (Godot 3 name).',
-      'res://main.gd:9: warning [api/unknown-signal] Signal "tab_close" (named in connect()) is not declared on TabBar, its parents or any class below it in this project. Did you mean: tab_close_pressed?',
+      // Godot's table says tab_closed, which no Godot 4 class has; src/api/renames.ts names TabBar's tab_close_pressed.
+      'res://main.gd:9: error [api/unknown-signal] Signal "tab_close" (named in connect()) is not declared on TabBar, its parents or any class below it in this project. In Godot 4 it is `tab_close_pressed` (Godot 3 name).',
     ]);
   });
 

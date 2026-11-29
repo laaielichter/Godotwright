@@ -1,6 +1,7 @@
 import { blocksOf } from "../godot/blocks.js";
 import { refId, type ResourceFile, type SceneNode } from "../godot/scene.js";
 import { formatVariant } from "../godot/variant.js";
+import { resolveResPath } from "../project/files.js";
 import type { ProjectData } from "../scan/scan.js";
 import type { Usage } from "../usages/usages.js";
 
@@ -176,7 +177,24 @@ export function renameNodePaths(
   return { skipped, renamedAt };
 }
 
-/** The scripts that declare `name` as a variable, and every script that extends one of them (by class_name or path). */
+/**
+ * The res:// path of the project script that `script` extends: by class_name, by uid, or by path. A path without a
+ * scheme starts from the script's own folder, as Godot reads `extends "base.gd"` (gdscript_analyzer.cpp joins it to
+ * the script's base dir). Undefined for a Godot class or a script that is not in the project.
+ */
+export function baseScriptOf(data: ProjectData, script: { path: string; extends?: string }): string | undefined {
+  const raw = script.extends?.trim().replace(/^["']|["']$/g, "");
+  if (!raw) return undefined;
+  const named = data.map.scripts.find((s) => s.className === raw);
+  if (named) return named.path;
+  const file = (raw.split(/(?<=\.gd)["']?\./)[0] ?? raw).replace(/["']$/, "");
+  if (file.startsWith("uid://")) return data.uids.get(file);
+  if (!/^(res:\/\/|\.\.?\/)|\.gd$/.test(file)) return undefined;
+  const path = resolveResPath(script.path.split("::")[0]!, file);
+  return data.map.scripts.some((s) => s.path === path) ? path : undefined;
+}
+
+/** The scripts that declare `name` as a variable, and every script that extends one of them (by class_name, path or uid). */
 export function scriptsWithVariable(data: ProjectData, name: string): Set<string> {
   const scripts = data.map.scripts;
   const out = new Set(scripts.filter((s) => s.variables.some((v) => v.name === name)).map((s) => s.path));
@@ -184,8 +202,8 @@ export function scriptsWithVariable(data: ProjectData, name: string): Set<string
     grew = false;
     for (const s of scripts) {
       if (out.has(s.path) || !s.extends) continue;
-      const base = scripts.find((b) => out.has(b.path) && (b.className === s.extends || b.path === s.extends));
-      if (base) {
+      const base = baseScriptOf(data, s);
+      if (base && out.has(base)) {
         out.add(s.path);
         grew = true;
       }

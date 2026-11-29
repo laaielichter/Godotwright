@@ -11,7 +11,8 @@ import { formatVariant, isCall, type Variant } from "../godot/variant.js";
 import { fromResPath, readResourceAt, toResPath, withLoadPaths } from "../project/files.js";
 import { reviewProject } from "../review/review.js";
 import { lockedInstances } from "../review/checks/integrity.js";
-import { loadProject, projectRootOf } from "../scan/scan.js";
+import { baseScriptOf } from "../rename/scenes.js";
+import { loadProject, projectRootOf, type ProjectData } from "../scan/scan.js";
 import { findUsages, type Usage } from "../usages/usages.js";
 import { BEFORE_NODE_PATHS, NODE_NAME, headerAttrText, joinPath, lineHunks, structureEdit, withHeaderAttr, type StructureEdit, type StructureResult } from "./structure.js";
 import { generateUid, uidOf } from "./uid.js";
@@ -247,16 +248,20 @@ function nodeUsages(root: string, name: string): Usage[] {
 function nodeExportOf(api: GodotApi, root: string, type: string | undefined, element: string | undefined): { cls: string; array: boolean } | undefined {
   const nativeOf = (name: string | undefined): string | undefined => {
     let at = name;
-    let scripts: { className?: string; extends?: string; path: string }[] | undefined;
+    let data: ProjectData | undefined;
+    /** The script whose `extends` is `at`: a path in it starts from that script's folder (`extends "base.gd"`). */
+    let holder: { path: string; extends?: string } | undefined;
     for (let depth = 0; at && depth < 8; depth++) {
       if (api.getClass(at)?.name === at) return at;
       try {
-        scripts ??= loadProject(root).map.scripts;
+        data ??= loadProject(root);
       } catch {
         return undefined;
       }
       const wanted = at.replace(/^"|"$/g, "");
-      at = scripts.find((s) => s.className === wanted || s.path === wanted)?.extends;
+      const next = holder ? baseScriptOf(data, holder) : data.map.scripts.find((s) => s.className === wanted || s.path === wanted)?.path;
+      holder = data.map.scripts.find((s) => s.path === next);
+      at = holder?.extends;
     }
     return undefined;
   };
@@ -270,6 +275,9 @@ function nodeExportOf(api: GodotApi, root: string, type: string | undefined, ele
 /** A node path as Godot saves an exported node: NodePath("..."), or an Array of them. Takes a bare path, a string or NodePath(...). */
 function nodeExportValue(label: string, raw: string, ref: { cls: string; array: boolean }): string {
   if (raw === "null" && !ref.array) return "null";
+  // An Array is never null: null (or []) empties it. Godot resizes the array to the paths it is given (packed_scene.cpp,
+  // the deferred node paths), so the export keeps its typed Array, with no node in it.
+  if (ref.array && (raw === "null" || raw.replace(/\s/g, "") === "[]")) return "[]";
   const one = (item: Variant | string): string => {
     const path = typeof item === "string" ? item : isCall(item, "NodePath") && typeof item.args[0] === "string" ? item.args[0] : undefined;
     if (path === undefined || path.trim() === "") throw new SceneError(`${label} takes ${ref.array ? `an Array of ${ref.cls} nodes: give node paths ([NodePath("../A"), "B"] or ../A, B)` : `a ${ref.cls} node: give its path from this node (../Floor, or NodePath("../Floor"))`}`);

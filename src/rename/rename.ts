@@ -4,11 +4,13 @@ import { GLOBAL_SCOPES, GodotApi } from "../api/api.js";
 import { JournalWriter } from "../journal/journal.js";
 import { codeMask } from "../migrate/migrate.js";
 import { fromResPath, isInside, withoutSubResource } from "../project/files.js";
+import { assertWritable } from "../project/protect.js";
 import { reviewProject } from "../review/review.js";
 import { KEYWORDS } from "../review/tokens.js";
 import { loadProject, projectRootOf, type ProjectData } from "../scan/scan.js";
-import { findUsages, type Usage, type UsageKind } from "../usages/usages.js";
-import { renameActionValues, renameNodePaths, renameSavedProperty, renameScriptClass, scriptsWithVariable } from "./scenes.js";
+import { findUsages, relativeResourcePaths, type Usage, type UsageKind } from "../usages/usages.js";
+import { nodePathTokens, Receivers, renamePathSegments, type Verdict } from "./receivers.js";
+import { renameActionValues, renameNodePaths, renameSavedProperty, renameScriptClass, sceneTree, scriptsWithVariable } from "./scenes.js";
 
 export class RenameError extends Error {}
 
@@ -75,11 +77,14 @@ const swapSegments = (path: string, from: string, to: string): string =>
     .map((p) => (p === from ? to : p))
     .join("/");
 
-/** Replaces the name where it is code (not in strings or comments) on one GDScript line. */
-export function replaceInCode(line: string, from: string, to: string): string {
+/**
+ * Replaces the name where it is code (not in strings or comments) on one GDScript line. `rename`, when given, says for
+ * each place (by its offset in `line`) whether to rename it there.
+ */
+export function replaceInCode(line: string, from: string, to: string, rename?: (offset: number) => boolean): string {
   const mask = codeMask(line, {});
   const re = new RegExp(`(?<![\\w$%])${esc(from)}(?!\\w)`, "g");
-  return line.replace(re, (m: string, offset: number) => (mask[offset] ? to : m));
+  return line.replace(re, (m: string, offset: number) => (mask[offset] && (!rename || rename(offset)) ? to : m));
 }
 
 /** Replaces the name inside string literals where Godot looks it up: "name", &"name", and as a segment of a node path. */
@@ -89,11 +94,15 @@ export function replaceInStrings(line: string, from: string, to: string): string
   );
 }
 
-/** Replaces a node name inside $Path/To/Node and %Unique tokens. */
+/** Replaces a node name inside the $Path/To/Node and %Unique tokens of the code; `$Sprite.play()` keeps its `.play()`. */
 function replaceInNodePaths(line: string, from: string, to: string): string {
-  return line.replace(/([$%])("?)([A-Za-z_./][\w./]*)\2/g, (m: string, sigil: string, q: string, path: string) =>
-    path.split("/").includes(from) ? `${sigil}${q}${swapSegments(path, from, to)}${q}` : m,
-  );
+  let out = "";
+  let at = 0;
+  for (const t of nodePathTokens(line)) {
+    out += `${line.slice(at, t.start)}${t.sigil}${renamePathSegments(t.written, from, to)}`;
+    at = t.end;
+  }
+  return out + line.slice(at);
 }
 
 /** In a scene or resource file: the attribute that holds a node name, signal, method or group. */
@@ -118,52 +127,161 @@ function replaceInScene(line: string, u: Usage, from: string, to: string): strin
 interface Roles {
   /** Declared in GDScript: a function, signal, variable, constant, enum or class. */
   code: boolean;
-  /** A node in a scene, or an autoload (a node under /root): paths in strings name it. */
+  /** A node in a scene, or an autoload (a node under /root): node paths in strings name it. */
   node: boolean;
-  /** An input action, a group or an autoload: Godot looks the bare name up in any string. */
-  lookedUp: boolean;
+  /** An input action: Input, InputMap and InputEvent calls look it up. */
+  action: boolean;
+  /** A group: the group calls of Node and SceneTree look it up. */
+  group: boolean;
   /** A Godot class or global that the project does not declare itself: code that names it means Godot's. */
   engine: boolean;
 }
+
+const pascal = (name: string): string => name.replace(/(?:^|_)([a-z0-9])/g, (_m: string, c: string) => c.toUpperCase());
+/** A table of method names (with their C# names) to the positions of the arguments that hold a name. */
+const argTable = (entries: [string, number[]][]): Map<string, number[]> => new Map(entries.flatMap(([name, at]): [string, number[]][] => [[name, at], [pascal(name), at]]));
 
 /** Calls whose string arguments Godot looks up as a method, signal or property of the object. */
 const LOOKUP_CALLS = new Set([
   ..."call callv call_deferred has_method connect disconnect is_connected emit_signal has_signal has_user_signal add_user_signal set get set_deferred get_indexed set_indexed Callable Signal rpc rpc_id tween_property tween_method call_group call_group_flags set_group set_group_flags".split(" "),
   ..."Call Callv CallDeferred HasMethod Connect Disconnect IsConnected EmitSignal HasSignal HasUserSignal AddUserSignal Set Get SetDeferred GetIndexed SetIndexed Rpc RpcId TweenProperty TweenMethod CallGroup CallGroupFlags SetGroup SetGroupFlags".split(" "),
 ]);
+/** Object.get and Object.set (and their C# names): a Dictionary has a get and a set of its own, whose keys are no members. */
+const GET_SET = new Set(["get", "set", "Get", "Set"]);
+/** Methods that take an input action name, by argument (Input, InputMap and InputEvent in Godot 4.7). */
+const ACTION_ARGS = argTable([
+  ...[
+    "action_press", "action_release", "get_action_raw_strength", "get_action_strength", "is_action_just_pressed", "is_action_just_pressed_by_event", "is_action_just_released",
+    "is_action_just_released_by_event", "is_action_pressed", "is_action", "is_action_released", "action_add_event", "action_erase_event", "action_erase_events",
+    "action_get_deadzone", "action_get_events", "action_has_event", "action_set_deadzone", "add_action", "erase_action", "get_action_description", "has_action",
+  ].map((name): [string, number[]] => [name, [0]]),
+  ["get_axis", [0, 1]],
+  ["get_vector", [0, 1, 2, 3]],
+  ["event_is_action", [1]],
+]);
+/** Methods that take a group name, by argument (Node and SceneTree in Godot 4.7). */
+const GROUP_ARGS = argTable([
+  ...["add_to_group", "is_in_group", "remove_from_group", "call_group", "get_first_node_in_group", "get_node_count_in_group", "get_nodes_in_group", "notify_group", "set_group", "has_group"].map((name): [string, number[]] => [name, [0]]),
+  ...["call_group_flags", "notify_group_flags", "set_group_flags"].map((name): [string, number[]] => [name, [1]]),
+]);
+/** Calls that look a node up by its path or name (Node in Godot 4.7, and the NodePath constructor). */
+const NODE_ARGS = argTable(["get_node", "get_node_or_null", "has_node", "get_node_and_resource", "has_node_and_resource", "find_child", "find_children"].map((name): [string, number[]] => [name, [0]]));
+NODE_ARGS.set("NodePath", [0]);
 
-/** Whether the string literal that starts at `at` is one of the first arguments of a call in LOOKUP_CALLS. */
-function inLookupCall(line: string, at: number): boolean {
+/** The call whose arguments hold the string literal that starts at `at`: its name, where the name starts, which argument it is and how many there are. */
+interface CallAround {
+  name: string;
+  nameAt: number;
+  arg: number;
+  /** Arguments of the call; undefined when the call goes on past the line. */
+  args?: number;
+  /** The receiver before the name: none, the object itself (self, this, base, super) or another. */
+  receiver: "none" | "self" | "other";
+}
+
+function callAround(line: string, at: number): CallAround | undefined {
   let depth = 0;
   let commas = 0;
   for (let i = at - 1; i >= 0; i--) {
     const c = line[i];
     if (c === '"' || c === "'") {
       const open = line.lastIndexOf(c, i - 1);
-      if (open < 0) return false;
+      if (open < 0) return undefined;
       i = open;
     } else if (c === ")" || c === "]" || c === "}") depth++;
     else if (c === "(" || c === "[" || c === "{") {
-      if (depth > 0) depth--;
-      else return c === "(" && commas <= 2 && LOOKUP_CALLS.has(/([A-Za-z_]\w*)\s*$/.exec(line.slice(0, i))?.[1] ?? "");
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      if (c !== "(") return undefined;
+      const head = line.slice(0, i);
+      const name = /([A-Za-z_]\w*)\s*(?:<[^<>()]*>\s*)?$/.exec(head);
+      if (!name) return undefined;
+      const before = head.slice(0, name.index).trimEnd();
+      const receiver = !before.endsWith(".") ? "none" : /(?<![\w.$%])(?:self|super|this|base)\s*\.$/.test(before) ? "self" : "other";
+      return { name: name[1]!, nameAt: name.index, arg: commas, receiver, ...argsOf(line, i) };
     } else if (c === "," && depth === 0) commas++;
   }
-  return false;
+  return undefined;
+}
+
+/** How many arguments the call whose `(` is at `open` has, when it closes on the line. */
+function argsOf(line: string, open: number): { args?: number } {
+  let depth = 0;
+  let commas = 0;
+  let any = false;
+  for (let i = open + 1; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === '"' || c === "'") {
+      const close = line.indexOf(c, i + 1);
+      if (close < 0) return {};
+      i = close;
+      any = true;
+    } else if (c === "(" || c === "[" || c === "{") {
+      depth++;
+      any = true;
+    } else if (c === ")" || c === "]" || c === "}") {
+      if (depth === 0) return { args: any ? commas + 1 : 0 };
+      depth--;
+    } else if (c === "," && depth === 0) commas++;
+    else if (c !== " " && c !== "\t") any = true;
+  }
+  return {};
+}
+
+/** How a line of code is read for a rename: who a member belongs to, and which spans are node paths. */
+interface LineContext {
+  /** The verdict for the use of the name at `at` (a member name, or the name of a lookup call), in `text`. */
+  verdict?: (text: string, at: number) => Verdict;
+  /** Spans of `$Path` and `%Name` tokens; their quoted parts are left to replaceInNodePaths. */
+  nodePaths?: { start: number; end: number }[];
 }
 
 /**
- * Renames the name in the string literals of one line of code where it means what is renamed, and says whether a
- * literal that may mean it was left as it is (a person must look). A literal equal to the name is a use when Godot looks
- * that kind of name up in any string (a node, an action, a group, an autoload), or, for something declared in code, when
- * it is an argument of call(), connect(), emit_signal(), set() and the like; anim.play("attack") is not. A segment of a
- * path in a string is a use when the name is a node. A res:// or uid:// path is never changed here.
+ * Renames the name in the string literals of one line of code where Godot looks it up as what is renamed, and says
+ * whether a literal that may mean it was left as it is (a person must look). A literal equal to the name is a use only as
+ * the argument Godot reads it from: an input action in Input, InputMap and InputEvent calls (and `.action =`), a group
+ * in the group calls of Node and SceneTree, a node in get_node, has_node, find_child and NodePath (and `^"..."`), and
+ * something declared in code in call(), connect(), emit_signal(), set() and the like (not Dictionary.get(key, default),
+ * and not a member of the same name of another object's Godot class). anim.play("attack"), print("attack") and
+ * {"attack": 3} are not. A segment of a path in a string is a use when the name is a node. A res:// or uid:// path is
+ * never changed here.
  */
-function replaceLiterals(line: string, from: string, to: string, roles: Roles): { text: string; left: boolean } {
+function replaceLiterals(line: string, from: string, to: string, roles: Roles, context: LineContext = {}): { text: string; left: boolean } {
   let left = false;
-  const text = line.replace(/(&?)(["'])([^"'\n]*)\2/g, (m: string, amp: string, q: string, body: string, at: number) => {
+  const text = line.replace(/([&^]?)(["'])([^"'\n]*)\2/g, (m: string, prefix: string, q: string, body: string, at: number) => {
     if (body.includes("://")) return m;
-    if (body === from) {
-      if (roles.node || roles.lookedUp || (roles.code && inLookupCall(line, at))) return `${amp}${q}${to}${q}`;
+    if (context.nodePaths?.some((p) => at >= p.start && at < p.end)) return m;
+    const nodePath = prefix === "^";
+    const renamed = (b: string) => `${prefix}${q}${b}${q}`;
+    if (body === from || body === `%${from}`) {
+      const call = callAround(line, at);
+      const argOf = (table: Map<string, number[]>) => call !== undefined && (table.get(call.name)?.includes(call.arg) ?? false);
+      if (roles.node && (nodePath || argOf(NODE_ARGS))) return renamed(body === from ? to : `%${to}`);
+      if (body !== from) {
+        // "%Name" outside get_node(): a node path kept somewhere, to look at.
+        if (roles.node) left = true;
+        return m;
+      }
+      if (roles.action && (argOf(ACTION_ARGS) || /\b[Aa]ction\s*[!=]?=\s*$/.test(line.slice(0, at)))) return renamed(to);
+      if (roles.group && argOf(GROUP_ARGS)) return renamed(to);
+      if (roles.code && call && LOOKUP_CALLS.has(call.name) && call.arg <= 2) {
+        const getSet = GET_SET.has(call.name);
+        // Object.get takes one argument: get(key, default) is a Dictionary's, whose keys are not members.
+        if (/^[Gg]et$/.test(call.name) && call.args !== 1) {
+          left = true;
+          return m;
+        }
+        // Without a resolver (C#), another object's Get/Set is left; other calls are renamed as before.
+        const verdict = context.verdict ? context.verdict(line, call.nameAt) : getSet && call.receiver === "other" ? "unsure" : "own";
+        if (verdict === "keep" || (getSet && call.receiver === "other" && verdict !== "own")) {
+          left = true;
+          return m;
+        }
+        if (verdict === "unsure") left = true;
+        return renamed(to);
+      }
       left = true;
       return m;
     }
@@ -173,7 +291,7 @@ function replaceLiterals(line: string, from: string, to: string, roles: Roles): 
       left = true;
       return m;
     }
-    return `${amp}${q}${parts.map((p) => (p === from ? to : p === `%${from}` ? `%${to}` : p)).join("/")}${q}`;
+    return renamed(parts.map((p) => (p === from ? to : p === `%${from}` ? `%${to}` : p)).join("/"));
   });
   return { text, left };
 }
@@ -202,6 +320,32 @@ function globalGroupLine(lines: string[], name: string): number | undefined {
     else if (section === "global_group" && new RegExp(`^"?${esc(name)}"?\\s*=`).test(line)) return i + 1;
   }
   return undefined;
+}
+
+/**
+ * Refuses a node rename that gives a node the name of a sibling: in its own scene, or in a scene that instances or
+ * inherits it and adds a child of that name under the same parent. Godot keeps only one child per name (the editor
+ * renames the incoming one, a game loses the other from get_node), so NodePaths would reach the wrong node.
+ */
+function refuseSiblingClash(data: ProjectData, from: string, to: string, inScope: (file: string) => boolean, trees: Map<string, Map<string, boolean>>): void {
+  for (const [file, res] of data.resources) {
+    if (res.kind !== "scene") continue;
+    const tree = sceneTree(data, file, from, inScope, trees);
+    for (const [path, renamed] of tree) {
+      if (!renamed || path === ".") continue;
+      const parent = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
+      const sibling = parent === "." ? to : `${parent}/${to}`;
+      if (!tree.has(sibling)) continue;
+      const here = res.nodes.some((n) => n.path === sibling && (n.type !== undefined || n.instanceRef !== undefined));
+      throw new RenameError(`${file}: ${parent} already has a child called ${to}${here ? "" : " (from the scene it instances)"}, so ${path} cannot take that name; pick another name`);
+    }
+  }
+}
+
+/** Every file a rename writes, moves or moves to must be writable: checked before the first write, so a protected one changes nothing. */
+export function assertRenameWritable(root: string, newText: Map<string, string>, moves: { from: string; to: string }[]): void {
+  for (const full of newText.keys()) assertWritable(full);
+  for (const m of moves) for (const p of [m.from, m.to]) assertWritable(fromResPath(root, p));
 }
 
 /**
@@ -247,7 +391,7 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
   const settingsLines = open("res://project.godot")?.lines ?? [];
 
   const usages = [...report.usages];
-  let roles: Roles = { code: false, node: false, lookedUp: false, engine: false };
+  let roles: Roles = { code: false, node: false, action: false, group: false, engine: false };
   let sceneNode = false;
   if (isFile) {
     if (!report.resource?.exists) throw new RenameError(`${from} does not exist in the project`);
@@ -268,7 +412,7 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
       return cls !== undefined && api.ownMembers(cls, from).length > 0;
     }));
     const kinds = new Set(usages.map((u) => u.kind));
-    roles = { code, node: kinds.has("scene node") || kinds.has("autoload"), lookedUp: kinds.has("input action") || kinds.has("group") || kinds.has("autoload"), engine };
+    roles = { code, node: kinds.has("scene node") || kinds.has("autoload"), action: kinds.has("input action"), group: kinds.has("group"), engine };
     sceneNode = kinds.has("scene node");
     // A node named after its class (Sprite2D, Timer): the class in code stays Godot's, so it is not a name in code to check.
     const reserved = reservedName(to, engine ? usages.filter((u) => u.kind !== "reference") : usages);
@@ -289,6 +433,7 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
   const nodeRenames = new Map<string, Set<number>>();
   if (!isFile && sceneNode) {
     const trees = new Map<string, Map<string, boolean>>();
+    refuseSiblingClash(data, from, to, inScope, trees);
     for (const [file] of data.resources) {
       if (!inScope(file) || !/\.(tscn|tres)$/.test(file)) continue;
       const f = open(file);
@@ -298,6 +443,25 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
       nodeRenames.set(file, done.renamedAt);
     }
   }
+  let receivers: Receivers | undefined;
+  /**
+   * A line of a GDScript file at `holder` with its relative paths pointing where they did before the move: preload()
+   * and extends paths start from the script's folder, load() paths from res://.
+   */
+  const moveRelative = (holder: string, text: string): string => {
+    const mask = codeMask(text, {});
+    const code = text.split("").map((c, i) => (mask[i] ? c : " ")).join("");
+    const place = holder === from ? to : holder;
+    let out = "";
+    let at = 0;
+    for (const p of relativeResourcePaths(holder, text, code)) {
+      const target = p.path === from ? to : p.path;
+      if (target === p.path && (place === holder || !p.fromScript)) continue;
+      out += `${text.slice(at, p.start)}${p.fromScript ? pathFor(place, target, true) : target.slice("res://".length)}`;
+      at = p.end;
+    }
+    return out + text.slice(at);
+  };
   /** `from` as a whole quoted res:// path (or one with ::sub_resource, or an autoload's "*res://..."). */
   const resPath = () => new RegExp(`(["']\\*?)${esc(from)}(?=["']|::)`, "g");
   const uids = isFile ? [...data.uids].filter(([, p]) => p === from).map(([u]) => u) : [];
@@ -321,10 +485,12 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
       const kinds = new Set<UsageKind>(uses.map((u) => u.kind));
       let after = before;
       let left = false;
+      let leftCode = false;
       if (isFile) {
         after = before.replace(resPath(), `$1${to}`);
         // An ext_resource path written relative to the scene stays relative (#248).
         if (isScene) after = after.replace(/(\[ext_resource\b[^\n]*?\bpath=")([^"]*)(")/, (m: string, a: string, p: string, b: string) => (p.includes("://") || p === "" ? m : `${a}${pathFor(file, to, true)}${b}`));
+        else if (/\.gd$/.test(file)) after = moveRelative(file, after);
       } else if (isScene) {
         for (const u of uses) {
           // A node of another scene that keeps its name (an addon's) is not renamed where this scene changes it.
@@ -338,16 +504,27 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
         else if (roles.engine) continue;
       } else {
         const inCode = [...kinds].some((k) => k !== "string" && k !== "node path");
-        if (inCode && !roles.engine) after = replaceInCode(after, from, to);
-        if (inCode || kinds.has("node path")) after = replaceInNodePaths(after, from, to);
-        ({ text: after, left } = replaceLiterals(after, from, to, roles));
+        // Whose member each use is: Godot's own member of the same name (anim.play() on an AnimationPlayer) stays.
+        const verdict = roles.code ? (text: string, at: number): Verdict => (receivers ??= new Receivers(data, from)).verdict(file, line, text, at) : undefined;
+        ({ text: after, left } = replaceLiterals(before, from, to, roles, { ...(verdict ? { verdict } : {}), nodePaths: nodePathTokens(before) }));
+        if (inCode && !roles.engine) {
+          const text = after;
+          after = replaceInCode(text, from, to, (at) => {
+            const v = verdict?.(text, at) ?? "own";
+            if (v === "keep" || v === "unsure") leftCode = true;
+            return v !== "keep";
+          });
+        }
+        if (roles.node) after = replaceInNodePaths(after, from, to);
+        else if (nodePathTokens(after).some((t) => renamePathSegments(t.written, from, to) !== t.written)) leftCode = true;
         // Godot's own class on a line that does not name the node: not a use of what is renamed.
-        if (after === before && !left && roles.engine && [...kinds].every((k) => k === "reference")) continue;
+        if (after === before && !left && !leftCode && roles.engine && [...kinds].every((k) => k === "reference")) continue;
       }
       // A file named by its uid only (run/main_scene="uid://...") is still found there after the move.
       if (isFile && after === before && uids.some((u) => before.includes(`"${u}"`)) && !before.includes(from)) continue;
       if (after !== before) f.lines[line - 1] = after;
       if (after === before) skipped.push(uses[0]!);
+      else if (leftCode) skipped.push(uses.find((u) => u.kind !== "string") ?? uses[0]!);
       else if (left) skipped.push({ ...uses[0]!, kind: "string" });
     }
   }
@@ -378,6 +555,9 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
       if (!f || !f.lines.some((l) => l.includes(from))) continue;
       f.lines = f.lines.map((l) => (l.includes(from) ? l.replace(resPath(), `$1${to}`) : l));
     }
+    // A script that moves: its preload() and extends paths written relative to its folder must start from the new one.
+    const script = data.sources.has(from) && /\.gd$/.test(from) ? open(from) : undefined;
+    if (script) script.lines = script.lines.map((l, i) => (l === script.original[i] ? moveRelative(from, l) : l));
     // A scene or resource that moves: the ext_resource paths it writes relative to its folder must start from the new one.
     const moving = data.resources.get(from);
     const f = moving ? open(from) : undefined;
@@ -415,6 +595,7 @@ function fileOrder(usages: Usage[], file: string): number {
 /** Writes a planned rename through the journal: every file or none (godot_undo reverts it), with the review errors before and after. */
 export function applyRename(root: string, plan: RenamePlan, newText: Map<string, string>): RenamePlan {
   const { from, to, moves } = plan;
+  assertRenameWritable(root, newText, moves);
   const errors = () => reviewProject(root).categories.reduce((n, c) => n + c.errors, 0);
   const before = errors();
   const journal = new JournalWriter(root, "rename", `${from} -> ${to}`);

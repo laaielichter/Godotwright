@@ -10,11 +10,13 @@ import { MOVED } from "../review/checks/api.js";
 import { assertWritable } from "../project/protect.js";
 import { DOTNET_TARGET_FRAMEWORK, GODOT_NET_SDK } from "../scaffold/project.js";
 import { csharpMigrationContext, migrateCSharp, migrateCsproj, type CSharpMigrationContext } from "./csharp.js";
-import { propertyRename } from "./renames.js";
+import { functionRename, propertyRename, signalRename } from "../api/renames.js";
+import { TREE_SIGNALS_GONE } from "./renames.js";
 import { migrateShader } from "./shader.js";
 
 /** One mechanical rewrite in a script. */
 export interface Change {
+  /** The line in the migrated code (`code`), which is what --write puts on disk. */
   line: number;
   rule: string;
   from: string;
@@ -23,6 +25,7 @@ export interface Change {
 
 /** Godot 3 code the migration saw but cannot rewrite safely. */
 export interface Leftover {
+  /** The line in the migrated code (`code`). */
   line: number;
   message: string;
 }
@@ -65,9 +68,35 @@ const EXTRA_FUNCTIONS: Record<string, string> = {
   http_unescape: "uri_decode",
   percent_encode: "uri_encode",
   percent_decode: "uri_decode",
-  // Vector2.tangent() (Godot's table lists it as a property, but it was a method).
-  tangent: "orthogonal",
 };
+
+/**
+ * The force calls of Godot 3's bodies, servers and direct body states, by the Godot 4 name in 2D and in 3D. Godot 3's
+ * 2D forces were constant: they added to the body's applied force, which stayed until it was set again (3.6
+ * servers/physics_2d/body_2d_sw.h), so they are Godot 4's add_constant_ forms. Godot 3's 3D forces were cleared after
+ * every step (3.6 servers/physics/body_sw.cpp), as Godot 4's apply_ forms are. `at` is the index of the first argument
+ * after the body of a server call, `count` the number of arguments, and `swap` marks the 2D (offset, force) order,
+ * which is (force, position) in Godot 4.
+ */
+const FORCES: Record<string, { at: number; count: number; two: string; three: string; swap: boolean }> = {
+  add_force: { at: 0, count: 2, two: "add_constant_force", three: "apply_force", swap: true },
+  add_central_force: { at: 0, count: 1, two: "add_constant_central_force", three: "apply_central_force", swap: false },
+  add_torque: { at: 0, count: 1, two: "add_constant_torque", three: "apply_torque", swap: false },
+  body_add_force: { at: 1, count: 3, two: "body_add_constant_force", three: "body_apply_force", swap: true },
+  body_add_central_force: { at: 1, count: 2, two: "body_add_constant_central_force", three: "body_apply_central_force", swap: false },
+  body_add_torque: { at: 1, count: 2, two: "body_add_constant_torque", three: "body_apply_torque", swap: false },
+};
+
+/**
+ * Functions calls() rewrites with their arguments: the rename table's name alone would be wrong (dectime is not
+ * move_toward with the same arguments, a 2D add_force is not apply_force), so the plain function rename leaves them
+ * to calls(). A call calls() cannot rewrite (over several lines, or a dimension it cannot tell) keeps its Godot 3 name
+ * with a TO DO, so the TO DO still holds on the next run.
+ */
+const CALL_REWRITES = new Set(["dectime", ...Object.keys(FORCES)]);
+
+/** The functions whose value is what the called function returns: a coroutine's state, when it is one. */
+const CALLS_THROUGH = new Set(["call", "callv", "call_func", "call_funcv"]);
 
 /** Godot 3 built-in signal names of the SceneTree, with the Godot 4 name. */
 const TREE_SIGNALS: Record<string, string> = { idle_frame: "process_frame" };
@@ -372,6 +401,8 @@ class Migrator {
   private readonly notes: string[] = [];
   /** Lines added above the first line: script annotations (@tool, @icon), which Godot 4 wants before extends and class_name. */
   private readonly header: string[] = [];
+  /** Changes that moved a whole line into the header, by their line there (0-based). */
+  private readonly moved = new Map<Change, number>();
   private line = 0;
   private index = 0;
   private lines: string[] = [];
@@ -407,6 +438,8 @@ class Migrator {
   private readonly indentUnit: string;
   /** Variables this script declares with a type (`var agent: NavigationAgent2D`), by name. */
   private readonly typedVars: Map<string, string>;
+  /** Variables this script declares with get_tree() as their value (`var tree = get_tree()`). */
+  private readonly treeVars: Set<string>;
 
   constructor(
     private readonly api: GodotApi,
@@ -458,7 +491,9 @@ class Migrator {
     const isRigidBody = engineBase !== undefined && (this.api.inheritsFrom(engineBase, "RigidBody2D") || this.api.inheritsFrom(engineBase, "RigidBody3D"));
     this.rigidMode = isRigidBody && !/^\s*(?:export\b.*|onready\s+|@\w+.*)?\b(?:var|const)\s+mode\b/m.test(source) && !this.members.has("mode") && !this.defined.has("set_mode");
     this.typedVars = new Map([...source.matchAll(/^\s*(?:[^#"'\n]*?\s)?var\s+(\w+)\s*:\s*([A-Za-z_]\w*)\b(?!\s*\.)/gm)].map((m) => [m[1] as string, m[2] as string]));
-    const indents = [...source.matchAll(/^([ \t]+)\S/gm)].map((m) => m[1] as string);
+    this.treeVars = new Set([...source.matchAll(/^\s*(?:@?onready\s+)?var\s+(\w+)\s*(?::\s*SceneTree\s*)?:?=\s*get_tree\s*\(\s*\)\s*(?:#.*)?$/gm)].map((m) => m[1] as string));
+    // Comment lines are left out: a comment can be indented by anything.
+    const indents = [...source.matchAll(/^([ \t]+)[^\s#]/gm)].map((m) => m[1] as string);
     this.indentUnit = indents.some((i) => i.startsWith("\t")) || indents.length === 0 ? "\t" : " ".repeat(Math.min(...indents.map((i) => i.length)));
   }
 
@@ -494,9 +529,19 @@ class Migrator {
       if (!this.continuation && /^(?:extends|class_name)\b/.test(line)) this.headerSeen = true;
       return migrated;
     });
+    // Line numbers of the migrated code, which --write puts on disk and the C# trial build reports in: the script
+    // annotations moved above line 1, and the lines super() and freeze add below theirs, push the lines after them down.
+    const lineOf: number[] = [];
+    let shift = this.header.length;
+    for (const [i, text] of out.entries()) {
+      lineOf[i + 1] = i + 1 + shift;
+      shift += text.split("\n").length - 1;
+    }
     if (this.header.length > 0) out[0] = [...this.header, out[0]].join("\n");
     // A TO DO that only holds for Godot 3 code: the script has other Godot 3 code, or its project is still Godot 3's.
     if (this.godot3Project || this.changes.length > 0 || this.left.length > 0) for (const l of this.maybe) this.left.push(l);
+    for (const item of [...this.changes, ...this.left]) item.line = lineOf[item.line] ?? item.line;
+    for (const [change, at] of this.moved) change.line = at + 1;
     this.left.sort((a, b) => a.line - b.line);
     return {
       code: out.join("\n"),
@@ -602,6 +647,7 @@ class Migrator {
       else if (tool) {
         this.header.push("@tool");
         this.note("annotation", "tool", "@tool (moved to the top of the script, before extends and class_name)");
+        this.moved.set(this.changes[this.changes.length - 1]!, this.header.length - 1);
         line = line.slice(tool[0].length).trimStart();
       }
       // class_name Enemy, "res://icon.svg": the icon is the @icon annotation, at the top of the script.
@@ -639,11 +685,14 @@ class Migrator {
       if (/[=(,[{+\-*/%<>!&|^~:]$/.test(before) || /(?<![\w.$])(?:return|if|elif|while|and|or|not|in|await|else)$/.test(before)) return `super.${m[1]}(`;
       return undefined;
     });
-    // PackedScene.instance() is instantiate(); a script's own instance() (a singleton, a pool) stays.
+    // PackedScene.instance() is instantiate(); a script's own instance() (a singleton, a pool) stays, and so does one
+    // on a value that can be the project's when the project declares an instance() (with a TO DO). load(...),
+    // preload(...) and ResourceLoader.load(...) give the PackedScene.
     line = this.sub(line, /\.instance\s*\(/g, "rename", (m, mask) => {
       const receiver = receiverAt(m.input, m.index + 1, mask);
       if (receiver === "self" && this.defined.has("instance")) return undefined;
       if (this.projectClass(receiver) && this.classFuncs(receiver).has("instance")) return undefined;
+      if (!/^(?:(?:pre)?load|ResourceLoader\s*\.\s*load)\s*\(/.test(receiver) && this.projectsOwn("instance", receiver, this.defined, this.methods, this.ctx?.funcs, "instance() of a PackedScene is instantiate() in Godot 4")) return undefined;
       return ".instantiate(";
     });
 
@@ -678,8 +727,8 @@ class Migrator {
     // has no method of the Godot 3 name, and the name is not the project's own.
     line = this.sub(line, /\b([a-z_]\w*)(?=\s*\()/g, "rename", (m, mask) => {
       const name = m[1] as string;
-      const to = r.functions?.[name] ?? EXTRA_FUNCTIONS[name];
-      if (!to || this.names.methods.has(name)) return undefined;
+      const to = functionRename(r, name) ?? (Object.hasOwn(EXTRA_FUNCTIONS, name) ? EXTRA_FUNCTIONS[name] : undefined);
+      if (!to || this.names.methods.has(name) || CALL_REWRITES.has(name)) return undefined;
       return this.projectsOwn(name, receiverAt(m.input, m.index, mask), this.defined, this.methods, this.ctx?.funcs, `${name}() is ${to}() in Godot 4`) ? undefined : to;
     });
     // Renamed properties: only where Godot 4 has no property, constant or signal of the Godot 3 name, and it is not
@@ -726,7 +775,17 @@ class Migrator {
       this.todo(`_init(...)${from.trim()}: the base class's _init is called with super(${args}) in Godot 4, as the first line of _init; move the body to its own lines and write it there`);
       return line;
     }
-    const to = `${line.slice(0, paramsClose + 1)}${end[1]}${end[2]}\n${head[1]}${this.indentUnit}super(${args})`;
+    // super() goes in at the indentation of the body: the first line below that holds code (a comment can be indented
+    // by anything, and so can the lines inside brackets elsewhere in the script).
+    let indent = `${head[1]}${this.indentUnit}`;
+    for (let k = this.index + 1; k < this.lines.length; k++) {
+      const next = this.lines[k] as string;
+      if (!next.trim() || /^\s*#/.test(next)) continue;
+      const lead = /^[ \t]*/.exec(next)![0];
+      if (lead.length > head[1]!.length && lead.startsWith(head[1]!)) indent = lead;
+      break;
+    }
+    const to = `${line.slice(0, paramsClose + 1)}${end[1]}${end[2]}\n${indent}super(${args})`;
     this.note("super", line.slice(head[1]!.length).trim(), to.trim().replace(/\n\s*/, "; "));
     return to;
   }
@@ -967,9 +1026,9 @@ class Migrator {
     return undefined;
   }
 
-  /** yield(), connect(), disconnect(), is_connected(), emit_signal(), funcref(), JSON, ColorN, polar2cartesian, update, print, dectime and impulse calls. */
+  /** yield(), connect(), disconnect(), is_connected(), emit_signal(), funcref(), JSON, ColorN, polar2cartesian, update, print, dectime, impulse and force calls. */
   private calls(line: string): string {
-    const re = /\b(yield|connect|disconnect|is_connected|emit_signal|funcref|sort_custom|to_json|parse_json|ColorN|polar2cartesian|update|print|dectime|apply_impulse|body_apply_impulse|add_force|body_add_force)\s*\(/g;
+    const re = /\b(yield|connect|disconnect|is_connected|emit_signal|funcref|sort_custom|to_json|parse_json|ColorN|polar2cartesian|update|print|dectime|apply_impulse|body_apply_impulse|add_force|add_central_force|add_torque|body_add_force|body_add_central_force|body_add_torque)\s*\(/g;
     let from = 0;
     for (;;) {
       const mask = codeMask(line, {});
@@ -999,7 +1058,18 @@ class Migrator {
         if (joined !== undefined) {
           const tidy = (s: string) => s.replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")");
           const whole = tidy(joined.slice(receiverStart));
-          const to = this.call(name, receiver, splitArgs(joined.slice(open + 1, -1)), whole);
+          const joinedArgs = splitArgs(joined.slice(open + 1, -1));
+          // A force whose Godot 4 form only has another name: renamed here, the arguments stay where they are.
+          const force = Object.hasOwn(FORCES, name) ? this.forceCall(name, receiver, joinedArgs, whole) : undefined;
+          if (force && !force.args) {
+            this.note("rename", name, force.name);
+            line = line.slice(0, m.index) + force.name + line.slice(m.index + name.length);
+            from = m.index + force.name.length;
+            continue;
+          }
+          // Otherwise the TO DO says what it becomes, and the Godot 3 name stays (CALL_REWRITES), so the TO DO holds
+          // until the call is rewritten: joined into one line, a second run rewrites it.
+          const to = force?.args ? `${receiver ? `${receiver}.` : ""}${force.name}(${force.args.join(", ")})` : Object.hasOwn(FORCES, name) ? undefined : this.call(name, receiver, joinedArgs, whole);
           if (to !== undefined) this.todo(`${whole}: this call goes on over more lines; in Godot 4 it is ${tidy(to)}: join it into one line and run migrate again, or write it by hand`);
         }
         from = open + 1;
@@ -1012,7 +1082,8 @@ class Migrator {
         from = open + 1;
         continue;
       }
-      const rule = name === "yield" ? "await" : /^(apply_impulse|body_apply_impulse|add_force|body_add_force)$/.test(name) ? "arguments" : /^(connect|disconnect|is_connected|emit_signal|funcref)$/.test(name) ? "signal" : "rename";
+      const renamedOnly = Object.hasOwn(FORCES, name) && to.slice(to.indexOf("(", receiver.length)).replace(/\s+/g, "") === whole.slice(whole.indexOf("(", receiver.length)).replace(/\s+/g, "");
+      const rule = name === "yield" ? "await" : renamedOnly ? "rename" : /^(apply_impulse|body_apply_impulse|add_force|body_add_force)$/.test(name) ? "arguments" : /^(connect|disconnect|is_connected|emit_signal|funcref)$/.test(name) ? "signal" : "rename";
       this.note(rule, whole, to);
       line = line.slice(0, receiverStart) + to + line.slice(close + 1);
       from = receiverStart + to.length;
@@ -1026,6 +1097,13 @@ class Migrator {
   private dimension(receiver: string, args: string[]): 2 | 3 | undefined {
     if (/\b(?:Physics2DServer|PhysicsServer2D|Physics2DDirectBodyState|PhysicsDirectBodyState2D)\b/.test(receiver)) return 2;
     if (/\b(?:PhysicsServer|PhysicsServer3D|PhysicsDirectBodyState|PhysicsDirectBodyState3D)\b/.test(receiver)) return 3;
+    // A variable this script declares with a body type (`var ball: RigidBody2D`).
+    const typed = this.typedVars.get(receiver.replace(/^self\./, ""));
+    if (typed !== undefined) {
+      const cls = this.api.renamedClass(typed)?.to ?? typed;
+      if (this.api.inheritsFrom(cls, "CollisionObject2D") || this.api.inheritsFrom(cls, "PhysicsDirectBodyState2D")) return 2;
+      if (this.api.inheritsFrom(cls, "CollisionObject3D") || this.api.inheritsFrom(cls, "PhysicsDirectBodyState3D")) return 3;
+    }
     const text = args.join(" ");
     if (/\bVector2i?\b/.test(text) && !/\bVector3i?\b/.test(text)) return 2;
     if (/\bVector3i?\b/.test(text) && !/\bVector2i?\b/.test(text)) return 3;
@@ -1052,22 +1130,94 @@ class Migrator {
   }
 
   /**
-   * add_force(offset, force) of Godot 3's RigidBody2D (and body_add_force(body, offset, force) of Physics2DServer) is
-   * apply_force(force, position) in Godot 4; the 3D ones already had the force first. The new name marks the call as
-   * done, so the swap is safe to run twice.
+   * The Godot 4 form of a Godot 3 force call (FORCES): in 2D the constant force, with add_force(offset, force) and
+   * body_add_force(body, offset, force) in the (force, position) order of Godot 4 (a zero offset is dropped); in 3D the
+   * apply_ force, whose order did not change. `args` is set only when the arguments change. Undefined when the call is
+   * the project's own, is not a Godot 3 force call, or its dimension is unknown (with a TO DO; the Godot 3 name stays,
+   * see CALL_REWRITES). The new names are not Godot 3 names, so the rewrite is safe to run twice.
    */
-  private force(name: string, receiver: string, on: string, args: string[], whole: string): string | undefined {
-    const at = name === "add_force" ? 0 : 1;
-    if (args.length !== at + 2) return undefined;
-    const to = name === "add_force" ? "apply_force" : "body_apply_force";
-    const dimension = this.dimension(receiver, args.slice(at));
-    if (dimension === 3) return undefined;
+  private forceCall(name: string, receiver: string, args: string[], whole: string): { name: string; args?: string[] } | undefined {
+    const f = FORCES[name]!;
+    if (this.projectsOwn(name, receiver, this.defined, this.methods, this.ctx?.funcs, `${name}() is ${f.two}() on a 2D body and ${f.three}() on a 3D one in Godot 4`)) return undefined;
+    if (args.length !== f.count) return undefined;
+    const body = f.at ? "body, " : "";
+    const dimension = this.dimension(receiver, args.slice(f.at));
     if (dimension === undefined) {
-      this.todo(`${whole}: in 2D, ${name}(${at ? "body, " : ""}offset, force) of Godot 3 is ${to}(${at ? "body, " : ""}force, position) in Godot 4 (in 3D the order did not change): check the order`);
+      const two = f.swap ? `${f.two}(${body}force, position) (Godot 3 had (${body}offset, force))` : `${f.two}()`;
+      this.todo(
+        `${whole}: on a 2D body this is ${two} in Godot 4, a force that stays until it is removed as Godot 3's 2D forces did (${f.three}() lasts one physics step); on a 3D body it is ${f.three}()${f.swap ? " with the same arguments" : ""}: migrate cannot tell which this is, rewrite it by hand`,
+      );
       return undefined;
     }
-    const offset = args[at] as string;
-    return `${on}${to}(${[...args.slice(0, at), args[at + 1], ...(ZERO_VECTOR.test(offset) ? [] : [offset])].join(", ")})`;
+    if (dimension === 3) return { name: f.three };
+    if (!f.swap) return { name: f.two };
+    const offset = args[f.at] as string;
+    return { name: f.two, args: [...args.slice(0, f.at), args[f.at + 1] as string, ...(ZERO_VECTOR.test(offset) ? [] : [offset])] };
+  }
+
+  /**
+   * What `yield(call, "completed")` waited for: "call" for the end of a coroutine (the call is the project's function,
+   * one migrate does not know, or call()/callv(), which return the called function's state), "signal" for the completed
+   * signal of the object an engine method returns (get_node(), get_parent()), or `either` with the function's name when
+   * it can be both (Godot's and the project's).
+   */
+  private completedOf(target: string): "call" | "signal" | { either: string } {
+    const mask = codeMask(target, {});
+    let depth = 0;
+    let open = -1;
+    for (let j = target.length - 1; j >= 0; j--) {
+      if (!mask[j]) continue;
+      if (target[j] === ")") depth++;
+      else if (target[j] === "(" && --depth === 0) {
+        open = j;
+        break;
+      }
+    }
+    const head = open < 0 ? null : /([A-Za-z_]\w*)\s*$/.exec(target.slice(0, open));
+    if (!head) return "call";
+    const name = head[1] as string;
+    if (CALLS_THROUGH.has(name)) return "call";
+    const receiver = receiverAt(target, open - head[0].length, mask);
+    const engine = this.names.methods.has(name);
+    if (receiver === "" || receiver === "self" || receiver === "super") {
+      if (this.defined.has(name) || !engine) return "call";
+      if (this.engineBase !== undefined && this.api.member(this.engineBase, name).some((e) => e.kind === "method")) return "signal";
+      // A base migrate cannot follow may declare it.
+      return this.baseUnknown ? { either: name } : "call";
+    }
+    const project = this.methods.has(name) || this.ctx?.funcs.has(name) === true;
+    if (engine && project && !this.engineReceiver(receiver)) return { either: name };
+    return engine ? "signal" : "call";
+  }
+
+  /** The value is the SceneTree: get_tree(), a variable this script sets to it or types as one, or the script itself when it extends SceneTree. */
+  private isTree(target: string): boolean {
+    const t = target.trim();
+    if (/(?:^|\.)get_tree\s*\(\s*\)$/.test(t)) return true;
+    const name = t.replace(/^self\./, "");
+    if (this.treeVars.has(name) || this.typedVars.get(name) === "SceneTree") return true;
+    return (t === "" || t === "self") && this.engineBase !== undefined && this.api.inheritsFrom(this.engineBase, "SceneTree");
+  }
+
+  /**
+   * A signal of Godot 3's SceneTree that Godot 4's SceneTree does not have, named on the tree: the gone ones
+   * (TREE_SIGNALS_GONE), and the network signals where the tree is not a plain get_tree(), which treeNetwork() rewrites
+   * to the node's `multiplayer`. Gives the TO DO and returns true; the call stays as it is.
+   */
+  private treeSignalGone(target: string, s: string | undefined, whole: string): boolean {
+    const q = s === undefined ? undefined : quoted(s);
+    if (q === undefined || !this.isTree(target)) return false;
+    const gone = Object.hasOwn(TREE_SIGNALS_GONE, q) ? TREE_SIGNALS_GONE[q] : undefined;
+    if (gone) {
+      this.todo(`${whole}: SceneTree has no ${q} signal in Godot 4: ${gone.gdscript}`);
+      return true;
+    }
+    const network = Object.hasOwn(TREE_NETWORK_SIGNALS, q) ? TREE_NETWORK_SIGNALS[q] : undefined;
+    if (network && !/(?:^|\.)get_tree\s*\(\s*\)$/.test(target.trim())) {
+      this.todo(`${whole}: "${q}" is a signal of the MultiplayerAPI in Godot 4, not of SceneTree: multiplayer.${network} on a node, or get_multiplayer().${network} on the tree; rewrite it by hand`);
+      return true;
+    }
+    return false;
   }
 
   /** The Godot 4 name of a signal named in a Godot 3 call on `receiver` ("" for the script itself). */
@@ -1078,8 +1228,15 @@ class Migrator {
     // The script's own signal (or one of the project script it extends) keeps its name.
     if (self && this.signals.has(q)) return q;
     if (TREE_SIGNALS[q]) return TREE_SIGNALS[q];
-    const to = this.api.data.renames.signals?.[q];
+    const to = signalRename(this.api.data.renames, q);
     if (!to) return q;
+    // A new name no Godot 4 class has as a signal would never connect: the table is not followed blindly, and the
+    // Godot 3 call stays with a TO DO.
+    if (!this.names.signals.has(to)) {
+      if (this.names.signals.has(q)) return q;
+      this.todo(`${whole}: "${q}" is a Godot 3 signal, and no Godot 4 class has a signal "${to}" (its name in Godot's rename table): check what it is called on this class in Godot 4`);
+      return undefined;
+    }
     if (!self && this.ctx?.signals.has(q)) {
       this.todo(`${whole}: "${q}" is "${to}" on Godot's classes in Godot 4, but this project declares a signal ${q} of its own: check which one this is`);
       return q;
@@ -1143,9 +1300,15 @@ class Migrator {
     }
     const self = receiver === "" || receiver === "self";
     const on = receiver ? `${receiver}.` : "";
-    if (name === "apply_impulse" || name === "body_apply_impulse" || name === "add_force" || name === "body_add_force") {
+    if (name === "apply_impulse" || name === "body_apply_impulse") {
       if (self && this.defined.has(name)) return undefined;
-      return name.includes("impulse") ? this.impulse(name, on, args, whole) : this.force(name, receiver, on, args, whole);
+      return this.impulse(name, on, args, whole);
+    }
+    if (Object.hasOwn(FORCES, name)) {
+      const force = this.forceCall(name, receiver, args, whole);
+      if (!force) return undefined;
+      // Only the name changes: the arguments keep their text.
+      return force.args ? `${on}${force.name}(${force.args.join(", ")})` : `${on}${force.name}${whole.slice(on.length + name.length)}`;
     }
     // The network signals of Godot 3's SceneTree are the MultiplayerAPI's in Godot 4.
     const treeNetwork = (target: string, s: string | undefined): { on: string; signal: string } | undefined => {
@@ -1156,17 +1319,25 @@ class Migrator {
     };
     if (name === "yield") {
       if (args.length === 2) {
+        if (this.treeSignalGone(args[0] as string, args[1], whole)) return undefined;
         const network = treeNetwork(args[0] as string, args[1]);
         if (network) return `await ${network.on}.${network.signal}`;
         // yield(f(), "completed") waited for the function f to end: in Godot 4 that is `await f()`, and
-        // `await f().completed` does not compile (a coroutine must be called with await).
+        // `await f().completed` does not compile (a coroutine must be called with await). On what an engine method
+        // returns (get_node(), get_parent()) or a node path it waited for that object's own completed signal.
         if (quoted(args[1] as string) === "completed" && !(args[0] === "self" && this.signals.has("completed"))) {
-          if (/\)$/.test(args[0] as string)) return `await ${args[0]}`;
-          this.todo(`${whole}: waiting for a function state stored earlier: Godot 4 has no function state, await the call itself (await f())`);
+          const target = args[0] as string;
+          const waits = /^[$%](?:"[^"]*"|'[^']*'|[\w/]+)$/.test(target) ? "signal" : /\)$/.test(target) ? this.completedOf(target) : "state";
+          if (waits === "call") return `await ${target}`;
+          if (waits === "signal") return `await ${target}.completed`;
+          if (waits === "state") this.todo(`${whole}: waiting for a function state stored earlier: Godot 4 has no function state, await the call itself (await f())`);
+          else this.todo(`${whole}: if ${waits.either}() is this project's function, this waits for it to end (await ${target} in Godot 4); if it is Godot's, for the completed signal of what it returns (await ${target}.completed): check which one this is`);
           return undefined;
         }
+        const before = this.left.length;
         const s = this.signalName(args[1], args[0] as string, whole);
         if (s) return `await ${args[0]}.${s}`;
+        if (this.left.length > before) return undefined;
       }
       if (args.length > 0) this.todo(`${whole}: yield() is await in Godot 4; this form needs a hand rewrite`);
       return undefined;
@@ -1184,11 +1355,13 @@ class Migrator {
       return undefined;
     }
     if (name === "emit_signal") {
+      if (this.treeSignalGone(receiver, args[0], whole)) return undefined;
       const s = this.signalName(args[0], receiver, whole);
       if (s) return `${on}${s}.emit(${args.slice(1).join(", ")})`;
       return undefined;
     }
     // connect("sig", target, "method", [binds], flags) and friends.
+    if (this.treeSignalGone(receiver, args[0], whole)) return undefined;
     const network = treeNetwork(receiver, args[0]);
     const s = network ? network.signal : this.signalName(args[0], receiver, whole);
     const method = args.length >= 3 ? quoted(args[2] as string) : undefined;
@@ -1330,7 +1503,7 @@ export function migrateProject(path: string, options: MigrateOptions = {}): Proj
       : /\.csproj$/i.test(t.res)
         ? migrateCsproj(source, GODOT_NET_SDK, DOTNET_TARGET_FRAMEWORK)
         : /\.cs$/i.test(t.res)
-          ? migrateCSharp(source, api, csharpContext(source))
+          ? migrateCSharp(source, api, csharpContext(source), { godot3Project })
           : migrateScript(source, api, { ...(context ? { context } : {}), ...(t.own ? { res: t.own } : {}), godot3Project });
     if (result.changes.length === 0 && result.left.length === 0) continue;
     const written = options.write === true && result.changes.length > 0;
@@ -1379,7 +1552,10 @@ export async function migrateProjectChecked(path: string, options: MigrateOption
   const { dirname, join } = await import("node:path");
   const temp = mkdtempSync(join(tmpdir(), "godotwright-migrate-"));
   try {
-    const migrated = new Map(result.files.map((f) => [f.file, f.code]));
+    // A file is listed by its path as given when it was migrated on its own (`migrate Player.cs`): by its res:// path
+    // here, so the build gets its migrated text and its compiler errors go to its entry.
+    const resOf = (file: string) => (file.startsWith("res://") ? file : toResPath(root, resolve(file)));
+    const migrated = new Map(result.files.map((f) => [resOf(f.file), f.code]));
     for (const f of listProjectFiles(root)) {
       if (!/\.(cs|csproj)$/i.test(f) && !/^res:\/\/[^/]+\.slnx?$/i.test(f) && !/^res:\/\/(?:Directory\.Build\.(?:props|targets)|global\.json|nuget\.config|project\.godot)$/i.test(f)) continue;
       const target = join(temp, f.slice("res://".length));
@@ -1392,7 +1568,7 @@ export async function migrateProjectChecked(path: string, options: MigrateOption
     result.build = { status: build.status, errors: build.errors, note: (build.note ?? "").split(temp).join("the migrated copy") };
     for (const d of build.diagnostics) {
       if (d.severity !== "error" || !d.file) continue;
-      let entry = result.files.find((f) => f.file === d.file);
+      let entry = result.files.find((f) => resOf(f.file) === d.file);
       if (!entry) {
         entry = { file: d.file, code: readFileSync(fromResPath(root, d.file), "utf8"), changes: [], left: [], written: false };
         result.files.push(entry);

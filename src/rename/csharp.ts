@@ -12,7 +12,7 @@ import { csharpClassIndex, resolveClass } from "../scan/csharp.js";
 import { loadProject, projectRootOf, type ProjectData } from "../scan/scan.js";
 import { findUsages, type Usage } from "../usages/usages.js";
 import { scriptOfNode } from "./scenes.js";
-import { RenameError, planRename, renameInProject, replaceInCode, replaceInStrings, type RenameEdit, type RenamePlan } from "./rename.js";
+import { RenameError, assertRenameWritable, planRename, renameInProject, replaceInCode, replaceInStrings, type RenameEdit, type RenamePlan } from "./rename.js";
 
 /**
  * Rename of a C# symbol. The C# code is renamed by the C# language server (csharp-ls), never as text. Then what the
@@ -423,6 +423,7 @@ async function renameCSharp(root: string, data: ProjectData, targets: CSharpTarg
     throw new RenameError(`renaming ${target.identifier} to ${toIdentifier} would leave ${problems.length} compile error${problems.length === 1 ? "" : "s"} the rename cannot fix, so nothing was written:\n${problems.slice(0, 10).join("\n")}`);
   }
 
+  assertRenameWritable(root, newText, moves);
   const errors = () => reviewProject(root).categories.reduce((n, c) => n + c.errors, 0);
   const reviewBefore = errors();
   const journal = new JournalWriter(root, "rename", `${from} -> ${plan.to}`);

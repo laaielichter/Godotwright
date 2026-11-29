@@ -19,16 +19,18 @@ import { isUidText, seededUid, UID_FILE_EXTENSIONS } from "../scene/uid.js";
  * or shader moved outside the editor (git mv, an IDE, an agent) leaves its `.uid` behind; Godot then gives the moved file
  * a new uid on its next scan (4.4: random; 4.5+: made from the project name, the new path and the file's MD5, checked in
  * ResourceUID::create_id_for_path), and nothing says so until a reference by the old uid fails to load. This finds each `.uid`
- * whose file is gone, pairs it with the file that moved (git renames first, then the references, then the same content
- * as the committed file, then the same name if the file declares what its references use), moves it there, and points
- * the `ext_resource` paths and quoted `res://` paths that name the old place at the new one, uid kept. Files without a
- * `.uid` get the uid their references use, or a new one so every machine has the same. Two candidates that both fit are
- * never guessed: they are listed to check by hand. Uid clashes and references to uids no file has are reported.
+ * whose file is gone, pairs it with the file that moved (git renames first, then a case-only rename, then the references,
+ * then the same content as the committed file, then the same name if the file declares what its references use), moves
+ * it there, and points the `ext_resource` paths and quoted `res://` paths that name the old place at the new one, uid
+ * kept. A moved file the editor already gave a new uid that nothing uses gets the old one back. Files without a `.uid` get
+ * the uid their references use, or a new one so every machine has the same. Two candidates that both fit, or one that
+ * only has the name, are never guessed: they are listed to check by hand. Uid clashes and references to uids no file has
+ * are reported.
  */
 
 /** How a `.uid` file left behind was paired with the file it belongs to, strongest first. */
-export type UidEvidence = "git rename" | "references" | "same content" | "same name";
-const STRENGTH: Record<UidEvidence, number> = { "git rename": 4, references: 3, "same content": 2, "same name": 1 };
+export type UidEvidence = "git rename" | "case-only rename" | "references" | "same content" | "same name";
+const STRENGTH: Record<UidEvidence, number> = { "git rename": 5, "case-only rename": 4, references: 3, "same content": 2, "same name": 1 };
 
 export interface UidMove {
   /** The `.uid` file left behind (res://). */
@@ -163,7 +165,11 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
   const data = loadProject(root);
   const own = (file: string) => !data.external.has(file) && !file.includes("::");
   const fileSet = new Set(data.files);
-  const exists = (res: string) => fileSet.has(res) || existsSync(fromResPath(root, res));
+  const lower = new Map<string, string>();
+  for (const f of data.files) if (!lower.has(f.toLowerCase())) lower.set(f.toLowerCase(), f);
+  // A path the listing has only in another case is not there: existsSync says it is on a case-insensitive file system
+  // (macOS, Windows), but a case-sensitive checkout (Linux, CI) does not find it, and neither does the scan.
+  const exists = (res: string) => fileSet.has(res) || (!lower.has(res.toLowerCase()) && existsSync(fromResPath(root, res)));
   const notes: string[] = [];
 
   const texts = new Map<string, Text>();
@@ -240,11 +246,11 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
     return [...out];
   };
 
-  // Git: renames in the working tree and in recent history, and the committed version of a file.
+  // Git: renames in the working tree and in recent history, the files at HEAD, and the committed version of a file.
   const useGit = options.git !== false && inGit(root);
-  const renames = useGit && orphans.length ? gitRenames(root) : new Map<string, string>();
+  const view = useGit && orphans.length ? readGitView(root) : undefined;
   const committedHash = (file: string): string | undefined => {
-    if (!useGit) return undefined;
+    if (!useGit || (view?.head && !view.head.has(file))) return undefined;
     try {
       const b = fileAt(root, "HEAD", file);
       return b ? contentHash(b) : undefined;
@@ -266,8 +272,16 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
     return h;
   };
 
-  /** Files of the project that could be the one a .uid belongs to: the same kind, here, and without a .uid. */
-  const pool = (ext: string) => data.files.filter((f) => own(f) && extension(f) === ext && !hasUidFile.has(f) && !f.endsWith(".uid"));
+  /** New since HEAD: untracked, or added and not committed yet (a file moved with a plain mv is). */
+  const fresh = (f: string) => view?.head !== undefined && !view.head.has(f);
+  /** Committed and unchanged at its own path: while the file a .uid belonged to is still in HEAD, this one did not move. */
+  const unmoved = (f: string) => view?.head !== undefined && view.changedKnown && view.head.has(f) && !view.changed.has(f);
+  /**
+   * Files of the project that could be the one a .uid belongs to: the same kind, here, and without a .uid, or new since
+   * HEAD with a .uid of their own (the editor gives a moved file a new one on its next scan).
+   */
+  const pool = (ext: string, ownerAtHead: boolean) =>
+    data.files.filter((f) => own(f) && extension(f) === ext && !f.endsWith(".uid") && (!hasUidFile.has(f) || fresh(f)) && !(ownerAtHead && unmoved(f)));
   let api: GodotApi | undefined;
   const engine = () => (api ??= GodotApi.load());
 
@@ -282,39 +296,68 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
   const pair = (o: Orphan): Pick | { hand: UidByHand } | { drop: string; why: string } | undefined => {
     const ext = extension(o.owner);
     const hand = (candidates: string[], why: string) => ({ hand: { file: o.file, uid: o.uid, candidates, why } });
-    // 1. Git says where the file went (followed through later renames).
-    let to = renames.get(o.owner);
-    for (let hops = 0; to && !exists(to) && renames.has(to) && hops < 20; hops++) to = renames.get(to);
-    if (to && exists(to) && extension(to) === ext) {
-      if (!hasUidFile.has(to)) return { source: to, how: "git rename" };
+    const uses = () => [...new Set([...usesOf(o.uid), ...pathUses(o.owner)])];
+    /** The file the evidence names: it takes this .uid, or (when it has a .uid of its own) the one of the two nothing uses goes. */
+    const settle = (to: string, how: UidEvidence): Pick | { hand: UidByHand } | { drop: string; why: string } | undefined => {
+      if (!hasUidFile.has(to)) return { source: to, how };
       const theirs = uidIn.get(to) ?? "";
       if (theirs === o.uid) return undefined;
+      const said = how === "git rename" ? "git" : how;
       const theirsUsed = isUidText(theirs) ? usesOf(theirs).length : 0;
-      if (!usesOf(o.uid).length) return { drop: to, why: `${o.owner} moved to ${to} (git), which has its own uid ${theirs}; nothing uses this one` };
-      if (!theirsUsed && isUidText(o.uid)) return { source: to, how: "git rename", replaces: theirs };
-      return hand([to], `git says ${o.owner} moved to ${to}, but ${to}.uid has ${theirs} and both uids are used: keep one uid and point the references at it`);
-    }
-    // 2. References that name this uid with the file's new path.
-    const named = [...new Set(extRefs.filter((r) => r.uid === o.uid && r.path && r.path !== o.owner && exists(r.path) && !hasUidFile.has(r.path) && extension(r.path) === ext).map((r) => r.path!))];
-    if (named.length === 1) return { source: named[0]!, how: "references" };
+      if (!usesOf(o.uid).length) return { drop: to, why: `${o.owner} moved to ${to} (${said}), which has its own uid ${theirs}; nothing uses this one` };
+      if (!theirsUsed && isUidText(o.uid)) return { source: to, how, replaces: theirs };
+      return hand([to], `${o.owner} moved to ${to} (${said}), but ${to}.uid has ${theirs} and both uids are used: keep one uid and point the references at it`);
+    };
+    // 1. Git says where the file went. A file still in HEAD was moved since the last commit: only a rename between HEAD and
+    // the working tree counts (an old rename of the same path in history was of another file). A file gone from HEAD
+    // follows its newest rename in history, then the later renames of the new path.
+    const atHead = view?.head?.has(o.owner) ?? false;
+    const committed = atHead ? o.owner : view ? movedInHistory(view.history, o.owner) : undefined;
+    let to = view?.tree.get(o.owner) ?? (committed !== o.owner ? committed : undefined);
+    if (to && !atHead && view?.tree.has(to)) to = view.tree.get(to);
+    if (to && exists(to) && extension(to) === ext && !to.endsWith(".uid")) return settle(to, "git rename");
+    const candidates = pool(ext, atHead);
+    // 2. The same path in another case: a case-only rename (Player.gd to player.gd).
+    const cased = candidates.filter((f) => f !== o.owner && f.toLowerCase() === o.owner.toLowerCase());
+    if (cased.length === 1) return settle(cased[0]!, "case-only rename");
+    if (cased.length > 1) return hand(cased, `${cased.join(", ")} differ from ${o.owner} only in case; ${MOVE_BY_HAND}`);
+    // 3. References that name this uid with the file's new path.
+    const named = [...new Set(extRefs.filter((r) => r.uid === o.uid && r.path && r.path !== o.owner && exists(r.path) && extension(r.path) === ext).map((r) => r.path!))];
+    if (named.length === 1) return settle(named[0]!, "references");
     if (named.length > 1) return hand(named, `references name ${o.uid} with ${named.length} different paths (${named.join(", ")}); ${MOVE_BY_HAND}`);
-    // 3. The same content as the file had at the last commit.
-    const committed = committedHash(o.owner);
-    if (committed) {
-      let same = pool(ext).filter((f) => hashOf(f) === committed);
+    // Of several that fit, a file the editor has not scanned yet (no .uid) is the one moved since; then the same name.
+    const narrow = (list: string[]) => {
+      const bare = list.filter((f) => !hasUidFile.has(f));
+      return bare.length ? bare : list;
+    };
+    // 4. The same content as the file had at the last commit (at its path then, when git saw it move earlier).
+    const committedContent = committed ? committedHash(committed) : undefined;
+    if (committedContent) {
+      let same = candidates.filter((f) => hashOf(f) === committedContent);
+      if (same.length > 1) same = narrow(same);
       if (same.length > 1) same = same.filter((f) => baseName(f) === baseName(o.owner));
-      if (same.length === 1) return { source: same[0]!, how: "same content" };
+      if (same.length === 1) return settle(same[0]!, "same content");
       if (same.length > 1) return hand(same, `${same.length} files have the content ${o.owner} had at the last commit (${same.join(", ")}); ${MOVE_BY_HAND}`);
     }
-    // 4. The same name, and it declares what the references use.
-    const sameName = pool(ext).filter((f) => baseName(f) === baseName(o.owner));
+    // 5. The same name, and it declares what the references use. A name alone, with nothing to check, is no evidence.
+    const sameName = candidates.filter((f) => baseName(f) === baseName(o.owner));
     if (!sameName.length) return undefined;
     const expected = expectations(data, o.owner, o.uid);
-    const missingIn = new Map(sameName.map((f) => [f, missingNames(data, f, expected, engine)]));
-    const fitting = sameName.filter((f) => !missingIn.get(f)!.length);
-    if (fitting.length === 1) return { source: fitting[0]!, how: "same name" };
+    const fits = new Map(sameName.map((f) => [f, fitOf(data, f, expected, engine)]));
+    const fitting = narrow(sameName.filter((f) => !fits.get(f)!.missing.length && fits.get(f)!.declared > 0));
+    if (fitting.length === 1) return settle(fitting[0]!, "same name");
     if (fitting.length > 1) return hand(fitting, `${fitting.length} files of that name fit (${fitting.join(", ")}); ${MOVE_BY_HAND}`);
-    return hand(sameName, `${sameName.join(", ")} ${sameName.length === 1 ? "has" : "have"} that name, but not what the references use (${missingIn.get(sameName[0]!)!.join(", ")}); ${MOVE_BY_HAND}`);
+    const unchecked = sameName.filter((f) => !fits.get(f)!.missing.length);
+    if (unchecked.length) {
+      const used = uses();
+      // Nothing uses it either: whichever file it was, nothing breaks; it is deleted as unused below.
+      if (!used.length) return undefined;
+      return hand(
+        unchecked,
+        `only the name of ${list(unchecked)} matches, and nothing tells whether ${unchecked.length === 1 ? "it is" : "one of them is"} the file that moved: no scene or resource that uses it sets a property, connects a method or sets a shader parameter ${unchecked.length === 1 ? "it declares" : "one of them declares"} (used by ${list(used)}); ${MOVE_BY_HAND}`,
+      );
+    }
+    return hand(sameName, `${sameName.join(", ")} ${sameName.length === 1 ? "has" : "have"} that name, but not what the references use (${fits.get(sameName[0]!)!.missing.join(", ")}); ${MOVE_BY_HAND}`);
   };
 
   for (const o of orphans) {
@@ -342,7 +385,11 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
       if (!used.length && !byPath.length) deletes.push({ file: o.file, uid: o.uid, why: `${o.owner} is gone and nothing uses ${isUidText(o.uid) ? o.uid : "it"}` });
       else {
         const uses = [...new Set([...used, ...byPath])];
-        byHand.push({ file: o.file, uid: o.uid, candidates: [], why: `${o.owner} is gone, but ${plural(uses.length, "reference")} still ${uses.length === 1 ? "uses" : "use"} it (${list(uses)}): restore the file, or change them` });
+        // Files of that name with a .uid of their own: one may be this file, moved, with the new uid the editor gave it.
+        const atHead = view?.head?.has(o.owner) ?? false;
+        const alike = data.files.filter((f) => own(f) && hasUidFile.has(f) && extension(f) === extension(o.owner) && baseName(f) === baseName(o.owner) && !(atHead && unmoved(f)));
+        const maybe = alike.length ? `if ${list(alike)} is that file, moved (it has a .uid of its own), put this .uid in place of its own or point the references at its uid; else ` : "";
+        byHand.push({ file: o.file, uid: o.uid, candidates: alike, why: `${o.owner} is gone, but ${plural(uses.length, "reference")} still ${uses.length === 1 ? "uses" : "use"} it (${list(uses)}): ${maybe}restore the file, or change them` });
       }
     }
   }
@@ -446,6 +493,16 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
     for (const [file, counts] of wantedBy) for (const uid of counts.keys()) claimedBy.set(uid, [...(claimedBy.get(uid) ?? []), file]);
     for (const file of missing) {
       if (inQuestion.has(file)) continue;
+      // A .uid whose name differs only in case is that file on a case-insensitive file system: a new one would overwrite it.
+      const cased = lower.get(`${file}.uid`.toLowerCase());
+      if (cased !== undefined && cased !== `${file}.uid`) {
+        const other = cased.slice(0, -".uid".length);
+        const why = fileSet.has(other)
+          ? `has no .uid, and ${file}.uid would differ from ${cased} only in case: macOS and Windows ignore case, so there it would overwrite the .uid of ${other}; rename one of the two files`
+          : `has no .uid, but ${cased} differs from ${file}.uid only in case: macOS and Windows ignore case, so there a new .uid would overwrite it; if it is this file's, rename it to ${baseName(file)}.uid`;
+        byHand.push({ file, candidates: [cased], why });
+        continue;
+      }
       const counts = wantedBy.get(file)!;
       if (counts.size > 1) {
         byHand.push({ file, candidates: [...counts.keys()], why: `has no .uid, and references name it with ${counts.size} different uids (${[...counts.keys()].join(", ")}): pick the one to keep` });
@@ -523,8 +580,16 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
   for (const [file, t] of changed) journal.write(full(file), t.lines.join(t.eol));
   for (const m of moves) {
     if (m.replaces !== undefined) {
-      journal.write(full(m.to), `${m.uid}\n`);
+      // The old .uid goes first: on a case-insensitive file system a name that differs only in case is the same file.
       remove(m.from);
+      journal.write(full(m.to), `${m.uid}\n`);
+    } else if (m.from.toLowerCase() === m.to.toLowerCase()) {
+      // A case-only rename: on a case-insensitive file system the new name is taken by the file itself, so go through a
+      // free name (the journal records one move).
+      let step = `${m.to}.case`;
+      for (let i = 1; existsSync(full(step)); i++) step = `${m.to}.case${i}`;
+      journal.move(full(m.from), full(step));
+      journal.move(full(step), full(m.to));
     } else journal.move(full(m.from), full(m.to));
   }
   for (const s of stamps) journal.write(full(s.file), `${s.uid}\n`);
@@ -573,28 +638,94 @@ function git(root: string, args: string[]): Buffer | undefined {
   }
 }
 
-/**
- * Renames git knows of, old res:// path to new: staged and unstaged ones against HEAD first (a `git mv` not yet
- * committed), then those of the last 300 commits, newest first. A path renamed twice keeps its newest rename.
- */
-export function gitRenames(root: string): Map<string, string> {
-  const out = new Map<string, string>();
+/** One change of a commit, as `git log --name-status` shows it: R (from, path), A, M or D (path). */
+interface HistoryChange {
+  code: string;
+  path: string;
+  from?: string;
+}
+
+/** What git knows of the project, for pairing: renames since HEAD, the files at HEAD, and the recent history. */
+export interface GitView {
+  /** Old res:// path to new, between HEAD and the working tree (a git mv, or a move git add saw). */
+  tree: Map<string, string>;
+  /** The project's files at HEAD; undefined without a commit. */
+  head?: Set<string>;
+  /** Files that differ from HEAD: modified, added, deleted, renamed (both paths) or untracked. */
+  changed: Set<string>;
+  /** Whether `changed` could be read. */
+  changedKnown: boolean;
+  /** The last 300 commits that touched the project, newest first, with their changes. */
+  history: HistoryChange[][];
+}
+
+export function readGitView(root: string): GitView {
+  const tree = new Map<string, string>();
+  const changed = new Set<string>();
+  let changedKnown = false;
   try {
-    for (const c of changedFiles(root, "HEAD")) if (c.status === "renamed" && c.from) out.set(c.from, c.file);
+    for (const c of changedFiles(root, "HEAD")) {
+      changed.add(c.file);
+      if (c.status === "renamed" && c.from) {
+        tree.set(c.from, c.file);
+        changed.add(c.from);
+      }
+    }
+    changedKnown = true;
   } catch {
     // No commit yet, or git failed: history may still help.
   }
-  const parts = (git(root, ["log", "-M", "--name-status", "-z", "--format=", "--relative", "-n", "300", "--", "."])?.toString("utf8") ?? "").split("\0");
+  const listing = git(root, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "."]);
+  const head = listing ? new Set(listing.toString("utf8").split("\0").filter(Boolean).map((f) => `res://${f}`)) : undefined;
+  const history: HistoryChange[][] = [];
+  const parts = (git(root, ["log", "-M", "--name-status", "-z", "--format=%x01", "--relative", "-n", "300", "--", "."])?.toString("utf8") ?? "").split("\0");
+  let commit: HistoryChange[] | undefined;
   for (let i = 0; i < parts.length; ) {
     const code = parts[i++]!.trim();
     if (!code) continue;
+    if (code === "\u0001") {
+      history.push((commit = []));
+      continue;
+    }
     if (code.startsWith("R") || code.startsWith("C")) {
       const from = parts[i++];
       const to = parts[i++];
-      if (code.startsWith("R") && from && to && !out.has(`res://${from}`)) out.set(`res://${from}`, `res://${to}`);
-    } else i++;
+      if (from && to) commit?.push(code.startsWith("R") ? { code: "R", from: `res://${from}`, path: `res://${to}` } : { code: "A", path: `res://${to}` });
+    } else {
+      const path = parts[i++];
+      if (path) commit?.push({ code: code.slice(0, 1), path: `res://${path}` });
+    }
   }
-  return out;
+  return { tree, ...(head ? { head } : {}), changed, changedKnown, history };
+}
+
+/**
+ * Where a file that is gone from HEAD is now, by git history: its newest change must be a rename (a deletion, or a
+ * path added again later, is no move), followed through the later renames of the new path. Undefined when it was not moved.
+ */
+export function movedInHistory(history: HistoryChange[][], file: string): string | undefined {
+  let at = -1;
+  let to: string | undefined;
+  find: for (let i = 0; i < history.length; i++) {
+    for (const c of history[i]!) {
+      if (c.code === "R" && c.from === file) {
+        at = i;
+        to = c.path;
+        break find;
+      }
+      if (c.path === file) return undefined;
+    }
+  }
+  for (let i = at - 1; i >= 0 && to !== undefined; i--) {
+    for (const c of history[i]!) {
+      if (c.code === "R" && c.from === to) {
+        to = c.path;
+        break;
+      }
+      if (c.code === "D" && c.path === to) return undefined;
+    }
+  }
+  return to;
 }
 
 /** Whether git ignores a project file (a `*.uid` line in .gitignore). */
@@ -654,7 +785,7 @@ function scriptUses(parsed: ResourceFile, ids: Set<string>, addProps: (props: Re
 }
 
 /** The members a script declares itself and through the project scripts it extends; `native` is the engine class at the end. */
-function declared(data: ProjectData, file: string): { vars: Set<string>; funcs: Set<string>; signals: Set<string>; native?: string; complete: boolean } {
+function declarations(data: ProjectData, file: string): { vars: Set<string>; funcs: Set<string>; signals: Set<string>; native?: string; complete: boolean } {
   const out = { vars: new Set<string>(), funcs: new Set<string>(), signals: new Set<string>(), native: undefined as string | undefined, complete: true };
   const byClass = new Map(data.map.scripts.filter((s) => s.className).map((s) => [s.className!, s.path]));
   let at: string | undefined = file;
@@ -682,29 +813,43 @@ function declared(data: ProjectData, file: string): { vars: Set<string>; funcs: 
   return out;
 }
 
-/** The names the references expect that the candidate (with what it extends, and its engine class) does not have. */
-function missingNames(data: ProjectData, candidate: string, expected: Expected, engine: () => GodotApi): string[] {
-  const out: string[] = [];
+/**
+ * How a candidate fits what the references expect: the names it lacks (with what it extends, and its engine class), and
+ * how many it declares itself. Only a declared name is evidence: an engine member any script of that class has, or a
+ * file that cannot be read, says nothing about which file moved.
+ */
+function fitOf(data: ProjectData, candidate: string, expected: Expected, engine: () => GodotApi): { missing: string[]; declared: number } {
+  const missing: string[] = [];
+  let declared = 0;
   const ext = extension(candidate);
   if (ext === "gd") {
-    if (!data.scripts.has(candidate)) return out;
-    const d = declared(data, candidate);
-    if (!d.complete) return out;
+    if (!data.scripts.has(candidate)) return { missing, declared };
+    const d = declarations(data, candidate);
     const engineHas = (type: string | undefined, name: string, kind: "property" | "method" | "signal") => {
       const cls = type ?? d.native;
       if (!cls || !engine().getClass(cls)) return true;
       return engine().member(cls, name).some((e) => e.kind === kind);
     };
-    for (const p of expected.props) if (!d.vars.has(p.name) && !engineHas(p.type, p.name, "property")) out.push(p.name);
-    for (const m of expected.methods) if (!d.funcs.has(m.name) && !engineHas(m.type, m.name, "method")) out.push(m.name);
-    for (const s of expected.signals) if (!d.signals.has(s.name) && !engineHas(s.type, s.name, "signal")) out.push(s.name);
+    const check = (have: Set<string>, name: string, type: string | undefined, kind: "property" | "method" | "signal") => {
+      if (have.has(name)) declared++;
+      // A script that extends one this scan cannot read may get the name from there.
+      else if (d.complete && !engineHas(type, name, kind)) missing.push(name);
+    };
+    for (const p of expected.props) check(d.vars, p.name, p.type, "property");
+    for (const m of expected.methods) check(d.funcs, m.name, m.type, "method");
+    for (const s of expected.signals) check(d.signals, s.name, s.type, "signal");
   } else if (ext === "gdshader" || ext === "gdshaderinc") {
     const source = data.shaders.get(candidate)?.source;
-    if (source === undefined || /#include\b/.test(source)) return out;
+    if (source === undefined) return { missing, declared };
     const uniforms = new Set([...source.matchAll(/\buniform\s+[^;:=]*?\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)?(?=[:;=])/g)].map((m) => m[1]!));
-    for (const u of expected.uniforms) if (!uniforms.has(u)) out.push(u);
+    // An #include may declare the rest.
+    const complete = !/#include\b/.test(source);
+    for (const u of expected.uniforms) {
+      if (uniforms.has(u)) declared++;
+      else if (complete) missing.push(u);
+    }
   }
-  return [...new Set(out)];
+  return { missing: [...new Set(missing)], declared };
 }
 
 /** A git pre-commit hook that stops a commit whose .uid files are out of sync (the docs and `uid --help` show it). */

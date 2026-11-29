@@ -85,8 +85,8 @@ import { GodotNotFoundError } from "../check/godot.js";
 import { formatDiagnostic } from "../check/log.js";
 import { findProjectRoot, listProjectFiles } from "../project/files.js";
 import { formatControls, formatFinding } from "../review/format.js";
-import { checkView, inView, narrowsKinds, showsInfos, viewLabel, SEVERITIES, type FindingView } from "../review/control.js";
-import type { ReviewReport } from "../review/review.js";
+import { checkView, countsInAll, filesOnly, inView, narrowsKinds, showsInfos, viewLabel, SEVERITIES, type FindingView } from "../review/control.js";
+import { reviewScope, type ReviewReport } from "../review/review.js";
 import { CATEGORIES, RULES, type Category, type Severity } from "../review/rules.js";
 import { formatProjectMap, plural, type Detail } from "../scan/format.js";
 import { ProjectNotFoundError, scanProject } from "../scan/scan.js";
@@ -450,13 +450,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
         // Rules, categories and severities narrow what is shown, like files; a rule id that does not exist is an error.
         const view: FindingView = { files: focus, rules: rules ?? [], categories: categories ?? [], severities: severities ?? [] };
         checkView(view);
-        // Addons are left out of a project review, but a file named there is reviewed: "no errors" for a file that was
-        // never looked at is a false all-clear.
+        // Addons are left out of a project review, but a file named there is reviewed (only that one): "no errors" for
+        // a file that was never looked at is a false all-clear.
+        const scope = { includeAddons: include_addons === true, alsoInScope: focus.filter(inAddons) };
         const report = reviewLearning(dir, {
           base: options.base,
           baseFiles: options.baseFiles,
           overrides,
-          ...(include_addons === true || focus.some(inAddons) ? { includeAddons: true } : {}),
+          ...scope,
           ...(targetVersion ? { target: targetVersion } : {}),
           ...(from ? { from } : {}),
         });
@@ -466,13 +467,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
         // Unsaved code is a what-if: it does not become the memory the next delta compares with.
         const delta = reviewDelta(dir, report, {
           remember: code === undefined,
+          reviewed: reviewScope(scope),
         });
         // Infos are left out of brief output, unless a rule or the severity info was asked for by name.
         const noInfos = !profile.infos && (detail ?? profile.detail) === "brief" && !showsInfos(view);
         const shown = inView(view);
         const body = only_new
           ? `AAA review: ${report.project} (Godot ${report.godot}) overall ${report.overall}/100${upgradeNote(report)}\n${report.categories.map((c) => `${c.category} ${c.score}`).join(", ")}; static typing ${report.typing.percent}%\n` +
-            (narrowsKinds(view) ? `findings shown only for ${viewLabel(view)} (scores are for the whole project)\n` : "") +
+            (narrowsKinds(view) ? `findings shown only for ${viewLabel(view)} (scores are for the whole project); ${countsInAll(report.findings, view)}\n` : "") +
             formatDelta({ ...delta, fresh: delta.fresh.filter(shown), open: delta.open.filter(shown) }, {
               cap: profile.findings,
               noInfos,
@@ -488,7 +490,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
               noInfos,
             );
         const list = report.findings.filter((f) => shown(f) && !(noInfos && f.severity === "info"));
-        const data = reviewData(report, list, profile.findings);
+        // ok, errors and warnings: the files focus or the whole project, whatever the rules, categories and severities show.
+        const data = reviewData(report, list, profile.findings, report.findings.filter(inView(filesOnly(view))));
         return result(body, data, missing.length > 0);
       }),
   );
@@ -528,7 +531,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "Rename everywhere",
       description:
-        "Rename a function, signal, variable, class_name, autoload, input action, group or node name everywhere it is used (GDScript, scene connections, node paths, groups, project settings), or move a res:// file together with its .uid and .import files and every reference to it. `from` and `to` are both names or both res:// paths. Without `write` it changes nothing and returns the exact lines it would change and what it could not change; with `write: true` it applies them and reports the review errors before and after (an error result when there are more after). Refuses, with an error, when the new name is already taken. Call godot_usages first to see what it will touch. For a setting value, an input event or a node property, use godot_project_edit or godot_scene_edit instead. A name declared in C# (a class, method, property, field or `[Signal]` delegate, with or without `EventHandler`) is renamed by the C# language server csharp-ls, never as text: the C# code first, then the names Godot generates for it (`SignalName.X`, `EmitSignalX`, `MethodName.X`, `PropertyName.X`), scene connections to the method or of the signal, the exported property stored in scenes and resources, GDScript that uses the member, and for a script class its file. Pass `file` when several C# classes declare the name. It is refused, with the reason, when csharp-ls is not installed (the answer names the install command) or when the compiler would report an error after the rename.",
+        "Rename a function, signal, variable, class_name, autoload, input action, group or node name everywhere it is used (GDScript, scene connections, node paths, groups, project settings), or move a res:// file together with its .uid and .import files and every reference to it. `from` and `to` are both names or both res:// paths. Without `write` it changes nothing and returns the exact lines it would change and what it could not change; with `write: true` it applies them and reports the review errors before and after (an error result when there are more after). Refuses, with an error, when the new name is already taken (for a node: by a sibling, also one an instanced or inheriting scene adds); with a protected file it writes nothing. Godot's own members and strings of the same name stay and are listed to check by hand (anim.play() on an AnimationPlayer, print(\"jump\")). Call godot_usages first to see what it will touch. For a setting value, an input event or a node property, use godot_project_edit or godot_scene_edit instead. A name declared in C# (a class, method, property, field or `[Signal]` delegate, with or without `EventHandler`) is renamed by the C# language server csharp-ls, never as text: the C# code first, then the names Godot generates for it (`SignalName.X`, `EmitSignalX`, `MethodName.X`, `PropertyName.X`), scene connections to the method or of the signal, the exported property stored in scenes and resources, GDScript that uses the member, and for a script class its file. Pass `file` when several C# classes declare the name. It is refused, with the reason, when csharp-ls is not installed (the answer names the install command) or when the compiler would report an error after the rename.",
       inputSchema: {
         from: z.string().describe("the current name, or a res:// path"),
         to: z.string().describe("the new name, or the new res:// path"),
@@ -968,7 +971,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "Keep .uid files in sync",
       description:
-        "Since Godot 4.4 every script and shader has a .uid file next to it. A file moved outside the editor (git mv, a shell, an IDE, an agent) leaves its .uid behind, Godot gives the moved file a new uid, and nothing says so until a reference by the old uid fails to load. op sync (default) pairs each .uid whose file is gone with the file that moved: git renames first (staged or committed), then references that name the uid with the new path, then the content the file had at the last commit, then the same name when the file declares what its references use; two files that both fit are never guessed but listed to check by hand. It moves the .uid there, rewrites ext_resource paths and quoted res:// paths that name the old place (uid kept), gives scripts and shaders without a .uid the uid their references use or a new one (so every machine has the same), deletes a .uid whose file is gone when nothing uses it, and reports uid clashes and references to uids no file has. Dry run by default: one line per change (`move`, `path`, `new`, `restore`, `delete`) or problem (`by hand`, `clash`, `unowned`); write: true applies it through the journal (godot_undo reverts it). op check writes nothing and says `in sync` or `out of sync` with the same lines. For a move you have not made yet, use godot_rename: it moves the file with its .uid.",
+        "Since Godot 4.4 every script and shader has a .uid file next to it. A file moved outside the editor (git mv, a shell, an IDE, an agent) leaves its .uid behind, Godot gives the moved file a new uid, and nothing says so until a reference by the old uid fails to load. op sync (default) pairs each .uid whose file is gone with the file that moved: git renames first (staged or committed), then a case-only rename, then references that name the uid with the new path, then the content the file had at the last commit, then the same name when the file declares what its references use; two files that both fit, or one that only has the name, are never guessed but listed to check by hand, and a moved file the editor gave a new uid nothing uses gets the old one back. It moves the .uid there, rewrites ext_resource paths and quoted res:// paths that name the old place (uid kept), gives scripts and shaders without a .uid the uid their references use or a new one (so every machine has the same), deletes a .uid whose file is gone when nothing uses it, and reports uid clashes and references to uids no file has. Dry run by default: one line per change (`move`, `path`, `new`, `restore`, `delete`) or problem (`by hand`, `clash`, `unowned`); write: true applies it through the journal (godot_undo reverts it). op check writes nothing and says `in sync` or `out of sync` with the same lines. For a move you have not made yet, use godot_rename: it moves the file with its .uid.",
       inputSchema: {
         path: pathParam,
         op: z.enum(["sync", "check"]).optional().describe("sync (default): the plan, applied with write: true; check: only what is out of sync"),
@@ -997,17 +1000,18 @@ export function createServer(options: ServerOptions = {}): McpServer {
         op: z.string().describe("install, uninstall, addon, ops, or an editor op such as status, tree, errors, reload_scene, play, screenshot"),
         args: z.record(z.string(), z.unknown()).optional().describe('arguments of the editor op, e.g. {"path": "res://main.tscn"} or {"since": 12}'),
         timeout_seconds: z.number().min(1).max(120).optional().describe("how long to wait for the editor (default 10)"),
+        user_dir: z.string().optional().describe("play: the folder user:// is, as you pass it to godot_logs (another user, WSL, a container, a Flatpak), so the log cursor play returns is taken there"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ path, op, args, timeout_seconds }) => {
+    async ({ path, op, args, timeout_seconds, user_dir }) => {
       try {
         const project = where(path);
         if (op === "ops") return text(formatEditorOps());
         if (op === "addon") return text(formatAddonState(addonState(project)));
         if (op === "install") return text(formatInstall(installAddon(project)));
         if (op === "uninstall") return text(formatUninstall(uninstallAddon(project)));
-        const out = await editorCall(project, op, args ?? {}, timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {});
+        const out = await editorCall(project, op, args ?? {}, { ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}), ...(user_dir ? { userDir: where(user_dir) } : {}) });
         return text(formatEditorResult(op, out));
       } catch (error) {
         if (error instanceof EditorBridgeError || error instanceof EditorInstallError || error instanceof SettingsError || error instanceof ProjectNotFoundError) return failure(error.message);
@@ -1700,14 +1704,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "Read the errors of the game the user ran",
       description:
-        "The errors and warnings of a game the user ran from the editor (F5/F6) or any other way, read from the log file the game writes itself (user://logs/godot.log), so they reach you whatever the editor's language and without the addon. user:// is found as Godot finds it (project name, custom user dir, the OS folder). Each entry: res://file:line, severity, message and the GDScript call chain (Godot 4.5+), with the lessons for the message. Without `since` it reads the newest run (Godotwright's own Godot runs log to a temp file, never here); pass the `since` of the last answer to get only what is new: a new run of the game and Godot's log rotation are followed. godot_editor play returns a cursor for the run it starts. `wait_seconds` waits for the first error. When file logging is off it says so and names the setting to turn on. Read-only (it counts shown lessons in the local learning file).",
+        "The errors and warnings of a game the user ran from the editor (F5/F6) or any other way, read from the log file the game writes itself (user://logs/godot.log), so they reach you whatever the editor's language and without the addon. user:// is found as Godot finds it (project name, custom user dir, the OS folder). Each entry: res://file:line, severity, message and the GDScript call chain (Godot 4.5+), with the lessons for the message. Before 4.5, Godot sends a GDScript runtime error of an editor run to the debugger only, not the log; the answer says so. Without `since` it reads the newest run (Godotwright's own Godot runs log to a temp file, never here); pass the `since` of the last answer to get only what is new: a new run of the game and Godot's log rotation are followed. godot_editor play returns a cursor for the run it starts. `wait_seconds` waits for the first error. When file logging is off it says so and names the setting to turn on. Read-only (it counts shown lessons in the local learning file).",
       inputSchema: {
         path: pathParam,
         since: z.string().optional().describe("the cursor the last answer gave (next: since ...); leave it out for the newest run"),
         wait_seconds: z.number().min(0).max(120).optional().describe("wait up to this long for an error or warning (default 0: read once)"),
         limit: z.number().int().min(1).max(200).optional().describe(`errors and warnings to list (default ${profile.detail === "full" ? 60 : 20})`),
         where: z.boolean().optional().describe("also show where user:// and the log are, and the settings that decide it"),
-        user_dir: z.string().optional().describe("the folder user:// is, when the game runs as another user, in WSL or in a container"),
+        user_dir: z.string().optional().describe("the folder user:// is, when the game runs as another user, in WSL, in a container or in a Flatpak (a Flathub editor's sandbox is found by itself on Linux)"),
       },
       annotations: writesLearning,
     },
@@ -3014,7 +3018,7 @@ function formatReviewFor(
     : focus.length
       ? `findings in ${focus.join(", ")}`
       : "findings";
-  out.push(`${heading}: ${list.length} (${plural(errors, "error")})`);
+  out.push(`${heading}: ${list.length} (${plural(errors, "error")})${narrowsKinds(view) ? `; ${countsInAll(report.findings, view)}` : ""}`);
   for (const f of shown) {
     out.push(formatFinding(f));
     if (detail === "full") out.push(`  fix: ${RULES[f.rule]?.fix ?? ""}`);

@@ -425,15 +425,16 @@ describe("migrate fixes: impulses and forces (#198)", () => {
     expect(once("extends RigidBody\nfunc f(soft):\n\tsoft.apply_impulse(3, Vector3.UP)").left).toEqual([]);
   });
 
-  it("swaps add_force(offset, force) of a 2D body into apply_force(force, position), and keeps the 3D order", () => {
-    expect(code("extends RigidBody2D\nfunc f(offset, force):\n\tadd_force(offset, force)\n\tadd_force(Vector2.ZERO, force)")).toBe("extends RigidBody2D\nfunc f(offset, force):\n\tapply_force(force, offset)\n\tapply_force(force)");
-    expect(code("extends Node\nfunc f(body):\n\tbody.add_force(Vector2(0, 4), Vector2(10, 0))")).toBe("extends Node\nfunc f(body):\n\tbody.apply_force(Vector2(10, 0), Vector2(0, 4))");
-    expect(code("func f(rid, o, j):\n\tPhysics2DServer.body_add_force(rid, o, j)")).toBe("func f(rid, o, j):\n\tPhysicsServer2D.body_apply_force(rid, j, o)");
+  it("swaps add_force(offset, force) of a 2D body into add_constant_force(force, position), and keeps the 3D order", () => {
+    // Godot 3's 2D forces were constant (rfix-migrate.test.ts has the reasons): add_constant_force in Godot 4.
+    expect(code("extends RigidBody2D\nfunc f(offset, force):\n\tadd_force(offset, force)\n\tadd_force(Vector2.ZERO, force)")).toBe("extends RigidBody2D\nfunc f(offset, force):\n\tadd_constant_force(force, offset)\n\tadd_constant_force(force)");
+    expect(code("extends Node\nfunc f(body):\n\tbody.add_force(Vector2(0, 4), Vector2(10, 0))")).toBe("extends Node\nfunc f(body):\n\tbody.add_constant_force(Vector2(10, 0), Vector2(0, 4))");
+    expect(code("func f(rid, o, j):\n\tPhysics2DServer.body_add_force(rid, o, j)")).toBe("func f(rid, o, j):\n\tPhysicsServer2D.body_add_constant_force(rid, j, o)");
     expect(code("extends RigidBody\nfunc f(force, at):\n\tadd_force(force, at)")).toBe("extends RigidBody3D\nfunc f(force, at):\n\tapply_force(force, at)");
     expect(code("func f(rid, j, at):\n\tPhysicsServer.body_add_force(rid, j, at)")).toBe("func f(rid, j, at):\n\tPhysicsServer3D.body_apply_force(rid, j, at)");
-    // Neither the receiver, the arguments nor the base tell: renamed in the 3D order, with a TO DO for 2D.
-    const unknown = migrateScript("extends Node\nfunc f(body, a, b):\n\tbody.add_force(a, b)", api);
-    expect(unknown.code).toBe("extends Node\nfunc f(body, a, b):\n\tbody.apply_force(a, b)");
-    expect(todos(unknown)).toContain("in 2D, add_force(offset, force) of Godot 3 is apply_force(force, position) in Godot 4");
+    // Neither the receiver, the arguments nor the base tell: the Godot 3 name stays, with a TO DO for both.
+    const unknown = once("extends Node\nfunc f(body, a, b):\n\tbody.add_force(a, b)");
+    expect(unknown.code).toBe("extends Node\nfunc f(body, a, b):\n\tbody.add_force(a, b)");
+    expect(todos(unknown)).toContain("on a 2D body this is add_constant_force(force, position) (Godot 3 had (offset, force)) in Godot 4");
   });
 });

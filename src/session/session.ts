@@ -364,6 +364,6 @@ export function stepPayload(options: { frames: number; input?: string; watch?: s
     every: options.every ?? Math.max(1, Math.ceil(options.frames / 10)),
     watch: options.watch ?? [],
     inputs,
-    until: until ? [until.node, until.prop, until.op, until.value] : [],
+    until: until ? [until.node, until.prop, until.op, until.value, ...(until.literal !== undefined ? [until.literal] : [])] : [],
   };
 }

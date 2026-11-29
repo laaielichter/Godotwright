@@ -99,6 +99,70 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 
 ### Fixed
 
+- **A second, adversarial review of this release: 43 more fixes, each with a regression test.**
+  - Rename and scene edits:
+    - `godot_rename` no longer renames Godot's own members of the same name: `anim.play("run")` on an
+      `AnimationPlayer`, `$Audio.play()`, or a bare `play()` in a script that extends `AudioStreamPlayer`, when the
+      project declares `func play()`. These uses are kept and listed to check by hand; a use on an untyped receiver
+      that a Godot class could answer is renamed and listed.
+    - Strings change only where Godot looks the name up: input actions in `Input`, `InputMap` and `InputEvent` calls
+      and `.action =`; groups in the group calls of `Node` and `SceneTree`; nodes in `get_node`, `has_node`,
+      `find_child`, `NodePath(...)`, `^"..."` and paths. Other equal strings (`anim.play("jump")`, `print("jump")`,
+      `{"enemies": 1}`, `is_class("Timer")`) are listed. The key of `dict.get("speed", 1.0)` is no longer renamed with
+      a variable.
+    - A node rename now changes `$Sprite.play()`, `%Sprite.show()`, `$Player/Sprite.hide()` and `get_node("%Sprite")`,
+      and is refused when a sibling already has the new name, also one that an instanced or inheriting scene adds.
+      `godot_usages` finds `"%Name"` and middle path segments.
+    - Moving a file updates relative `preload("x")` and `extends "x"` paths (from the script's folder) and `load("x")`
+      paths (from `res://`), in the scripts that point at the file and in the moving script itself.
+    - Renaming an `@export var` renames the saved values of scripts that extend the base by a relative path; `scene
+      set` finds node exports through such a base, and `scene set` of an `Array[Node]` export with `null` or `[]`
+      empties the array instead of writing `[NodePath("null")]`.
+    - `godot_rename` with `write` and a protected file writes nothing (all or nothing, as documented, C# included).
+  - Migrate:
+    - Godot 3's 2D forces were constant: 2D `add_force(offset, force)`, `add_central_force`, `add_torque` and the
+      Physics2DServer forms become `add_constant_force(force, offset)` and the other `add_constant_` forms; 3D forces
+      become the `apply_` forms. A body migrate cannot place as 2D or 3D keeps its name with a TO DO. C# gets the
+      same, and `ApplyImpulse(Vector2.Zero, j)` loses the zero position (#198 for C#).
+    - One rename table for every reader: `rect_rotation` is `rotation_degrees` (also in C#, `godot_api` and review
+      hints), `Vector2.tangent()` is `orthogonal()`, and Tabs' `tab_close` is TabBar's `tab_close_pressed`, not the
+      non-existent `tab_closed`.
+    - `yield(get_node("X"), "completed")` becomes `await get_node("X").completed`; `get_tree()` signals Godot 4 lacks
+      (`screen_resized`, `files_dropped`) keep the call with a TO DO; `.instance()` on a value that may be the
+      project's own `instance()` gets a TO DO; `super()` from `func _init(a).(b):` gets the body's indentation; TO DO
+      line numbers are those of the migrated file.
+    - C#: `JSON.Print(value: x)` becomes `Json.Stringify(data: x)`, an RPC attribute inside a list (`[Export,
+      RemoteSync]`) is rewritten, and a single migrated .cs file is built with its migrated text.
+  - uid sync and game logs:
+    - `uid sync` never points a reference at the wrong file: while a file is still in HEAD only renames since HEAD
+      count, a same-named file must declare something its scenes use (else it is listed to check by hand), and a
+      committed file that did not change is never taken as the moved one.
+    - `uid sync` pairs a case-only rename (`Player.gd` to `player.gd`) instead of overwriting the `.uid` on macOS and
+      Windows, and gives a file moved with a plain `mv` its old uid back after the editor gave it a new one that
+      nothing uses.
+    - `godot_logs` finds the log of a game run from the Flathub editor (`~/.var/app/org.godotengine.Godot/data`), says
+      on Godot 4.4 and older that editor-run script errors go to the debugger only, and `logs --follow` waits for a
+      log that does not exist yet instead of exiting with code 1.
+    - `godot_editor` play and `godotwright editor play` take `user_dir` / `--user-dir`, so the log cursor play returns
+      is taken where `godot_logs` reads.
+  - Review:
+    - A file named in `res://addons/` is the only addon file in the review (scores, counts, exit code), `--only-new`
+      remembers only the files a review looked at, and `godotwright review` takes `res://` paths.
+    - `null/failed-load` resolves a run-time `load()` path as ResourceLoader does (from `res://`, never the script's
+      folder), is quiet for paths built from variables, and counts the shipped game's files (`--base-files`).
+    - A `# godotwright-ignore: quality/untyped` comment ignores only its own statement.
+    - `godot_review` with `rules`, `categories` or `severities` counts `ok`, `errors` and `warnings` over the whole
+      project, so a filtered list is no false all-clear.
+  - Runners:
+    - A named screenshot baseline taken with a `uid://` scene is compared like for like on the next run.
+    - The GPU shader pass runs in projects that set GDScript warnings to Error.
+    - `translations` leaves out a CSV locale column without text (Godot 4.7 makes no .translation for it) and names a
+      registered .translation such a column never produces.
+    - `until` conditions and scenario claims (`expect`) on a String with a quote or a backslash hold when the value is
+      written as Godot prints it (`"say \"hi\""`, `"C:\\Games"`).
+  - Docs:
+    - llms.txt lists 55 tools and covers godot_uid, godot_logs and the review filters and ignores; the tool-list sizes
+      in the reference and README are re-measured.
 - **Review: fewer false errors on valid Godot 4 code, and two misses.**
   - Variadic functions (`func sum(first: int, ...rest: Array)`, Godot 4.5+) got `api/wrong-arguments` on every call,
     `api/override-signature` on an override that adds `...extra`, `structure/connection-arguments` on a connection to

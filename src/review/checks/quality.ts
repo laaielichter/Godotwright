@@ -1,4 +1,5 @@
 import type { LogicalLine } from "../../godot/gdscript.js";
+import { ignoreComments } from "../control.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
 import { bodyOf } from "./performance.js";
@@ -69,16 +70,17 @@ export function checkScriptQuality(pm: ProjectModel, path: string): { findings: 
     if (o.className && !PASCAL.test(o.className)) out.push(finding("quality/naming", path, 1, `class_name "${o.className}" should be PascalCase.`));
   }
 
-  if (untyped.length > 0) {
-    const examples = untyped.slice(0, 3).map((u) => `${u.what} (line ${u.line})`).join(", ");
-    out.push(
-      finding(
-        "quality/untyped",
-        path,
-        untyped[0]!.line,
-        `${untyped.length} of ${typing.total} declarations have no static type, e.g. ${examples}.`,
-      ),
-    );
+  // One finding for the whole script, at its first untyped declaration. A godotwright-ignore comment covers only the
+  // declarations on its statement: those go into a finding of their own, at a line the comment covers, which the
+  // review then counts as ignored; the rest are still reported.
+  const ignores = ignoreComments(source).filter((c) => c.rules.includes("quality/untyped"));
+  const covered = (line: number) => ignores.some((c) => c.from <= line && line <= c.to);
+  const kept = untyped.filter((u) => !covered(u.line));
+  const ignored = untyped.filter((u) => covered(u.line));
+  for (const group of [kept, ignored]) {
+    if (!group.length) continue;
+    const examples = group.slice(0, 3).map((u) => `${u.what} (line ${u.line})`).join(", ");
+    out.push(finding("quality/untyped", path, group[0]!.line, `${group.length} of ${typing.total} declarations have no static type, e.g. ${examples}.`));
   }
   if (script.lineCount > LONG_FILE) {
     out.push(finding("quality/long-file", path, undefined, `${script.lineCount} lines; consider splitting this script.`));

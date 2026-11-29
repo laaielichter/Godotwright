@@ -16,10 +16,11 @@ interface UidFlags {
 
 const HELP = `
 Pairs each .uid file whose file is gone with the file that moved: git renames first (git mv, also committed ones),
-then references that name the uid with the new path, then the content the file had at the last commit, then the same
-name when the file declares what its references use. Two files that both fit are never guessed: they are listed to
-check by hand. ext_resource paths and quoted res:// paths to the old place follow (the uid is kept); scripts and
-shaders without a .uid get the uid their references use, or a new one, so every machine has the same.
+then a case-only rename, then references that name the uid with the new path, then the content the file had at the
+last commit, then the same name when the file declares what its references use. Two files that both fit, or one that
+only has the name, are never guessed: they are listed to check by hand. A moved file the editor gave a new uid that
+nothing uses gets the old one back. ext_resource paths and quoted res:// paths to the old place follow (the uid is
+kept); scripts and shaders without a .uid get the uid their references use, or a new one, so every machine has the same.
 
 Examples:
   godotwright uid sync                 # the plan (dry run)

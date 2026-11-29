@@ -39,7 +39,7 @@ export function logsCommand(): Command {
     .option("--wait <seconds>", "wait up to this long for an error or warning to appear", seconds)
     .option("--follow", "keep reading and print new errors as the game logs them, until Ctrl+C")
     .option("--duration <seconds>", "with --follow: stop after this many seconds", seconds)
-    .option("--user-dir <dir>", "the folder user:// is, when the game runs as another user, in WSL or in a container")
+    .option("--user-dir <dir>", "the folder user:// is, when the game runs as another user, in WSL, in a container or in a Flatpak (a Flathub editor's sandbox is found by itself on Linux)")
     .option("--where", "also print where user:// and the log are, and the settings that decide it")
     .option("--limit <n>", "errors and warnings to list", count, 40)
     .option("--json", "print the result as JSON")
@@ -48,18 +48,25 @@ export function logsCommand(): Command {
         const base = { ...(options.since ? { since: options.since } : {}), ...(options.userDir ? { userDir: options.userDir } : {}) };
         const report = options.wait ? await waitGameLog(path, { ...base, waitMs: options.wait * 1000 }) : readGameLog(path, base);
         writeOut(command, options.json ? `${JSON.stringify(gameLogData(report), null, 2)}\n` : formatGameLog(report, { limit: options.limit, where: options.where === true, nextLabel: "--since" }));
-        if (logProblem(report) || report.diagnostics.some((d) => d.severity === "error")) process.exitCode = 1;
-        if (!options.follow || logProblem(report)) return;
+        // --follow waits for a log the game has not written yet (start it, then press F5); only file logging that is off
+        // ends it at once.
+        const follows = options.follow === true && report.location.enabled;
+        if ((logProblem(report) && !follows) || report.diagnostics.some((d) => d.severity === "error")) process.exitCode = 1;
+        if (!follows) return;
         const until = options.duration === undefined ? Infinity : Date.now() + options.duration * 1000;
         let since = report.next;
+        let seen = report.exists;
         while (Date.now() < until) {
           await new Promise((resolve) => setTimeout(resolve, Math.min(500, Math.max(0, until - Date.now()))));
           const step = readGameLog(path, { ...base, since });
           since = step.next;
+          seen ||= step.exists;
           const lines = followLines(step);
           if (lines.length) writeOut(command, options.json ? `${JSON.stringify(gameLogData(step))}\n` : `${lines.join("\n")}\n`);
           if (step.diagnostics.some((d) => d.severity === "error")) process.exitCode = 1;
         }
+        // No log the whole time: it could not be read.
+        if (!seen) process.exitCode = 1;
         if (!options.json) writeOut(command, `next: --since ${since}\n`);
       } catch (error) {
         if (!(error instanceof LogCursorError) && !(error instanceof ProjectNotFoundError)) throw error;

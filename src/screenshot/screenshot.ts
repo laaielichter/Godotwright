@@ -353,7 +353,11 @@ export async function takeScreenshot(path: string, options: ScreenshotOptions = 
       frames: meta.frames,
     };
     if (!options.updateBaseline) {
-      const normal = (k: keyof ScreenshotOptions, v: unknown) => (k === "model" && typeof v === "string" ? (isAbsolute(v) ? v : resolve(path, v)) : k === "scene" && typeof v === "string" && !v.startsWith("res://") ? `res://${v.replace(/^\/+/, "")}` : v);
+      // A scene is compared as render() resolves it, so a uid:// scene matches the res:// path the baseline stored.
+      const askedScene = options.scene === undefined ? undefined : resolveScenePath(root, options.scene);
+      if (options.scene !== undefined && askedScene === undefined && !options.model && !meta.model) throw new ScreenshotError(`${options.scene}: no file in the project has this uid`);
+      const sceneOf = (v: string) => (v === options.scene ? askedScene : resolveScenePath(root, v)) ?? v;
+      const normal = (k: keyof ScreenshotOptions, v: unknown) => (k === "model" && typeof v === "string" ? (isAbsolute(v) ? v : resolve(path, v)) : k === "scene" && typeof v === "string" ? sceneOf(v) : v);
       const asked = (k: keyof ScreenshotOptions, v: unknown, shown: string) => (v === undefined || JSON.stringify(normal(k, v)) === JSON.stringify(normal(k, stored[k])) ? [] : [`${k} ${shown}`]);
       const differ = [
         ...asked("scene", options.scene, `${options.scene} (baseline: ${meta.scene ?? "a model"})`),

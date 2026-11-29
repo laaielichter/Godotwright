@@ -141,6 +141,8 @@ export function readBridgeFile(root: string): BridgeInfo {
 export interface EditorCallOptions {
   /** How long to wait for the editor (default 15 s, longer for saves and imports). */
   timeoutMs?: number;
+  /** play: the folder user:// is for the game, when it is not where Godot would put it here (as godot_logs user_dir). */
+  userDir?: string;
 }
 
 /** One request to a bridge: connects to 127.0.0.1, sends one line, reads one line. */
@@ -233,8 +235,9 @@ export async function editorCall(project: string, op: string, args: Record<strin
   if (!isEditorOp(op)) throw new EditorBridgeError("bad_request", `unknown editor op "${op}"; the ops are ${EDITOR_OP_NAMES.join(", ")}`);
   if (args === null || typeof args !== "object" || Array.isArray(args)) throw new EditorBridgeError("bad_request", `args must be an object, e.g. ${EDITOR_OPS[op].args}`);
   const info = readBridgeFile(root);
-  // The game's own log, taken just before it starts: godot_logs since this cursor reads only the run play starts.
-  const cursor = op === "play" ? playCursor(root) : undefined;
+  // The game's own log, taken just before it starts: godot_logs since this cursor reads only the run play starts. It
+  // must be taken where godot_logs will read (user_dir), or it knows nothing of that log.
+  const cursor = op === "play" ? playCursor(root, options.userDir !== undefined ? { userDir: options.userDir } : {}) : undefined;
   try {
     const result = await editorRequest(info, op, args, options);
     return cursor && result && typeof result === "object" && !Array.isArray(result) ? { ...(result as Record<string, unknown>), log_cursor: cursor } : result;

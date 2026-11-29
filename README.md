@@ -162,7 +162,7 @@ ran in an editor with a window (play, stop, screenshot). Not run yet: Windows an
 In 0.8.0:
 
 - **A tool list that costs almost nothing.** Every MCP tool definition is sent to the model on every turn: 55 tools
-  are about 30,800 tokens before the agent has done anything, and some clients stop at 40 tools. `godotwright mcp --lean`
+  are about 31,000 tokens before the agent has done anything, and some clients stop at 40 tools. `godotwright mcp --lean`
   offers two tools instead (`godot` runs any tool by name, `godot_help` gives its parameters): about 1,000 tokens, 97%
   less, with the same tools and results behind them.
 - **The whole change, not the one file.** `godot_diff` reads a change by meaning (nodes, properties, connections,
@@ -375,7 +375,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_scenario` | Keep a passing `godot_play` run as a regression test in the project (`save` runs it once more first), `list` them, `run` one or all with every failing claim, its value and frame |
 | `godot_session` | Load a scene once and keep the game running between calls, headless and paused, until you stop it |
 | `godot_game` | Look at and drive that running game: live tree, get and set values, call, eval, step frames with input until a condition holds, 3D layout (floating, buried, scale), rays, UI issues per window size, hot reload of edited scripts (state kept), new errors with their call chain |
-| `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation |
+| `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation. GDScript runtime errors of editor runs reach the log from Godot 4.5 on; for older Godot the answer says to look in the debugger |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |

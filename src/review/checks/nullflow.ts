@@ -1,7 +1,6 @@
 import { matchingParen, type LogicalLine } from "../../godot/gdscript.js";
 import type { ClassModel, ProjectModel } from "../model.js";
 import { VALUE_TYPES } from "../model.js";
-import { resolveResPath } from "../../project/files.js";
 import { finding, type Finding } from "../rules.js";
 import { bodyOf } from "./performance.js";
 
@@ -172,10 +171,12 @@ function classify(ctx: Ctx, name: string, receiver: string, args: string, argTex
       // only when no file of the project can match it: then load() returns null whatever the variable parts hold.
       const pattern = pathPattern(splitTop(argText, ",")[0] ?? "");
       if (!pattern) return undefined;
-      const target = resolveResPath(ctx.path.replace(/::.*$/, ""), pattern);
-      if (!target.startsWith("res://")) return undefined;
+      const target = loadTarget(pattern);
+      if (!target) return undefined;
       const re = new RegExp(`^${target.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
-      if (pm.data.files.some((f) => re.test(f) || re.test(f.replace(/\.(?:import|remap)$/, "")))) return undefined;
+      // The shipped game's files (--base-files) are there too; the literal check counts them as well.
+      const present = (f: string) => re.test(f) || re.test(f.replace(/\.(?:import|remap)$/, ""));
+      if (pm.data.files.some(present) || [...pm.data.shipped].some(present)) return undefined;
       return { rule: "null/failed-load", what: "load()", why: `: no file of the project matches "${target}"`, advice: "Fix the path, or check the result (`if res:`) or ResourceLoader.exists(path) first." };
     }
   }
@@ -213,6 +214,29 @@ function castChecked(ctx: Ctx, cast: { operand: string; type: string }, params: 
   if (from.kind === "script" && to.kind === "script") return ctx.pm.chain(from.model).includes(to.model);
   if (from.kind === "script" && to.kind === "native") return ctx.pm.api.inheritsFrom(ctx.pm.nativeOf(from.model), to.name) || ctx.pm.nativeOf(from.model) === to.name;
   return false;
+}
+
+/**
+ * The res:// pattern a run-time load() of `pattern` looks for, as ResourceLoader::_validate_local_path resolves it
+ * (core/io/resource_loader.cpp, 4.5 to master): a path without a scheme is `"res://" + path`, simplified, never relative
+ * to the script (only preload() is). Undefined when the start is known only at run time (`dir + "/" + file`: the
+ * variable may hold any res:// or user:// path), for a file system path or another scheme, and for a `..` that climbs
+ * out of res:// or over a run-time part.
+ */
+function loadTarget(pattern: string): string | undefined {
+  if (pattern.startsWith("*")) return undefined;
+  let rest = pattern;
+  if (pattern.startsWith("res://")) rest = pattern.slice("res://".length);
+  // String::is_absolute_path: "/x", "\\x", "user://x", "C:/x".
+  else if (/^[/\\]/.test(pattern) || pattern.includes(":/") || pattern.includes(":\\")) return undefined;
+  const parts: string[] = [];
+  for (const part of rest.replaceAll("\\", "/").split("/")) {
+    if (part === "..") {
+      if (!parts.length || parts.at(-1)!.includes("*")) return undefined;
+      parts.pop();
+    } else if (part !== "." && part !== "") parts.push(part);
+  }
+  return `res://${parts.join("/")}`;
 }
 
 /** True when the expression from `at` on is not inside brackets. */

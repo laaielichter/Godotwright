@@ -1,6 +1,6 @@
 # Godotwright
 
-> Godotwright is an MCP server, CLI and Claude Code plugin that makes coding agents (Claude Code, Codex, and any agent that speaks MCP or can run a shell command) better at Godot 4.7. It gives them the real Godot 4.7 API offline, a map of the project, headless Godot checks, an AAA review of GDScript, a git merge driver that merges scenes and resources by meaning, a bisect that finds the commit that broke it, scene, TileMap and animation edits in the files, a GDScript formatter, C# checks, an optional editor addon, and tools to build, view and check 3D models (.glb) from code. 53 MCP tools; `--lean` offers two tools that run all of them. MIT licensed, runs with `npx -y godotwright`.
+> Godotwright is an MCP server, CLI and Claude Code plugin that makes coding agents (Claude Code, Codex, and any agent that speaks MCP or can run a shell command) better at Godot 4.7. It gives them the real Godot 4.7 API offline, a map of the project, headless Godot checks, an AAA review of GDScript, a git merge driver that merges scenes and resources by meaning, a bisect that finds the commit that broke it, scene, TileMap and animation edits in the files, a GDScript formatter, C# checks, an optional editor addon, and tools to build, view and check 3D models (.glb) from code. 55 MCP tools; `--lean` offers two tools that run all of them. MIT licensed, runs with `npx -y godotwright`.
 
 Install and connect: `npx -y godotwright mcp --tier cheap` (short output, strict steps, for small models) or `--tier premium` (full detail). It is also listed in the official MCP Registry as io.github.laaielichter/godotwright. One-step installs: Claude Code plugin `/plugin install godotwright --marketplace laaielichter/Godotwright` (adds hooks that review every Godot file the agent edits, skills for the Godot workflow, debugging, performance, vehicles, large worlds, 3D models and patches to shipped games, /godotwright:review, /godotwright:port, /godotwright:learn and /godotwright:dream, and eight subagents: godot-reviewer, godot-debugger, godot-migrator, godot-performance, godot-shader-specialist, godot-model-builder, godot-test-engineer and godot-dreamer), Claude Desktop bundle `godotwright.mcpb` from the latest GitHub release, Gemini CLI `gemini extensions install https://github.com/laaielichter/Godotwright`, and one-click links for Cursor and VS Code on the [install page](https://laaielichter.github.io/Godotwright/install.html).
 
@@ -78,6 +78,10 @@ Install and connect: `npx -y godotwright mcp --tier cheap` (short output, strict
 
 `godotwright rename <from> <to> [--write]` (godot_rename): renames a name or moves a res:// file everywhere at once, with a dry run first, and checks the review before and after.
 
+## Keep .uid files in sync
+
+`godotwright uid sync [--write]` and `godotwright uid check` (godot_uid, op sync or check): after a move outside the editor (git mv, a shell, an IDE, an agent) the `.uid` file stays behind and Godot gives the moved file a new uid. `sync` pairs each left-behind `.uid` with the file that moved (a git rename, references that name the uid, the same content, a declared name; never a guess between two), moves it next to its file and lets `ext_resource` paths follow, gives a script without one the uid its references use, and reports uid clashes; `--write` applies it through the undo journal. `check` writes nothing and exits 1 when anything is out of sync (CI, pre-commit). No Godot needed.
+
 ## Project settings, input map, autoloads
 
 `godotwright project set <key> <value>`, `project input add <action> --key Space --joy-button A`, `project autoload add <Name> <res://file>` (godot_project_edit with op set, unset, input_add, input_remove, autoload_add, autoload_remove): changes project.godot with checks, touching only that entry. Dry run first, `--write` (write: true) applies.
@@ -136,6 +140,14 @@ C# scripts are read from the files: classes, [Export], [Signal], methods and wha
 ## Fix loop
 
 `godotwright review --only-new` (godot_review with only_new: true): after the first review, only the findings that are new since the last one in full, the rest as one short line each, and how many are fixed.
+
+## Narrow and keep review findings
+
+`godotwright review [files or res:// paths] --rule <id> --category <name> --severity <level>` (godot_review files, rules, categories, severities): show only those findings, alone or together; the scores, the counts, the exit code and MCP `ok`/`errors` stay those of the whole project (or of the files named), and an unknown rule is an error with a "did you mean". A finding the team keeps on purpose: `# godotwright-ignore: rule-id -- reason` at the end of its line (or on the line above), or `{"review": {"rules": {"rule-id": "off"}}}` (or error, warning, info) in godotwright.json; ignored findings leave the list, the scores and the exit code, and are counted (`ignored`, SARIF suppressions).
+
+## Errors of a game the user ran
+
+`godotwright logs [--since <cursor>] [--wait <s>] [--follow] [--user-dir <dir>] [--where]` (godot_logs): the errors and warnings of a game the user ran from the editor (F5/F6) or any other way, read from the log file the game writes (user://logs/godot.log, found as Godot finds it), with res://file:line, call chain and lessons, in any editor language. `since` returns only what is new and follows new runs and log rotation; when file logging is off it names the setting. GDScript runtime errors of an editor run reach the log from Godot 4.5 on; Godot 4.4 and older send them to the editor's debugger only, and the answer says so.
 
 ## Workflow for 3D models
 

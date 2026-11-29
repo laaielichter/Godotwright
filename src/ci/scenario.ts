@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { JournalWriter } from "../journal/journal.js";
-import { parseCondition, parseTimeline, playScene, type PlayReport } from "../play/play.js";
+import { literalText, parseCondition, parseTimeline, playScene, type PlayReport } from "../play/play.js";
 import { projectRootOf } from "../scan/scan.js";
 import { DEFAULT_THRESHOLD, DEFAULT_TOLERANCE } from "../screenshot/diff.js";
 import { BaselineError, baselineFiles, baselineName, compareBaseline, formatBaseline, readBaselineMeta, type BaselineResult } from "../screenshot/baseline.js";
@@ -17,6 +17,8 @@ export interface Expectation {
   watch: string;
   op: Op;
   value: string;
+  /** The text the value names when it is written as Godot prints a String ("say \"hi\""), if that is not the value itself. */
+  literal?: string;
   frame?: number;
   text: string;
 }
@@ -82,7 +84,8 @@ export function parseExpectation(text: string): Expectation {
   const m = EXPECT.exec(text);
   if (!m) throw new ScenarioError(`cannot read the expectation "${text}": write it as <Node.property> <==|!=|>=|<=|>|<> <value> [@ frame]`);
   const [, watch, op, value, frame] = m as unknown as [string, string, Op, string, string | undefined];
-  return { watch, op, value: value.replace(/^"(.*)"$/, "$1"), ...(frame !== undefined ? { frame: Number(frame) } : {}), text: text.trim() };
+  const literal = literalText(value);
+  return { watch, op, value: value.replace(/^"(.*)"$/, "$1"), ...(literal !== undefined ? { literal } : {}), ...(frame !== undefined ? { frame: Number(frame) } : {}), text: text.trim() };
 }
 
 const ESCAPES: Record<string, string> = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
@@ -99,9 +102,10 @@ export function variantText(value: string): string {
 
 /**
  * Compares what the game reported with what the scenario expected: as numbers when both are numbers, else as text. A
- * String or StringName counts as its text (see variantText); the value exactly as Godot printed it matches too.
+ * String or StringName counts as its text (see variantText); the value exactly as Godot printed it matches too, and so
+ * does `literal`, the text a claim written as Godot prints a String names (`"say \"hi\""`, see literalText).
  */
-export function compare(actual: string, op: Op, expected: string): boolean {
+export function compare(actual: string, op: Op, expected: string, literal?: string): boolean {
   const text = variantText(actual);
   const a = Number(text);
   const b = Number(expected);
@@ -115,7 +119,7 @@ export function compare(actual: string, op: Op, expected: string): boolean {
       case "<": return a < b;
     }
   }
-  const equal = text === expected || actual === expected;
+  const equal = text === expected || actual === expected || (literal !== undefined && text === literal);
   if (op === "==") return equal;
   if (op === "!=") return !equal;
   return false;
@@ -277,12 +281,12 @@ export function judgeClaims(claims: Expectation[], report: PlayReport, frames?: 
     if (!sample) return { expect: e.text, ok: false, message: `frame ${frame} was not reached` };
     if (signals.includes(e.watch)) {
       const actual = String((report.signals ?? []).filter((s) => s.signal === e.watch && s.frame <= frame).length);
-      const ok = compare(actual, e.op, e.value);
+      const ok = compare(actual, e.op, e.value, e.literal);
       return { expect: e.text, ok, actual, ...(ok ? {} : { message: `${e.watch} fired ${actual} times by frame ${frame}` }) };
     }
     const actual = sample.values[e.watch];
     if (actual === undefined) return { expect: e.text, ok: false, message: `${e.watch} was not sampled` };
-    const ok = compare(actual, e.op, e.value);
+    const ok = compare(actual, e.op, e.value, e.literal);
     return { expect: e.text, ok, actual, ...(ok ? {} : { message: `${e.watch} was ${actual} at frame ${frame}` }) };
   });
 }

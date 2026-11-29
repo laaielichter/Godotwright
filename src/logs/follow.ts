@@ -33,6 +33,8 @@ export class LogCursorError extends Error {
 }
 
 const FP_BYTES = 64;
+/** File times can be coarser than the clock (1 s on HFS+, a few ms on Linux): a write this close to a cursor counts as after it. */
+const MTIME_SLACK_MS = 1000;
 
 /** The cursor as text: `offset.fp.time.inode.flag.last`, e.g. `4180.9f2c1a77.mii2b1xk.4k2l9.-.2026-11-28T12.34.56`. */
 export function encodeCursor(c: LogCursor): string {
@@ -166,7 +168,21 @@ export function planRead(logFile: string, cursor: LogCursor | undefined, maxFile
     const newest = rotated.at(-1);
     return plan(newest ? [copy(newest, 0)] : []);
   }
-  const newer = rotated.filter((r) => r.stamp > cursor.last);
+  // A cursor made where there was no log at all (no file, no copy) knows nothing of this log; but a file written before
+  // the cursor is no run since it. A rotated copy is written once, when the next run starts (DirAccess::copy keeps no
+  // file times), so its time is when its run was over.
+  const blind = cursor.ino === "0" && cursor.offset === 0 && cursor.last === "";
+  let newer = rotated.filter((r) => r.stamp > cursor.last);
+  if (blind) {
+    const since = newer.filter((r) => (statOf(r.path)?.mtimeMs ?? 0) >= cursor.t - MTIME_SLACK_MS);
+    if (cursor.play && since.length && since.length < newer.length) {
+      // Copies older than the cursor: it was made for another place, where there was no log (godot_editor play without
+      // the user_dir given here). Here the log was there when the game started, so the first copy since is the run before it.
+      since.shift();
+      notes.push("the cursor was made where there was no log (pass godot_editor play the same user_dir): the runs before the game it started are left out");
+    }
+    newer = since;
+  }
   if (newer.length) {
     const segments: Segment[] = [];
     const first = newer[0]!;
@@ -184,9 +200,11 @@ export function planRead(logFile: string, cursor: LogCursor | undefined, maxFile
     return plan(segments);
   }
   if (!st) {
-    notes.push("the log file is gone since the cursor (deleted, or the log path changed)");
+    if (!blind) notes.push("the log file is gone since the cursor (deleted, or the log path changed)");
     return plan([]);
   }
+  // No log when the cursor was made: written since, it is a run that started after it; older, a run before it.
+  if (blind) return st.mtimeMs >= cursor.t - MTIME_SLACK_MS ? plan([current(0)]) : plan([current(st.size, true)], cursor.play);
   const sameFile = cursor.ino === "0" || identity(st) === "0" || identity(st) === cursor.ino;
   const sameRun = sameFile && st.size >= cursor.offset && fingerprintAt(logFile, cursor.offset) === cursor.fp;
   // Without rotation (max_log_files 1) a new run only empties the log. After a play cursor, writes after the start

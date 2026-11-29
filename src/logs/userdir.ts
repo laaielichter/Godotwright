@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { parseProjectSettings } from "../godot/project-settings.js";
-import type { Variant } from "../godot/variant.js";
+import { asStringList, type Variant } from "../godot/variant.js";
 
 /**
  * Where a Godot game keeps `user://` and writes its log, worked out from the project files the way Godot does it
@@ -91,6 +91,17 @@ export function godotDataPath(platform: Platform, env: Env): string {
     return has("HOME") ? godotPathJoin(get("HOME"), ".local/share") : config();
   }
   return has("HOME") ? godotPathJoin(get("HOME"), ".local/share") : config();
+}
+
+/** The Flathub builds of the Godot editor (flathub/org.godotengine.Godot and org.godotengine.GodotSharp). */
+export const FLATHUB_GODOT_IDS = ["org.godotengine.Godot", "org.godotengine.GodotSharp"];
+
+/**
+ * XDG_DATA_HOME in the sandbox of a Flatpak app: `flatpak run` sets it to ~/.var/app/<app id>/data
+ * (flatpak_context_apply_env_appid), and a game the sandboxed editor starts inherits it.
+ */
+export function flatpakDataHome(appId: string, env: Env): string | undefined {
+  return env["HOME"] ? godotPathJoin(env["HOME"], `.var/app/${appId}/data`) : undefined;
 }
 
 /**
@@ -186,6 +197,8 @@ export interface GameLogLocation {
   logFileArg?: string;
   /** Files of the project's settings that were read (project.godot, override.cfg, ...). */
   settingsFiles: string[];
+  /** The Godot release the project was saved with (application/config/features), e.g. "4.4". */
+  godotVersion?: string;
 }
 
 /** The `--log-file <path>` in a command line, as the editor adds editor/run/main_run_args to the game's. */
@@ -244,6 +257,7 @@ export function gameLogLocation(root: string, options: UserDirOptions = {}): Gam
   const max = Number(setting("debug/file_logging/max_log_files").value);
   const arg = logFileArg(text(setting("editor/run/main_run_args").value));
   const logPath = arg ?? (text(setting("debug/file_logging/log_path").value) || "user://logs/godot.log");
+  const godotVersion = asStringList(values.get("application/config/features")).find((f) => /^\d+\.\d+/.test(f));
   return {
     userDir: user.dir,
     userDirFrom: user.from,
@@ -255,5 +269,6 @@ export function gameLogLocation(root: string, options: UserDirOptions = {}): Gam
     maxFiles: arg !== undefined ? 1 : Number.isFinite(max) && max > 0 ? Math.floor(max) : 1,
     ...(arg !== undefined ? { logFileArg: arg } : {}),
     settingsFiles: files,
+    ...(godotVersion ? { godotVersion } : {}),
   };
 }

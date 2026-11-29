@@ -349,8 +349,9 @@ func _values(watch: Array) -> Dictionary:
 	return out
 
 
-## The until condition [node, prop, op, value]: as numbers when both sides are numbers, else as text: a String or
+## The until condition [node, prop, op, value, literal]: as numbers when both sides are numbers, else as text: a String or
 ## StringName as its own text (var_to_str() puts it in quotes, the condition does not), anything else as var_to_str() writes it.
+## The literal, when there, is the text a condition written as var_to_str() prints a String names, with its escapes read.
 func _holds(c: Array) -> bool:
 	if _node(c[0]) == null:
 		return false
@@ -358,6 +359,9 @@ func _holds(c: Array) -> bool:
 	var printed := var_to_str(raw)
 	var actual: String = str(raw) if raw is String or raw is StringName else printed
 	var expected: String = c[3]
+	var literal := expected
+	if c.size() > 4:
+		literal = c[4]
 	if actual.is_valid_float() and expected.is_valid_float():
 		var a := actual.to_float()
 		var b := expected.to_float()
@@ -369,8 +373,8 @@ func _holds(c: Array) -> bool:
 			">": return a > b
 			"<": return a < b
 	match c[2]:
-		"==": return actual == expected or printed == expected
-		"!=": return actual != expected and printed != expected
+		"==": return actual == expected or printed == expected or actual == literal
+		"!=": return actual != expected and printed != expected and actual != literal
 	return false
 
 

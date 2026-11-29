@@ -2,8 +2,8 @@ import { formatDiagnostic, parseGodotLog, type Diagnostic } from "../check/log.j
 import { throwIfCancelled, currentRun } from "../check/progress.js";
 import { lessonHintsForMessages } from "../lessons/hints.js";
 import { projectRootOf } from "../scan/scan.js";
-import { cursorIn, decodeCursor, encodeCursor, endCursor, fingerprintAt, fingerprintOf, olderRuns, planRead, readBytes, statOf, type LogCursor, type Segment } from "./follow.js";
-import { gameLogLocation, type GameLogLocation, type UserDirOptions } from "./userdir.js";
+import { cursorIn, decodeCursor, encodeCursor, endCursor, fingerprintAt, fingerprintOf, olderRuns, planRead, readBytes, rotatedLogs, statOf, type LogCursor, type Segment } from "./follow.js";
+import { FLATHUB_GODOT_IDS, flatpakDataHome, gameLogLocation, type GameLogLocation, type UserDirOptions } from "./userdir.js";
 
 /**
  * The errors of a game the user ran (from the editor with F5/F6, or any other way), read from the log file the game
@@ -23,10 +23,14 @@ export interface LogRun {
   /** A run of Godotwright's own headless tools (godot_check, godot_play, godot_session ...): not shown. */
   tool: boolean;
   /**
-   * It has a GDScript runtime error (a `SCRIPT ERROR:` that is not a parse or compile error). The GDScript VM prints it and then
-   * calls debug_break (modules/gdscript/gdscript_vm.cpp), so a game started from the editor stops in its debugger.
+   * It has a GDScript runtime error (a `SCRIPT ERROR:` that is not a parse or compile error). From Godot 4.5 on the
+   * GDScript VM prints it and then calls debug_break (modules/gdscript/gdscript_vm.cpp), so a game started from the
+   * editor stops in its debugger and the error is in the log. Godot 4.4 and older print it only when the debugger does
+   * not take it: a game started from the editor (--remote-debug) sends it to the editor's debugger alone.
    */
   breaks: boolean;
+  /** The Godot version in the run's first line (`Godot Engine v4.4.1.stable...`), e.g. "4.4.1". */
+  godot?: string;
   /** Last write to the file (ms); for a rotated copy, the moment it was copied. */
   mtimeMs: number;
   diagnostics: Diagnostic[];
@@ -48,6 +52,29 @@ export interface GameLogReport {
   waitingSince?: number;
   /** The cursor this report started from, if any. */
   since?: LogCursor;
+  /** The Godot version of the newest run shown (its first line), else the project's (application/config/features). */
+  godot?: string;
+  /**
+   * Set when that Godot is older than 4.5 and the runs shown have no GDScript runtime error: Godot 4.4 and older send
+   * a SCRIPT ERROR of a game started from the editor to the editor's debugger only, never to the log, so "no errors"
+   * is no all-clear for those.
+   */
+  debuggerOnly?: boolean;
+}
+
+/** What Godot 4.4 and older do with a GDScript runtime error of a game started from the editor. */
+export function debuggerOnlyNote(godot: string): string {
+  return `Godot ${godot} sends a GDScript runtime error (SCRIPT ERROR) of a game started from the editor to the editor's debugger only (Debugger > Stack Trace), never to this log (Godot 4.5 and later write it here too): look there, or run the scene with godot_play or godot_session (CLI: play, session), which report it. Engine errors, push_error() and push_warning() reach the log on every version.`;
+}
+
+const HEADER_VERSION = /^Godot Engine v(\d+\.\d+(?:\.\d+)?)/m;
+
+/** True for a Godot version before 4.5 ("4.4.1", "4.3"); false for 4.5 and later and anything else. */
+function beforeLoggedScriptErrors(version: string): boolean {
+  const m = /^(\d+)\.(\d+)/.exec(version);
+  if (!m) return false;
+  const major = Number(m[1]);
+  return major === 4 ? Number(m[2]) < 5 : major < 4;
 }
 
 export interface GameLogOptions extends UserDirOptions {
@@ -102,9 +129,13 @@ function readSegment(seg: Segment, now: number): { text: string; to: number; fp:
   return { text, to: seg.from + end, fp, more: length < size - seg.from, mtimeMs, head };
 }
 
+/** The version in a run's first line. */
+const versionOf = (text: string): string | undefined => HEADER_VERSION.exec(text.slice(0, 4096))?.[1];
+
 function runOf(seg: Segment, now: number): { run: LogRun; more: boolean; fp: string } {
   const r = readSegment(seg, now);
   const tool = isToolRun(r.head) || isToolRun(r.text);
+  const godot = versionOf(r.head || r.text);
   return {
     run: {
       file: seg.name,
@@ -114,6 +145,7 @@ function runOf(seg: Segment, now: number): { run: LogRun; more: boolean; fp: str
       continued: seg.continued,
       tool,
       breaks: !tool && /^SCRIPT ERROR: (?!Parse Error|Compile Error)/m.test(r.text),
+      ...(godot ? { godot } : {}),
       mtimeMs: r.mtimeMs,
       diagnostics: tool ? [] : parseGodotLog(r.text, "run"),
     },
@@ -126,7 +158,7 @@ function runOf(seg: Segment, now: number): { run: LogRun; more: boolean; fp: str
 export function readGameLog(project: string, options: GameLogOptions = {}): GameLogReport {
   const root = projectRootOf(project);
   const now = options.now ?? Date.now();
-  const location = gameLogLocation(root, options);
+  const location = locateGameLog(root, options);
   const since = options.since ? decodeCursor(options.since) : undefined;
   const plan = planRead(location.logFile, since, location.maxFiles);
   const exists = statOf(location.logFile) !== undefined || plan.segments.length > 0 || olderRuns(location.logFile, plan).length > 0;
@@ -154,6 +186,9 @@ export function readGameLog(project: string, options: GameLogOptions = {}): Game
   // A play cursor stays one until its game writes: it holds the start time that tells the old run from the new one.
   const next = encodeCursor(plan.waiting && since ? since : stop ? cursorIn(plan, stop.seg, stop.offset, stop.fp, now) : endCursor(location.logFile, now));
   const shown = runs.filter((r) => !r.tool);
+  const godot = [...shown].reverse().find((r) => r.godot)?.godot ?? location.godotVersion;
+  // Only for a log that could be read: otherwise the answer is why it cannot.
+  const debuggerOnly = exists && location.enabled && godot !== undefined && beforeLoggedScriptErrors(godot) && !shown.some((r) => r.breaks);
   return {
     location,
     exists,
@@ -164,13 +199,35 @@ export function readGameLog(project: string, options: GameLogOptions = {}): Game
     notes: plan.notes,
     ...(plan.waiting && since ? { waitingSince: since.t } : {}),
     ...(since ? { since } : {}),
+    ...(godot ? { godot } : {}),
+    ...(debuggerOnly ? { debuggerOnly } : {}),
   };
+}
+
+/** Whether the log or a rotated copy of it is there. */
+const hasLog = (logFile: string): boolean => statOf(logFile) !== undefined || rotatedLogs(logFile).length > 0;
+
+/**
+ * Where the game writes its log: where Godot puts user:// on this machine, or, on Linux when no log is there, in the
+ * sandbox of a Flathub Godot editor that has one (a game the editor starts gets its XDG_DATA_HOME, ~/.var/app/<id>/data).
+ */
+export function locateGameLog(root: string, options: UserDirOptions = {}): GameLogLocation {
+  const location = gameLogLocation(root, options);
+  if (options.userDir !== undefined || (options.platform ?? process.platform) !== "linux" || hasLog(location.logFile)) return location;
+  const env = options.env ?? process.env;
+  for (const id of FLATHUB_GODOT_IDS) {
+    const data = flatpakDataHome(id, env);
+    if (data === undefined) continue;
+    const sandboxed = gameLogLocation(root, { ...options, env: { ...env, XDG_DATA_HOME: data } });
+    if (sandboxed.logFile !== location.logFile && hasLog(sandboxed.logFile)) return { ...sandboxed, userDirFrom: `${sandboxed.userDirFrom}, in the sandbox of the Flathub editor ${id}` };
+  }
+  return location;
 }
 
 /** The cursor of a game about to start: what the log holds now is the run before it. Never throws. */
 export function playCursor(project: string, options: UserDirOptions & { now?: number } = {}): string | undefined {
   try {
-    const location = gameLogLocation(projectRootOf(project), options);
+    const location = locateGameLog(projectRootOf(project), options);
     if (!location.enabled) return undefined;
     return encodeCursor(endCursor(location.logFile, options.now ?? Date.now(), true));
   } catch {
@@ -226,7 +283,7 @@ export function logProblem(r: GameLogReport): string | undefined {
     ].join("\n");
   }
   if (!r.exists) {
-    return `no log yet at ${l.logFile}: the game has not run since file logging is on (it writes the log when it starts), or user:// is somewhere else (${l.userDirFrom}; pass user_dir, or --user-dir in the CLI, when the game runs as another user, in WSL or in a container).`;
+    return `no log yet at ${l.logFile}: the game has not run since file logging is on (it writes the log when it starts), or user:// is somewhere else (${l.userDirFrom}; pass user_dir, or --user-dir in the CLI, when the game runs as another user, in WSL, in a container or in a Flatpak sandbox: a Flathub editor's, ~/.var/app/org.godotengine.Godot/data/godot/app_userdata/<name>, is looked in on Linux).`;
   }
   return undefined;
 }
@@ -285,6 +342,7 @@ export function formatGameLog(r: GameLogReport, options: FormatLogOptions = {}):
   if (live?.breaks) {
     out.push("a GDScript runtime error (SCRIPT ERROR) stops a game started from the editor in the editor's debugger at that line: stop it (F8) before the next run");
   }
+  if (r.debuggerOnly && r.godot) out.push(debuggerOnlyNote(r.godot));
   if (options.lessons !== false && total) out.push(...lessonHintsForMessages(r.diagnostics.map((d) => d.message)));
   if (r.more) out.push("the log has more: call again with the next cursor");
   out.push(`next: ${options.nextLabel ?? "since"} ${r.next}`);
@@ -310,7 +368,9 @@ export function gameLogData(r: GameLogReport): Record<string, unknown> {
       ...(d.stack?.length ? { stack: d.stack } : {}),
       ...(d.count && d.count > 1 ? { count: d.count } : {}),
     })),
-    notes: r.notes,
+    notes: [...r.notes, ...(r.debuggerOnly && r.godot ? [debuggerOnlyNote(r.godot)] : [])],
+    ...(r.godot ? { godot: r.godot } : {}),
+    ...(r.debuggerOnly ? { script_errors_in_debugger_only: true } : {}),
     ...(r.waitingSince !== undefined ? { waiting_since: new Date(r.waitingSince).toISOString() } : {}),
     more: r.more,
     next: r.next,

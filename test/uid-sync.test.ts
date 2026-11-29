@@ -266,7 +266,15 @@ describe("uid sync without git", () => {
     expect(plan.byHand[0]).toEqual(expect.objectContaining({ file: "res://scripts/enemy.gd.uid", candidates: ["res://actors/enemy.gd", "res://boss.gd"] }));
     expect(plan.paths).toEqual([]);
 
-    const twice = makeProject({ "project.godot": PROJECT, "a/one.gd": ENEMY, "a/one.gd.uid": "uid://btwin00000001\n", "b/two.gd": "extends Node\n", "b/two.gd.uid": "uid://btwin00000001\n" });
+    // A scene uses the uid with what both scripts declare, so each .uid has a file that fits by name.
+    const twice = makeProject({
+      "project.godot": PROJECT,
+      "a/one.gd": ENEMY,
+      "a/one.gd.uid": "uid://btwin00000001\n",
+      "b/two.gd": ENEMY.replace("80.0", "1.0"),
+      "b/two.gd.uid": "uid://btwin00000001\n",
+      "main.tscn": MAIN("res://a/one.gd").replaceAll("uid://benemy0script", "uid://btwin00000001"),
+    });
     move(twice, "a/one.gd", "c/one.gd");
     move(twice, "b/two.gd", "c/two.gd");
     const both = syncUids(twice);

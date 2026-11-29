@@ -1,3 +1,5 @@
+import { IGNORE_WARNINGS } from "../check/script-warnings.js";
+
 /**
  * The GDScript that compiles the project's shaders. Headless Godot uses the dummy renderer, which compiles nothing for
  * the GPU, so this runs with a window (a real display or xvfb) on the Compatibility renderer:
@@ -31,6 +33,8 @@ export interface RunnerOptions {
 }
 
 const SCRIPT = `extends SceneTree
+# Godot compiles this script with the project's warning settings, and one set to error would stop the check.
+${IGNORE_WARNINGS}
 
 const MARK: String = "GODOTWRIGHT_SHADERS"
 const FILES: Array[String] = []

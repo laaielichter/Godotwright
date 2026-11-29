@@ -26,6 +26,11 @@ import { withoutSubResource } from "../project/files.js";
 export interface ReviewOptions {
   /** Also review scripts under res://addons/ (third-party code). Default false. */
   includeAddons?: boolean;
+  /**
+   * `res://` files under res://addons/ to review without the rest of res://addons/: the files a caller named. They count
+   * in the scores, the counts and the exit code like the project's own files; the other addons stay out.
+   */
+  alsoInScope?: string[];
   /** Base projects (a game this project modifies); see LoadOptions.base. */
   base?: string[];
   /** File lists of the shipped game; see LoadOptions.baseFiles. */
@@ -81,6 +86,21 @@ export interface ReviewReport {
   ruleLevels?: Record<string, Severity>;
 }
 
+/**
+ * The files a review with these options looks at, by `res://` path (a built-in script by its scene): the project's own
+ * files, res://addons/ only with includeAddons or for the files in alsoInScope, and only the focus files when given.
+ * Base project files are never under review; that is decided by the project, not here. `reviewDelta` compares and
+ * remembers only these, so a review of another scope does not report the rest as fixed.
+ */
+export function reviewScope(options: Pick<ReviewOptions, "includeAddons" | "alsoInScope" | "focus">): (file: string) => boolean {
+  const also = new Set(options.alsoInScope ?? []);
+  const focus = options.focus ? new Set(options.focus) : undefined;
+  return (file) => {
+    const own = withoutSubResource(file);
+    return (Boolean(options.includeAddons) || !own.startsWith("res://addons/") || also.has(own)) && (!focus || focus.has(own));
+  };
+}
+
 /** Points lost per finding, and the most one rule can take from a category. */
 const PENALTY: Record<Severity, number> = { error: 12, warning: 4, info: 1 };
 const RULE_CAP = 30;
@@ -102,7 +122,8 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   const range = versionRange(data.map.project.godotVersion, { from: options.from, target: options.target });
   const pm = new ProjectModel(data, api);
   // Base project files are context, not under review.
-  const inScope = (p: string) => !data.external.has(withoutSubResource(p)) && (options.includeAddons || !p.startsWith("res://addons/"));
+  const addons = reviewScope({ includeAddons: options.includeAddons, alsoInScope: options.alsoInScope });
+  const inScope = (p: string) => !data.external.has(withoutSubResource(p)) && addons(p);
 
   const inputActions = new Set(data.map.inputActions.map((a) => a.name));
   for (const source of data.sources.values()) {

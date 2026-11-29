@@ -344,6 +344,25 @@ export function inView(view: FindingView): (f: Finding) => boolean {
     (!view.severities?.length || view.severities.includes(f.severity));
 }
 
+/** The view with only its files: what the counts of a review narrowed by rules, categories or severities are about. */
+export function filesOnly(view: FindingView): FindingView {
+  return view.files?.length ? { files: view.files } : {};
+}
+
+/**
+ * The errors and warnings a rule, category or severity filter leaves out of sight are still counted: "the whole project
+ * has 2 errors, 1 warning", or for named files "res://a.gd has ...", so a narrowed list without errors is no all-clear.
+ */
+export function countsInAll(findings: readonly Finding[], view: FindingView): string {
+  const counted = findings.filter(inView(filesOnly(view)));
+  const n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  const errors = counted.filter((f) => f.severity === "error").length;
+  const warnings = counted.filter((f) => f.severity === "warning").length;
+  const files = view.files ?? [];
+  const who = !files.length ? "the whole project has" : files.length === 1 ? `${files[0]} has` : "these files have";
+  return `${who} ${n(errors, "error")}, ${n(warnings, "warning")}`;
+}
+
 /** What the view shows, as "res://a.gd; rule api/infer-variant; severity error". */
 export function viewLabel(view: FindingView): string {
   const parts: string[] = [];

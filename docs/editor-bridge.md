@@ -57,7 +57,7 @@ editor changes; `run` starts or stops the game. A read-only server should allow 
 | `edit_node` | `{path}` | view | `{editing: {path, name, class, script?}}` |
 | `inspect` | `{path?, limit?}` | read | node info plus `properties: [{name, type, value}]`, `more` |
 | `tree` | `{depth?, limit?}` | read | `{scene, depth, nodes: [{path, name, class, script?, scene?, depth, children}], truncated}` |
-| `play` | `{mode?: "main"\|"current"\|"scene", scene?}` | run | `{mode, scene, playing, log_cursor}` (`log_cursor` is added by the Node client: the game's log cursor, taken just before the game starts; `godot_logs` with it as `since` reads only that run) |
+| `play` | `{mode?: "main"\|"current"\|"scene", scene?}` | run | `{mode, scene, playing, log_cursor}` (`log_cursor` is added by the Node client: the game's log cursor, taken just before the game starts; `godot_logs` with it as `since` reads only that run; when the game's user:// is elsewhere, pass the same `user_dir` / `--user-dir` to play and to `godot_logs`) |
 | `stop` | `{}` | run | `{stopped}` |
 | `screenshot` | `{target?: "editor"\|"viewport_2d"\|"viewport_3d", index?}` | view | `{path, res_path, width, height, target}` |
 | `filesystem_scan` | `{}` | write | `{started, scanning, importing, progress}` |

@@ -136,12 +136,32 @@ export interface PlayReport {
 
 const UNTIL = /^\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*$/;
 
-/** "Hero.position.y < 10" as node path, property path, operator and the expected value as text. */
-export function parseCondition(text: string): { node: string; prop: string; op: string; value: string } {
+const C_ESCAPES: Record<string, string> = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+
+/**
+ * The text of a claim or condition value written the way Godot prints a String or StringName: var_to_str() puts a
+ * String in quotes with \\ and \" escaped (c_escape_multiline), a StringName as &"..." with C escapes (c_escape). So
+ * `"say \"hi\""` names say "hi" and `"C:\\Games"` names C:\Games. Undefined when the value is no such literal (an escape
+ * Godot never writes, such as \G, or a bare quote inside), or when taking off its outer quotes gives the same text. The
+ * value with only its outer quotes taken off is compared as well, so `"C:\Games"` keeps naming C:\Games.
+ */
+export function literalText(written: string): string | undefined {
+  const m = /^&?"((?:[^"\\]|\\["\\'abfnrtv])*)"$/.exec(written);
+  if (!m) return undefined;
+  const text = m[1]!.replace(/\\(["\\'abfnrtv])/g, (_, c: string) => C_ESCAPES[c] ?? c);
+  return text === written.replace(/^"(.*)"$/, "$1") ? undefined : text;
+}
+
+/**
+ * "Hero.position.y < 10" as node path, property path, operator and the expected value as text; `literal` is the text a
+ * value written as Godot prints a String names (literalText), when that is not the value itself.
+ */
+export function parseCondition(text: string): { node: string; prop: string; op: string; value: string; literal?: string } {
   const m = UNTIL.exec(text);
   if (!m) throw new PlayError(`cannot read the condition "${text}": write it as <Node.property> <==|!=|>=|<=|>|<> <value>, e.g. "Hero.is_on_floor() == true"`);
   const [node, prop] = splitWatch(m[1]!);
-  return { node, prop, op: m[2]!, value: m[3]!.replace(/^"(.*)"$/, "$1") };
+  const literal = literalText(m[3]!);
+  return { node, prop, op: m[2]!, value: m[3]!.replace(/^"(.*)"$/, "$1"), ...(literal !== undefined ? { literal } : {}) };
 }
 
 /** "Hero.velocity.y" into the node ("Hero") and the property path ("velocity:y"); a bare name is a property of the root. */
@@ -343,7 +363,7 @@ export function playScript(scene: string, steps: InputStep[], watch: string[], f
     return `[${gdString(node)}, ${gdString(prop)}, ${gdString(w)}]`;
   });
   const until = extra.until ? parseCondition(extra.until) : undefined;
-  const untilList = until ? `[${gdString(until.node)}, ${gdString(until.prop)}, ${gdString(until.op)}, ${gdString(until.value)}]` : "[]";
+  const untilList = until ? `[${[until.node, until.prop, until.op, until.value, ...(until.literal !== undefined ? [until.literal] : [])].map(gdString).join(", ")}]` : "[]";
   const signalList = (extra.signals ?? []).map((sig) => {
     const dot = sig.lastIndexOf(".");
     return `[${gdString(dot < 0 ? "." : sig.slice(0, dot))}, ${gdString(dot < 0 ? sig : sig.slice(dot + 1))}, ${gdString(sig)}]`;
@@ -482,7 +502,8 @@ func _sample() -> void:
 
 
 ## The until condition: as numbers when both sides are numbers, else as text: a String or StringName as its own text
-## (var_to_str() puts it in quotes, the condition does not), anything else as var_to_str() writes it.
+## (var_to_str() puts it in quotes, the condition does not), anything else as var_to_str() writes it. UNTIL[4], when
+## there, is the text a condition written as var_to_str() prints a String names, with its escapes read.
 func _holds() -> bool:
 	if _node(UNTIL[0]) == null:
 		return false
@@ -490,6 +511,9 @@ func _holds() -> bool:
 	var printed := var_to_str(raw)
 	var actual: String = str(raw) if raw is String or raw is StringName else printed
 	var expected: String = UNTIL[3]
+	var literal := expected
+	if UNTIL.size() > 4:
+		literal = UNTIL[4]
 	if actual.is_valid_float() and expected.is_valid_float():
 		var a := actual.to_float()
 		var b := expected.to_float()
@@ -501,8 +525,8 @@ func _holds() -> bool:
 			">": return a > b
 			"<": return a < b
 	match UNTIL[2]:
-		"==": return actual == expected or printed == expected
-		"!=": return actual != expected and printed != expected
+		"==": return actual == expected or printed == expected or actual == literal
+		"!=": return actual != expected and printed != expected and actual != literal
 	return false
 
 

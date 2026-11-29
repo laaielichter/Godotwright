@@ -12,6 +12,7 @@ import type {
   EnumInfo,
   ApiShaderType,
 } from "./types.js";
+import { functionRename, propertyRename, signalRename } from "./renames.js";
 
 const DATA_URL = new URL("../../data/godot-api.json.gz", import.meta.url);
 
@@ -369,18 +370,16 @@ export class GodotApi {
     return undefined;
   }
 
+  /** A Godot 3 member name and its Godot 4 name, from Godot's table with the fixes of renames.ts (rect_rotation, tangent, tab_close). */
   renamedMember(name: string): Rename | undefined {
     const r = this.data.renames;
-    const table: [Rename["kind"], Record<string, string> | undefined][] = [
-      ["function", r.functions],
-      ["property", r.properties],
-      ["signal", r.signals],
-      ["constant", r.constants],
+    const table: [Rename["kind"], string | undefined][] = [
+      ["function", functionRename(r, name)],
+      ["property", propertyRename(r, name)],
+      ["signal", signalRename(r, name)],
+      ["constant", ownRename(r.constants, name)],
     ];
-    for (const [kind, map] of table) {
-      const to = ownRename(map, name);
-      if (to) return { kind, from: name, to };
-    }
+    for (const [kind, to] of table) if (to) return { kind, from: name, to };
     return undefined;
   }
 
