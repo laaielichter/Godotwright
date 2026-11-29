@@ -45,6 +45,9 @@ export interface MemberResult {
   owner: string;
   /** For methods: how many arguments it takes (max is Infinity for varargs). */
   args?: { min: number; max: number };
+  /** For engine methods: the parameters as the class reference gives them, and whether the method is static. */
+  params?: { name: string; type: string; enum?: string; default?: string }[];
+  static?: boolean;
   /** For signals: how many arguments it passes. */
   signalArgs?: number;
 }
@@ -402,7 +405,7 @@ export class ProjectModel {
       type?: string;
       enum?: string;
       value?: string;
-      params?: { default?: string }[];
+      params?: { name: string; type: string; enum?: string; default?: string }[];
       qualifiers?: string;
     };
     switch (entry.kind) {
@@ -413,6 +416,8 @@ export class ProjectModel {
           type: t && t !== "void" && t !== "Variant" ? native(t) : undefined,
           owner: entry.owner,
           args: argRange(item.params, item.qualifiers?.split(" ").includes("vararg")),
+          params: item.params ?? [],
+          static: item.qualifiers?.split(" ").includes("static") ?? false,
         };
       }
       case "property": {
