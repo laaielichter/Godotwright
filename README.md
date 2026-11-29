@@ -63,6 +63,7 @@ npx -y godotwright review ~/games/my-game
 
 You get a score from 0 to 100 for api, performance, quality and structure, and each finding as
 `res://player.gd:12: error [rule] message` with the Godot 4 fix. No Godot install needed.
+Look up a finding's ID in the [review rule reference](docs/rules.md) for its default severity and how to fix it.
 
 **2. Give it to your agent.** Pick your client in the table above. In Claude Code:
 
