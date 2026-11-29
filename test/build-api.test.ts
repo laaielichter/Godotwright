@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { docText, parseXml, readRenames, readShaderTypes } from "../scripts/build-api.js";
@@ -10,9 +10,21 @@ const SCRIPT = fileURLToPath(new URL("../scripts/build-api.ts", import.meta.url)
 
 describe("build-api command", () => {
   it("prints usage and exits 1 without a Godot source directory", () => {
-    const result = spawnSync(process.execPath, [SCRIPT], { encoding: "utf8" });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("usage: node scripts/build-api.ts <godot-source-dir>");
+    const pathKey = process.platform === "win32"
+      ? Object.keys(process.env).sort().find((key) => key.toUpperCase() === "PATH") ?? "PATH"
+      : "PATH";
+    const result = spawnSync(process.execPath, ["--run", "build:api"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        // Require the manifest to enable type stripping even on newer Node versions.
+        NODE_OPTIONS: "--no-experimental-strip-types",
+        [pathKey]: [dirname(process.execPath), process.env[pathKey]].filter(Boolean).join(delimiter),
+      },
+    });
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("usage: npm run build:api -- <godot-source-dir> [version] [commit]");
   });
 
   it("builds the data when the script runs from a path with spaces", () => {
@@ -29,7 +41,11 @@ describe("build-api command", () => {
         join(source, "doc", "classes", "Foo.xml"),
         '<?xml version="1.0" encoding="UTF-8" ?>\n<class name="Foo" inherits="Object"><brief_description>Hi.</brief_description></class>\n',
       );
-      const result = spawnSync(process.execPath, [join(root, "scripts", "build-api.ts"), source, "4.7.2-stable", "abc123"], { encoding: "utf8" });
+      const result = spawnSync(
+        process.execPath,
+        ["--experimental-strip-types", join(root, "scripts", "build-api.ts"), source, "4.7.2-stable", "abc123"],
+        { encoding: "utf8" },
+      );
       expect(result.status, result.stderr).toBe(0);
       expect(result.stdout).toContain("1 classes");
       expect(existsSync(join(root, "data", "godot-api.json.gz"))).toBe(true);
