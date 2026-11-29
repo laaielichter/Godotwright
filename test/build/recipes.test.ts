@@ -24,8 +24,11 @@ function problems(kind: string, input: Record<string, unknown> = {}): string[] {
 }
 
 /** The world-space box of every node with geometry, by its path in the file (such as "Church/Roof"). */
-function nodeBoxes(kind: string, input: Record<string, unknown>): Map<string, { min: V3; max: V3 }> {
-  const info = inspectModel(writeScene(buildKind(kind, input)));
+function nodeBoxes(kind: string, input: Record<string, unknown>) {
+  return modelNodeBoxes(inspectModel(writeScene(buildKind(kind, input))));
+}
+
+function modelNodeBoxes(info: ReturnType<typeof inspectModel>): Map<string, { min: V3; max: V3 }> {
   const out = new Map<string, { min: V3; max: V3 }>();
   for (const p of info.primitives) {
     const box = out.get(p.nodeName) ?? { min: [Infinity, Infinity, Infinity] as V3, max: [-Infinity, -Infinity, -Infinity] as V3 };
@@ -150,6 +153,73 @@ describe("the recipes", () => {
 });
 
 describe("recipe geometry", () => {
+  it.each([0, 1])("door: hinge %i keeps the exported leaf and handle clear through a quarter turn", (hinge) => {
+    const sizes: { width?: number; height?: number }[] = [
+      {},
+      ...[0.7, 1].flatMap((width) => [1.95, 2.15].map((height) => ({ width, height }))),
+    ];
+    for (const size of sizes) {
+      const { width = 0.83, height = 2.03 } = size;
+      const info = inspectModel(writeScene(buildKind("door", { ...size, hinge })));
+      const boxes = modelNodeBoxes(info);
+      const s = hinge === 0 ? 1 : -1;
+      const pivot = info.nodes.find((n) => n.path === "Door/Leaf")!.origin;
+      const jambL = boxes.get("Door/Frame/Jamb_L")!;
+      const jambR = boxes.get("Door/Frame/Jamb_R")!;
+      const header = boxes.get("Door/Frame/Header")!;
+      const slab = boxes.get("Door/Leaf")!;
+      const knob = boxes.get("Door/Leaf/Handle")!;
+      const label = `${width} × ${height} m`;
+      const close = (v: V3) => v.map((n) => expect.closeTo(n, 6));
+
+      expect(info.nodes.find((n) => n.path === "Door/Frame"), label).toMatchObject({ triangles: 0 });
+      expect(pivot, label).toEqual(close([s * width / 2, 0.008, 0.05]));
+      expect(slab.min, label).toEqual(close([-width / 2, 0.008, 0.01]));
+      expect(slab.max, label).toEqual(close([width / 2, height + 0.008, 0.05]));
+      expect(jambL.min, label).toEqual(close([width / 2 + 0.003, 0, -0.05]));
+      expect(jambL.max, label).toEqual(close([width / 2 + 0.048, height + 0.011, 0.05]));
+      expect(jambR.min, label).toEqual(close([-width / 2 - 0.048, 0, -0.05]));
+      expect(jambR.max, label).toEqual(close([-width / 2 - 0.003, height + 0.011, 0.05]));
+      expect(header.min, label).toEqual(close([jambR.min[0], height + 0.011, -0.05]));
+      expect(header.max, label).toEqual(close([jambL.max[0], height + 0.056, 0.05]));
+
+      const knobX = pivot[0] - s * (width - 0.065);
+      expect(knob.min, label).toEqual(close([knobX - 0.025, 0.995, pivot[2]]));
+      expect(knob.max, label).toEqual(close([knobX + 0.025, 1.045, pivot[2] + 0.045]));
+      expect(header.min[1] - slab.max[1], label).toBeGreaterThan(0);
+      expect(header.min[1] - knob.max[1], label).toBeGreaterThan(0);
+
+      // u runs from the pivot toward the latch, z forward from the pivot.
+      // A yaw of s * θ sends (u, z) to (u cos θ - z sin θ, u sin θ + z cos θ).
+      const uRange = (box: { min: V3; max: V3 }) => {
+        const a = s * (pivot[0] - box.min[0]);
+        const b = s * (pivot[0] - box.max[0]);
+        return [Math.min(a, b), Math.max(a, b)] as const;
+      };
+      const hingeLimit = uRange(hinge === 0 ? jambL : jambR)[1];
+      const latchLimit = uRange(hinge === 0 ? jambR : jambL)[0];
+      const [slabNear, slabFar] = uRange(slab);
+      const slabBack = pivot[2] - slab.min[2];
+      // The rear latch corner reaches furthest at atan2(slabBack, slabFar), about 3°.
+      const critical = Math.atan2(slabBack, slabFar);
+      const slabReach = slabFar * Math.cos(critical) + slabBack * Math.sin(critical);
+      expect(latchLimit - slabReach, label).toBeGreaterThan(0.00185);
+      const slabFront = slab.max[2] - pivot[2];
+      const slabHingeReach = Math.hypot(Math.min(0, slabNear), Math.max(0, slabFront));
+      expect(-slabHingeReach - hingeLimit, label).toBeGreaterThan(0);
+
+      // At 90° the latch side is forward of the jambs. Before 45° the knob stays
+      // between the jambs in x. After 45° its entire sweep is ahead of them in z.
+      const jambFront = Math.max(jambL.max[2], jambR.max[2]);
+      expect(pivot[2] + slabFar, label).toBeGreaterThan(jambFront);
+      const [knobNear, knobFar] = uRange(knob);
+      const knobFront = knob.max[2] - pivot[2];
+      expect(latchLimit - knobFar - Math.max(0, pivot[2] - knob.min[2]), label).toBeGreaterThan(0);
+      expect((knobNear - knobFront) / Math.SQRT2 - hingeLimit, label).toBeGreaterThan(0);
+      expect(knobNear / Math.SQRT2 + Math.min(pivot[2], knob.min[2]) - jambFront, label).toBeGreaterThan(0);
+    }
+  });
+
   it("bench: the shared seat stays 0.45 m high at every width and has two supports", () => {
     for (const width of [1.2, 1.8, 2.4]) {
       const boxes = nodeBoxes("bench", { width });
