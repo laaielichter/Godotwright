@@ -1,0 +1,129 @@
+{
+ "version": 1,
+ "name": "tent",
+ "archetype": "prop.tent",
+ "description": "A grounded A-frame tent with double-sided canvas, an open entrance facing +Z, a rear vent, and pegged guy lines.",
+ "params": [
+  {
+   "name": "length",
+   "type": "number",
+   "default": 2.4,
+   "min": 2.0,
+   "max": 3.2,
+   "description": "Length of the canvas in metres."
+  }
+ ],
+ "materials": {
+  "tent_canvas": {
+   "color": [0.29, 0.4, 0.18, 1],
+   "metallic": 0,
+   "roughness": 0.92,
+   "doubleSided": true
+  },
+  "tent_cord": {
+   "color": [0.61, 0.48, 0.25, 1],
+   "metallic": 0,
+   "roughness": 0.9
+  }
+ },
+ "nodes": [
+  {
+   "name": "Tent",
+   "vars": {
+    "halfWidth": "0.35 * $length",
+    "height": "0.52 * $length",
+    "halfLength": "$length / 2",
+    "poleZ": "0.48 * $length",
+    "pegX": "1.12 * $halfWidth",
+    "pegZ": "0.42 * $length",
+    "pegHeight": "0.018 * $length",
+    "tieX": "0.89 * $halfWidth",
+    "tieY": "0.11 * $height"
+   },
+   "children": [
+    {
+     "name": "Canvas",
+     "shape": "loft",
+     "material": "tent_canvas",
+     "caps": false,
+     "sections": [
+      { "z": "$halfLength", "points": [["-$halfWidth", 0], ["$halfWidth", 0], [0, "$height"]] },
+      { "z": "-$halfLength", "points": [["-$halfWidth", 0], ["$halfWidth", 0], [0, "$height"]] },
+      { "z": "-$halfLength", "points": [["-0.18 * $halfWidth", "0.62 * $height"], ["0.18 * $halfWidth", "0.62 * $height"], [0, "0.82 * $height"]] }
+     ]
+    },
+    {
+     "name": "Poles",
+     "material": "wood",
+     "children": [
+      {
+       "name": "Pole{i}",
+       "shape": "tube",
+       "at": [0, 0, "$poleZ"],
+       "repeat": { "count": 2, "step": [0, 0, "-2 * $poleZ"] },
+       "path": [
+        ["-0.91 * $halfWidth", 0, 0],
+        ["-0.91 * $halfWidth", "0.025 * $length", 0],
+        [0, "0.95 * $height", 0],
+        ["0.91 * $halfWidth", "0.025 * $length", 0],
+        ["0.91 * $halfWidth", 0, 0]
+       ],
+       "radius": "0.01 * $length",
+       "segments": 8
+      }
+     ]
+    },
+    {
+     "name": "GuyRopes",
+     "material": "tent_cord",
+     "children": [
+      {
+       "name": "RopeLeft{i}",
+       "shape": "tube",
+       "at": [0, 0, "$pegZ"],
+       "repeat": { "count": 2, "step": [0, 0, "-2 * $pegZ"] },
+       "path": [["-$tieX", "$tieY", 0], ["-$pegX", "$pegHeight", 0]],
+       "radius": "0.0025 * $length",
+       "segments": 6
+      },
+      {
+       "name": "RopeRight{i}",
+       "shape": "tube",
+       "at": [0, 0, "$pegZ"],
+       "repeat": { "count": 2, "step": [0, 0, "-2 * $pegZ"] },
+       "path": [["$tieX", "$tieY", 0], ["$pegX", "$pegHeight", 0]],
+       "radius": "0.0025 * $length",
+       "segments": 6
+      }
+     ]
+    },
+    {
+     "name": "Pegs",
+     "material": "wood",
+     "children": [
+      {
+       "name": "PegLeft{i}",
+       "shape": "cylinder",
+       "at": ["-$pegX", 0, "$pegZ"],
+       "repeat": { "count": 2, "step": [0, 0, "-2 * $pegZ"] },
+       "anchor": "base",
+       "radius": "0.009 * $length",
+       "height": "$pegHeight",
+       "segments": 8
+      },
+      {
+       "name": "PegRight{i}",
+       "shape": "cylinder",
+       "at": ["$pegX", 0, "$pegZ"],
+       "repeat": { "count": 2, "step": [0, 0, "-2 * $pegZ"] },
+       "anchor": "base",
+       "radius": "0.009 * $length",
+       "height": "$pegHeight",
+       "segments": 8
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
