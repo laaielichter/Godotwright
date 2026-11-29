@@ -38,6 +38,8 @@ too complex and signals nobody emits or hears.
 ## Change the project with the tools, not by hand
 
 - Renaming or moving anything: `godot_usages` first, then `godot_rename` (dry run, then `write: true`).
+  A script or shader already moved without it (`git mv`, a shell, an IDE): `godot_uid` puts the `.uid` left behind
+  next to the file and points the paths there (dry run, then `write: true`); op `check` says whether all is in sync.
 - Scenes: `godot_scene_edit`. Project settings, input actions, autoloads: `godot_project_edit`. `.tres` resources and import settings (loop, compression, per-animation or per-mesh options): `godot_resource_edit`.
   These keep `.tscn`, `.uid` and `project.godot` valid and touch only the lines of the change.
 - Godot 3 code: `godot_migrate` (report, then `write: true`), then fix the listed TO DOs. It ports shaders too.
@@ -66,6 +68,8 @@ too complex and signals nobody emits or hears.
 - `godot_leaks` loads, runs and frees a scene in cycles and names what grows per cycle (orphan nodes by class and
   script with where they were made and removed, nodes left behind, objects that are not nodes); 0 per cycle proves a fix.
 - `godot_screenshot` renders a scene or a model to a PNG.
+- When the user ran the game from the editor (F5/F6), `godot_logs` reads the errors of that run from the log file the
+  game writes, with `file:line` and the call chain; its `since` cursor gives only what is new on the next call.
 
 ## Know what real projects learned
 
@@ -98,5 +102,7 @@ Before you stop, review errors still open in files you changed are named once. F
 - For deeper work, hand off to the `godot-reviewer` agent (verified review of a change) or the `godot-debugger` agent
   (root cause of an error or wrong behaviour) so their logs stay out of the main conversation.
 
-If you verified that a review finding is a false alarm, report it with `godot_feedback` (verdict `wrong`).
+If you verified that a review finding is a false alarm, report it with `godot_feedback` (verdict `wrong`). A finding
+that is right but that the user decides to keep goes in the code, `# godotwright-ignore: <rule> -- <reason>` on its
+line, so teammates, the hooks and CI see the decision; never add one only to make a finding go away.
 Keep changes small and use static types (`var speed: float = 200.0`, `func jump() -> void`).

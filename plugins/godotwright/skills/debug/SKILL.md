@@ -9,8 +9,10 @@ argument-hint: "[error message, log file or symptom, optional]"
 Find the cause of the problem ($ARGUMENTS, or what the user described), fix it and prove the fix. Do not guess: every
 step below answers from the project or from Godot.
 
-1. **Get the exact message.** Start with `godot_doctor` (pass the symptom as `symptom`): it runs the review and Godot
-   and puts the most likely cause first. To reproduce at run time, `godot_play` on the scene with the values you
+1. **Get the exact message.** If the user ran the game from the editor (F5/F6) and saw it go wrong, call
+   `godot_logs` first: the errors and warnings of that run from the log file the game writes, with `file:line`, the
+   call chain and the lessons; pass its `since` next time for only what is new. Then `godot_doctor` (pass the symptom
+   as `symptom`): it runs the review and Godot and puts the most likely cause first. To reproduce at run time, `godot_play` on the scene with the values you
    suspect in `watch`, `until` the moment it goes wrong and `signals` for the order of events. Runtime errors come
    with their call chain: read the callers, not only the line. When the world loads slowly or the state is hard to
    reach, `godot_session` (start) and `godot_game`: step to the moment, `get` the values, `set` one to test an idea;

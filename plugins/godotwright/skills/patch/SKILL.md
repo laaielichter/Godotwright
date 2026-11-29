@@ -19,7 +19,9 @@ A change to a game people already have must never leave it half-changed. Work on
 4. **Preflight, then write, then verify.** Before writing: the game's version and file hashes are the ones the patch was
    made for. While writing: a backup of every file it touches, and a restore of all of them on any error, including an
    interrupted run. After writing: a receipt (which files, hashes before and after) and a check with Godot
-   (`godot_check` or a headless scenario) on the result.
+   (`godot_check` or a headless scenario) on the result. When the change moved scripts or shaders, `godot_uid` op
+   `check` must say `in sync`: a `.uid` left behind gives the moved file a new uid, and references by the old one
+   fail to load in the shipped game (op `sync` with `write: true` moves each `.uid` next to its file).
 5. **Make it idempotent and reversible.** Running the installer twice changes nothing the second time. Rollback gives
    the original bytes back; test that with a byte comparison, not by eye.
 6. **Give every change a switch** (a setting or a flag) so it can be turned off without a reinstall.

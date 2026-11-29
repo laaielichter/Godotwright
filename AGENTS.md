@@ -26,10 +26,24 @@ node dist/cli.js --help
 - `src/commands/`: one file per CLI command.
 - `src/godot/`: readers for Godot file formats (Variant text, project.godot,
   .tscn/.tres, GDScript outline). No I/O in here.
-- `src/project/`: finding the project root and listing its files.
+- `src/project/`: finding the project root and listing its files. `scene-path.ts` (`resolveScenePath`) turns a scene
+  the user or project.godot names (`uid://`, `res://` or bare) into its res:// path; play, session, screenshot and
+  check use it.
 - `src/scan/`: builds the project map and formats it (brief, full, JSON).
 - `src/check/`: runs Godot headless (import, checker script, optional run) and
-  turns its output into diagnostics.
+  turns its output into diagnostics. Start Godot with `runGodot` (`godot.ts`): it passes `--log-file` with a temp file,
+  so Godotwright's runs never write or rotate the project's `user://logs/godot.log`, which `godot_logs` reads for the
+  user's own runs. Other programs (dotnet) go through `runProcess`, with their arguments as given.
+  `script-warnings.ts` is the `@warning_ignore_start` line every runner script (play, session, screenshot, checker,
+  shader compile) puts after `extends`, so a project that sets GDScript warnings to Error cannot stop it; it names only
+  warnings every supported Godot knows (an unknown name is a parse error). `process-end.ts` (`cleanupOnEnd`) stops
+  what `runGodot` started in its own process group at exit and on SIGINT, SIGTERM and SIGHUP.
+- `src/logs/`: `godot_logs`, the errors of a game the user ran (F5/F6) from the log file it writes. `userdir.ts` finds
+  user:// and the log as Godot does (no I/O but project.godot and override.cfg), `follow.ts` follows the log across
+  runs and Godot's rotation with a cursor, `logs.ts` reads and formats the entries.
+- `src/uid/sync.ts`: `godot_uid` (`uid sync`, `uid check`): pairs `.uid` files left behind by moves outside the editor
+  with the file that moved (git renames, references, committed content, a declared name; never a guess between two)
+  and moves them back through the journal.
 - `src/lsp/`: Godot's own GDScript language server (`godot_code`). `jsonrpc.ts` is the JSON-RPC client with LSP
   framing, `server.ts` starts `godot --editor --headless --lsp-port` and keeps one warm server per project (idle
   stop, killed on exit, restarted when a class_name, project.godot or a file that needs an import changes; a restart
@@ -61,7 +75,9 @@ node dist/cli.js --help
 - `src/api/`: lookup and search over the bundled Godot 4.7 class reference.
 - `src/review/`: the AAA review. `src/review/model.ts` resolves classes, types, members and
   scene nodes; `checks/` holds one file per category (`pitfalls.ts` and `runtime.ts` hold the rules that came from
-  lessons); `rules.ts` lists every rule.
+  lessons; `nullflow.ts`, `returns.ts`, `overrides.ts` and `exports.ts` the null flow, missing returns, orphaned
+  overrides and unset exports); `rules.ts` lists every rule. `control.ts` is what the review reports: ignores in code
+  and `godotwright.json` `"review"` (#150), and the rule, category and severity filters (#220).
   New rules need a test in `test/review.test.ts` (shader rules in `test/review-shader.test.ts`), and must stay quiet on the
   official demo projects (`test/integration/review-demos.test.ts`).
 - `src/model/`: checks `.glb` and `.gltf` files without Godot. `inspect.ts` reads what
@@ -101,7 +117,9 @@ node dist/cli.js --help
   runs both languages into one report and one journal entry.
 - `src/rename/`: `godot_rename`. `rename.ts` plans and applies a rename by name (GDScript, scenes, settings) or of a
   file; `csharp.ts` (`renameAnywhere`, what the CLI and the MCP tool call) renames a symbol declared in C# through the
-  language server and then updates scenes, resources and GDScript. C# code is never renamed as text.
+  language server and then updates scenes, resources and GDScript. C# code is never renamed as text. `scenes.ts`
+  holds what a rename by name changes in scenes and resources beyond the usages: node paths through a renamed node
+  (also through instances), saved values of a renamed export, InputEventAction values and script_class headers.
 - `src/migrate/`: `godot_migrate`. `migrate.ts` is the GDScript migration and the project runner, `shader.ts` the
   shaders, `csharp.ts` Godot 3 C# and the `.csproj` (the same rename table, with the names in C# form;
   `csharp-names.ts` holds the Godot 4 classes whose C# name is not the engine's). A C# rule must be certain from the

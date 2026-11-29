@@ -7,6 +7,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [The whole change: diff, impact, collisions](#the-whole-change-diff-impact-collisions)
 - [Merge scenes by meaning](#merge-scenes-by-meaning)
 - [Which commit broke it: bisect](#which-commit-broke-it-bisect)
+- [Rename and move](#rename-and-move)
 - [Scene structure](#scene-structure)
 - [Format GDScript](#format-gdscript)
 - [Metrics: complexity, signal flow, statistics](#metrics-complexity-signal-flow-statistics)
@@ -16,8 +17,10 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [Export presets and translations](#export-presets-and-translations)
 - [C# projects](#c-projects)
 - [The open editor (optional addon)](#the-open-editor-optional-addon)
+- [The errors of a game the user ran (F5/F6)](#the-errors-of-a-game-the-user-ran-f5f6)
 - [Port Godot 3 scripts to Godot 4](#port-godot-3-scripts-to-godot-4)
 - [Shaders](#shaders)
+- [Null flow and return paths](#null-flow-and-return-paths)
 - [Keep .uid files in sync](#keep-uid-files-in-sync)
 - [Review in GitHub Actions](#review-in-github-actions)
 - [Export, check and run a build](#export-check-and-run-a-build)
@@ -25,7 +28,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [Mods and patches over a game](#mods-and-patches-over-a-game)
 - [Install in your coding agent (MCP)](#install-in-your-coding-agent-mcp)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
-- [Lean mode](#lean-mode-two-tools-instead-of-53)
+- [Lean mode](#lean-mode-two-tools-instead-of-55)
 - [Structured results](#structured-results)
 - [Progress and cancel](#progress-and-cancel)
 - [Protected paths](#protected-paths)
@@ -163,9 +166,11 @@ Each problem comes back once, as `res://path/file.gd:12: error: ...`.
 The exit code is 1 when there are errors.
 
 `api` answers from the official Godot 4.7 class reference, bundled offline
-(1078 classes). It accepts `Class`, `Class.member`, `Class.Enum.VALUE`, `@annotation`
-or a global function, follows inheritance, and explains Godot 3 names
-(`KinematicBody2D` is `CharacterBody2D` in Godot 4). See [data/README.md](../data/README.md).
+(1078 classes). It accepts `Class`, `Class.member`, `Class.Enum.VALUE`, a global enum or its value as GDScript
+writes it (`Key.KEY_A`, `Error.OK`, `Variant.Type.TYPE_INT`), `@annotation` or a global function, follows
+inheritance, and explains Godot 3 names (`KinematicBody2D` is `CharacterBody2D` in Godot 4). A property a class
+overrides (`Label.mouse_filter`) shows its own default with the description of the property it overrides. See
+[data/README.md](../data/README.md).
 
 `review` needs no Godot install. It scores four categories from 0 to 100 and lists
 each finding as `res://file.gd:12: error [rule] message`:
@@ -178,15 +183,45 @@ each finding as `res://file.gd:12: error [rule] message`:
 | structure | broken references, scene connections to missing methods or signals, `$Node` paths missing from the scene, unknown groups, file naming |
 
 The checks follow Godot's own rules (inheritance, scripts on more specific nodes,
-inherited scenes, built-in scripts, duck typing with `has_method()`), and are tuned
+inherited scenes, built-in scripts, duck typing with `has_method()` and `has_node()`), and are tuned
 on the official demo projects so they report real problems, not noise.
 The exit code is 1 when there are errors, or when the score is below `--min-score`.
+
+Some api checks in more detail:
+
+- A member named in a string literal (`timer.call("strat")`, `set("wait_tmie", 2.0)`, `set_deferred()`, `get()`,
+  `call_deferred()`, `connect("timeoutt", f)`) is checked like the member written as code when the receiver's type
+  is known, with the same "Did you mean" (`api/unsafe-member`, `api/unknown-member`, `api/unknown-function`,
+  `api/unknown-signal`); a Godot 3 signal name gets its Godot 4 name. These are warnings, except a signal on a receiver
+  whose type is exact, because Godot fails only when the line runs. Quiet for untyped receivers, names built at run
+  time, paths such as `"position:x"`, classes with `_get()`/`_set()`/`_get_property_list()`, names a class below the
+  type has, `has_method()` duck typing, names an older Godot 4 had, and C# projects.
+- `api/wrong-argument-type` (error): a literal of a kind GDScript can never convert, passed to an engine method on a
+  receiver of known type (`ResourceSaver.save("user://x.tres", res)`, `OS.execute("ls", [], true, out)`,
+  `thread.start(self, "_work")`). The message names the parameter and its type from the 4.7 class reference, and the
+  Godot 3 form where the call changed. Ints for floats, Strings for StringName or NodePath and array literals are
+  fine.
+- A Godot 3 property or constant name written bare (`rect_position = ...`, `var s := rect_min_size`, `hint_tooltip`,
+  `BUTTON_LEFT`) is `api/unknown-member` with its Godot 4 name, when the class has that name; a local, member, loop,
+  match or lambda variable of that name, an unknown base and a class with `_get()` stay quiet.
+- `api/zero-impulse` (warning): `apply_impulse(Vector3.ZERO, impulse)` is Godot 3's (position, impulse) order; in Godot
+  4 the impulse comes first, so the call applies none. The message gives `apply_impulse(impulse)`.
+
+Values that can be null and typed functions that do not return on every path have their own rules: see
+[Null flow and return paths](#null-flow-and-return-paths).
+
+`--include-addons` (MCP: `include_addons`) also reviews `res://addons/`. A file named there (`review
+res://addons/x/y.gd`, MCP `files`, or `code` + `file`) is always reviewed. A folder with its own `project.godot` is a
+project of its own, as Godot's editor treats it ("Detected another project.godot ... The folder will be ignored"):
+review it by its own path.
 
 `--rule <id>`, `--category <name>` and `--severity <level>` (each repeatable; MCP: `rules`, `categories`, `severities`)
 narrow the findings shown, like naming files does, in the text, `--json`, `--sarif` and `--github` output alike. They
 combine with each other, with file names and with `--only-new` (all must match). The scores, the counts and the exit
 code stay those of the whole project, and one line says what is shown. An unknown rule is an error with a "did you
-mean"; an unknown category or severity lists the choices.
+mean"; an unknown category or severity lists the choices. Naming a rule also lists its infos in brief output, and
+`--only-new` with a filter still remembers the whole project, so a review without one afterwards does not report the
+rest as new.
 
 A finding the team keeps on purpose is ignored in the code or in `godotwright.json`, so the decision lives in git:
 
@@ -327,7 +362,9 @@ godotwright impact res://player/gun.gd        # or the files you name
 `impact` walks the project's file graph backwards from the changed files to every scene that loads them (nearest
 first, with the chain in between; a scene that only loads the file later with `load()` is marked), says when a change
 is global (an autoload, something an autoload loads, `project.godot`, a `class_name` many scripts use), names the
-test files and saved scenarios that cover it, and ends with the checks to run for this change.
+test files and saved scenarios that cover it, and ends with the checks to run for this change. It follows
+`extends "res://base.gd"` to the base script, and goes through models: a changed texture next to a `.glb`, or a
+material or import script its import settings name, reaches the scenes that instance the model.
 
 ```sh
 godotwright collisions                        # every physics node, the layers in use, and what can never work
@@ -339,6 +376,8 @@ godotwright collisions --layers 1 3           # = value 5;  --value 5 = layers 1
 `project.godot`. It reports a mask that scans a layer nothing is on, an area or ray with mask 0, an Area with
 monitoring off whose `body_entered` is connected, a body or area without a collision shape and a CollisionShape
 without a shape. Where code sets layers or makes shapes, it lists those lines and leaves the matching checks out.
+A CSG shape counts only when Godot gives it a collision: with `use_collision` on (it is off by default) and as the root
+of its CSG tree; `--between` says why one collides with nothing. Where code sets `use_collision`, CSG shapes count.
 
 ## Merge scenes by meaning
 
@@ -371,7 +410,9 @@ godotwright merge base.tscn ours.tscn theirs.tscn --out merged.tscn   # three fi
 What is merged: nodes by their path, ext_resources by uid or path (whatever id each side gave them), connections by
 signal, source, target and method, and properties one by one. The resource ids of both sides are brought into one
 numbering and every reference follows; a resource one side removed and the other still uses is kept; `load_steps` is
-recounted. Only a property both sides set to different values is a conflict, reported with base, ours and theirs:
+recounted, never a conflict. When both sides saved a scene in Godot 4.6 or later, every node has a `unique_id` on each
+side: ours is kept, and their new nodes follow it. Only a property both sides set to different values is a conflict,
+reported with base, ours and theirs:
 
 ```text
 $ godotwright merge --theirs feature
@@ -386,6 +427,9 @@ res://scenes/main.tscn: merged with 1 conflict (1 change from their side)
 ```
 
 The exit code is 1 while a conflict is left. After `--write`, review the files and mark them resolved with `git add`.
+`--write` goes through the journal, so `godotwright undo` puts the files back as git left them, and it refuses a
+protected file ([Protected paths](#protected-paths)); `--install` with a protected `.gitattributes` changes neither it
+nor git's config.
 
 `--install` writes three lines to `.gitattributes` (`*.tscn merge=godotwright`, `*.tres merge=godotwright`,
 `project.godot merge=godotwright`; commit that file) and the driver to this clone's git config:
@@ -453,6 +497,41 @@ Next: godot_diff with ref dd1cbb7 and to 9dd6715 (CLI: godotwright diff --ref dd
 It says so when the finding is in a file the commit did not touch. It finds what the review finds: a problem only
 Godot reports at run time is not something `bisect` can search for.
 
+## Rename and move
+
+```sh
+godotwright rename take_damage apply_damage           # the plan: every file and line it would change
+godotwright rename Guard Sentry --write               # a node name, in every scene and path that reaches it
+godotwright rename res://player.gd res://actors/player.gd --write   # a file with its .uid and .import, and every reference
+```
+
+`rename` (MCP: `godot_rename`) renames a function, signal, variable, class_name, autoload, input action, group or node
+everywhere, or moves a `res://` file. It shows the plan first, writes all or nothing with `--write` (MCP:
+`write: true`), and `godotwright undo` takes it back. What follows a rename:
+
+- **A node:** its name in `[node]` headers, `parent=`, `[editable path=]`, connections and NodePath values
+  (`remote_path = NodePath("../Guard")`), also in other scenes that reach it through an instance (`from="Player/Gun"`).
+  Animation tracks and other NodePaths stored in resources that name it are listed as CHECK BY HAND. A node of an
+  addon's scene keeps its name and its paths. A node named after its class (`Sprite2D`, `Timer`) is renamed without
+  touching the class in code (`var sprite: Sprite2D = $Sprite2D`).
+- **An `@export var`:** the values scenes and resources saved for it (`stats = ExtResource(...)` in a scene,
+  `damage = 1` in a `.tres`, also for scripts that extend it, and its `node_paths=` entry). Without them Godot drops
+  the saved values on load.
+- **An input action, a group, a class_name:** `InputEventAction` shortcuts, project.godot's `[global_group]`, and the
+  `script_class=` header of the class's `.tres` files.
+- **Strings in code** change only where Godot looks the name up: `call("attack")`, `connect`, `emit_signal`, `set`,
+  `get`, `has_method(&"attack")`, `Callable(...)` and the like. Other strings equal to the name (`anim.play("attack")`,
+  `print("attack")`, `{"attack": 3}`) are listed as CHECK BY HAND. A rename of a name never changes a `res://` path.
+- **A file:** its `.uid` and `.import` move with it, and every reference follows: `ext_resource` paths (a relative
+  path stays relative and points at the new place, also when the scene itself moves: `path="flight.gd"` becomes
+  `"../scripts/flight.gd"`, #248), `res://` strings in code and settings, and `res://` paths saved as strings
+  (`@export_file` values). A new path outside the project (`res://../x.gd`) is refused, so no file leaves the project
+  where `godotwright undo` cannot bring it back. A file of any size can be moved back by `undo`: a move is recorded
+  as a move, and undone after a check that the file is unchanged.
+
+A name declared in C# goes through the C# language server first; see [C# projects](#c-projects). A file already moved
+outside the editor (`git mv`, an IDE) is a job for [`uid sync`](#keep-uid-files-in-sync).
+
 ## Scene structure
 
 `godotwright scene` (MCP: `godot_scene_edit`) also changes the structure of a `.tscn`. Like the other scene edits,
@@ -486,6 +565,13 @@ warning: no script names "SpawnTimer" in a way Godotwright can see; paths built 
 
 Run on 433 real scenes: 3,956 steps, 0 failures (each result parses and its references resolve). The results have not
 been loaded in Godot yet.
+
+`scene set` on an exported node (`@export var target: Node2D`, or an `Array[Node2D]`) takes a node path from the node
+(`../Floor`) and writes it with `node_paths=` in the node's header, as the editor does, so Godot assigns it on load;
+`add_nodes` sets a script's exports after it attaches the script. `add_node` refuses a name the parent already has
+through its instanced scene, a copy or rename never leaves two nodes with one `%unique` name, and renaming or moving a
+SubViewport updates the `ViewportTexture` that shows it (its `viewport_path`). After a rename, move or remove, the
+scripts that name the node are listed, also on a line that names its class too (`var s: Sprite2D = $Sprite2D`).
 
 ## Format GDScript
 
@@ -651,8 +737,10 @@ godotwright new shader res://fx/tint.gdshader --kind canvas_item --dry-run
 | `new script <file> [path]` | `--template` (GDScript: `node`, `character_2d`, `character_3d`, `area_trigger`, `state_machine`, `autoload`, `resource`, `ui_control`, `test_gut`, `test_gdunit4`; C#: `node`, `character_2d`, `character_3d`, `area_trigger`, `autoload`, `resource`, `ui_control`), `--class-name`, `--base <class>` (node template), `--dimension 2d\|3d` (area_trigger), `--dry-run`, `--json` |
 | `new shader <file> [path]` | `--kind canvas_item\|spatial\|particles\|sky\|fog`, `--dry-run`, `--json` |
 
-A new project holds `project.godot`, `main.tscn` with `main.gd`, `icon.svg`, `.gitignore` and `.gitattributes`. The
-GDScript templates are typed and clean in `godotwright review`:
+A new project holds `project.godot` (with the settings Godot 4.7.2's project manager writes: the window stretches,
+mode `canvas_items` and aspect `expand`; Jolt Physics; Direct3D 12 on Windows), `main.tscn` with `main.gd`,
+`icon.svg`, Godot's `.editorconfig` (UTF-8), `.gitignore` and `.gitattributes`. The GDScript templates are typed and
+clean in `godotwright review`:
 
 ```text
 $ godotwright new script res://enemy/enemy.gd --template character_2d --dry-run
@@ -711,6 +799,11 @@ translations check res://text.csv: 2 keys, locales en, nl: 0 missing, 2 unused, 
   empty in nl: BYE
 note: unused means: no script string and no scene or resource text is exactly that key; keys kept in JSON or other data files are not seen
 ```
+
+The `.translation` files of a CSV are named as Godot's importer names them, after the locale standardized the way
+Godot's TranslationServer does it: a header `pt-BR` gives `text.pt_BR.translation`, `zh-CN` gives `text.zh_CN`, and
+`en_us` gives `text.en` (a country in lower case is no country to Godot). `?context` and `?plural` columns in any
+case, and `?pluralrule` rows, are read as Godot reads them.
 
 ## C# projects
 
@@ -775,36 +868,40 @@ A Godot 4 .NET project is read from its files, like a GDScript one.
 
 - **`format`** (`godot_format`): `.cs` files are formatted by `dotnet format` on the project's `.sln` or `.csproj`,
   restricted to the requested files (`--include`), with the project's own `.editorconfig`. Without one, `dotnet
-  format` indents with four spaces where Godot's templates use tabs; `new project --dotnet` writes an `.editorconfig`
-  with `indent_style = tab` for `*.cs`, so the templates are clean as they are. Without `--write` (and with `--check`)
-  it runs `dotnet format --verify-no-changes` and lists the files and how many lines would change. With `--write` the
-  promise of the GDScript formatter holds, that the meaning cannot change: the outline of every changed file (classes,
-  members, signals, methods, the calls that name nodes, files, signals and actions, and every string literal) must be
-  the same as before, and when the project has a `.csproj` it is built; a file whose outline differs, or that the
-  build reports an error in, is put back and reported as skipped with the reason. When the project does not build
-  anyway, nothing is kept, because the build could not check it. Writes go through the journal. Without `dotnet` the
-  C# files are skipped with that reason and GDScript is formatted as before; without a project file only whitespace
-  is formatted (`dotnet format whitespace --folder`). One run takes about 8 s on a small project. Ran with dotnet
-  8.0.134 on a generated project; not run on a large project, or with an `.editorconfig` that turns on style rules.
+  format` indents with four spaces where Godot's templates use tabs; every new project gets Godot's `.editorconfig`,
+  and with `--dotnet` it also sets `indent_style = tab` for `*.cs`, so the templates are clean as they are. Without
+  `--write` (and with `--check`) it runs `dotnet format --verify-no-changes` and lists the files and how many lines
+  would change. With `--write` the promise of the GDScript formatter holds, that the meaning cannot change: the
+  outline of every changed file (classes, members, signals, methods, the calls that name nodes, files, signals and
+  actions, and every string literal) must be the same as before, and when the project has a `.csproj` it is built; a
+  file whose outline differs, or that the build reports an error in, is put back and reported as skipped with the
+  reason. When the project does not build anyway, nothing is kept, because the build could not check it. Writes go
+  through the journal. Without `dotnet` the C# files are skipped with that reason and GDScript is formatted as before;
+  without a project file only whitespace is formatted (`dotnet format whitespace --folder`). One run takes about 8 s
+  on a small project. Ran with dotnet 8.0.134 on a generated project; not run on a large project, or with an
+  `.editorconfig` that turns on style rules.
 
-- **`migrate`** (`godot_migrate`): Godot 3 C# is rewritten for Godot 4 where the change is mechanical and certain,
-  and the rest is listed as a TO DO with its line, as for GDScript. It needs no compiler. What it rewrites:
-  script classes (and the classes around them) become `partial`; `[Signal] delegate void Hit()` becomes
-  `HitEventHandler`, and `nameof(Hit)` and `EmitSignal("Hit")` become `SignalName.Hit` where the signal is declared
-  in the class or a base class of the project; `Connect("s", target, nameof(M))` (also with `"M"`, `Disconnect` and
-  `IsConnected`) gets `new Callable(target, nameof(M))`; `Godot.Object` is `GodotObject`; classes, methods and
-  properties from Godot's own rename table, in their C# names of both versions (`Spatial` to `Node3D`, `Instance()`
-  to `Instantiate()`, `Mathf.Deg2Rad` to `DegToRad`, `HTTPRequest` to `HttpRequest`); `_Process(float delta)` takes
-  a `double` and the body keeps computing with `(float)delta`; `velocity.x` is `velocity.X`; `OS.GetTicksMsec()`,
-  `Engine.EditorHint`, `JSON.Print` and the like move where the move is one to one; `PropertyHint.ExpRange`,
-  `[Remote]`, `[Puppet]`, `GetTree().IsNetworkServer()` and the `network_peer_connected` signals get their Godot 4
-  form; `follow.Offset` is `Progress` where `follow` is declared as a `PathFollow2D` in the file. The `.csproj` gets
-  `Godot.NET.Sdk/4.7.2`, `net8.0` and `EnableDynamicLoading`. `MoveAndCollide(m, true, true, false)` loses the two
-  flags Godot 4 dropped and keeps test-only, and Godot 3's `Texture` as a type is `Texture2D`. A receiver's type is
-  read from the file: a declaration, `GetNode<T>`, a cast, `new`, `value` in a property's setter (the property's
-  type) and member chains (`t.spatialPosition.x` through the project's own classes). A name the project declares
-  itself is left alone. TO DOs cover what cannot be decided from the text: `MoveAndSlide` with arguments, `[Master]`,
-  `RpcUnreliable` and `Rset`, `OS.WindowSize` and its relatives, `new File()`, a `.x` whose type is not known while the
+- **`migrate`** (`godot_migrate`): Godot 3 C# is rewritten for Godot 4 where the change is mechanical and certain, and
+  the rest is listed as a TO DO with its line, as for GDScript. It needs no compiler. What it rewrites: script classes
+  (and the classes around them) become `partial`; `[Signal] delegate void Hit()` becomes `HitEventHandler`, and
+  `nameof(Hit)` and `EmitSignal("Hit")` become `SignalName.Hit` where the signal is declared in the class or a base
+  class of the project; `Connect("s", target, nameof(M))` (also with `"M"`, `Disconnect` and `IsConnected`) gets `new
+  Callable(target, nameof(M))`; `Godot.Object` is `GodotObject`; classes, methods and properties from Godot's own
+  rename table, in their C# names of both versions (`Spatial` to `Node3D`, `Instance()` to `Instantiate()`,
+  `Mathf.Deg2Rad` to `DegToRad`, `HTTPRequest` to `HttpRequest`); `_Process(float delta)` takes a `double` and the
+  body keeps computing with `(float)delta`; `velocity.x` is `velocity.X`; `OS.GetTicksMsec()`, `Engine.EditorHint` and
+  the like move where the move is one to one, and `JSON.Print(x)` is `Json.Stringify(x, "", false)` (Godot 4 sorts the
+  keys unless told not to); `PropertyHint.ExpRange`, `[Remote]` and `[Puppet]` on a method,
+  `GetTree().IsNetworkServer()`, the `network_peer_connected` signals (also in `ToSignal(GetTree(), ...)`) and
+  `idle_frame` (now `process_frame`) get their Godot 4 form; `follow.Offset` is `Progress` where `follow` is declared
+  as a `PathFollow2D` in the file. The `.csproj` gets `Godot.NET.Sdk/4.7.2`, `net8.0` and `EnableDynamicLoading`.
+  `MoveAndCollide(m, true, true, false)` loses the two flags Godot 4 dropped and keeps test-only, and Godot 3's
+  `Texture` as a type is `Texture2D`. A receiver's type is read from the file: a declaration, `GetNode<T>`, a cast,
+  `new`, `value` in a property's setter (the property's type) and member chains (`t.spatialPosition.x` through the
+  project's own classes). A name the project declares itself is left alone. TO DOs cover what cannot be decided from
+  the text: `MoveAndSlide` with arguments, `[Master]`, `RpcUnreliable` and `Rset`, an RPC attribute on a field or
+  property (Godot 4's `[Rpc]` is for methods only), the SceneTree signals `screen_resized`, `files_dropped` and
+  `global_menu_action`, `OS.WindowSize` and its relatives, `new File()`, a `.x` whose type is not known while the
   project has an `x` of its own, and the `Variant` that Godot's untyped `Dictionary` and `Array` now hold.
 
   Then the migrated C# is built on a temp copy of the project's C# (the project gets no `obj/`, and nothing is written
@@ -889,12 +986,32 @@ which its `.pc` override makes the default on Windows, macOS and Linux. The edit
   `editor/run/main_run_args` count. `--user-dir` (MCP: `user_dir`) names the folder when the game runs elsewhere.
 - Each run empties the log; with `max_log_files` above 1 Godot first copies it to `godot<date>T<hh.mm.ss>.log`. The
   cursor (`since`) holds the byte offset, a fingerprint of the bytes before it and the newest copy it knew, so the next
-  call returns the rest of that run from its copy and then every newer run. A run of Godotwright's own headless tools
-  (their marker lines) is skipped; a plain headless run of the main scene is not told apart.
+  call returns the rest of that run from its copy and then every newer run. Godotwright's own Godot runs (`check`,
+  `play`, `session`, `test`, `perf`, `leaks`, `screenshot`, scenarios, export smoke runs) never write this log: they pass
+  Godot `--log-file` with a temp file of their own (removed after the run), so they cannot rotate out the user's runs.
+  Runs of older Godotwright versions in the log (their marker lines) are skipped.
 - `godot_editor play` takes a cursor just before the game starts and returns it: until that game writes, the log is the
   run before it and is ignored.
 - A GDScript runtime error stops a game started from the editor in the debugger (the VM prints it, then breaks), so the
   error is in the log while the game waits.
+- Each entry is `res://file:line`, the severity, the message, the function and the GDScript call chain (Godot 4.5 and
+  later print it), with the lessons for the message, as `godot_session` errors have them. Only complete lines are read:
+  an error block the game is still writing waits for the next call.
+- When file logging is off for this project, the answer says so and names the setting to turn on
+  (`debug/file_logging/enable_file_logging.pc`); it never says "no errors" for a log it could not read.
+
+| Option | What it does |
+| --- | --- |
+| `--since <cursor>` (MCP: `since`) | only what the game logged after the cursor the last answer printed (`next: --since ...`) |
+| `--wait <seconds>` (MCP: `wait_seconds`, up to 120) | wait this long for the first error or warning (default: read once) |
+| `--follow`, `--duration <seconds>` | keep reading and print new errors as the game logs them, until Ctrl+C or for that long (CLI only) |
+| `--user-dir <dir>` (MCP: `user_dir`) | the folder user:// is, when the game runs as another user, in WSL or in a container |
+| `--where` (MCP: `where`) | also print where user:// and the log are, and the settings that decide it |
+| `--limit <n>` (MCP: `limit`) | errors and warnings to list (CLI default 40; MCP 20 on the cheap tier, 60 on premium) |
+| `--json` | print the result as JSON |
+
+The exit code is 1 when the game logged errors or the log cannot be read (MCP: an error result when it cannot be
+read).
 
 ## Find leaks
 
@@ -975,27 +1092,43 @@ godotwright migrate --write         # applies them
 godotwright review                  # what is still wrong, with line numbers
 ```
 
-`migrate` rewrites the mechanical part of a port: `export`, `onready` and `tool` become annotations (with `@export_range`,
-`@export_enum`, `@export_file`, `@export_flags`, `@export_color_no_alpha`, `@export_exp_easing` and typed arrays where the hint is clear),
-network keywords become `@rpc(...)` annotations, simple `setget` becomes Godot 4 property syntax (`set = ...`, `get = ...`),
-renamed classes, functions, properties and constants get their Godot 4 names (only when the old name no longer exists in Godot 4 and
-is not defined in the script), `yield(x, "sig")` becomes `await x.sig`, `connect("sig", target, "method", [binds])` becomes
-`sig.connect(target.method.bind(...))`, `emit_signal` and `funcref` become signals and callables, `update()` becomes
-`queue_redraw()` in CanvasItem scripts, and members that moved (`OS.get_ticks_msec()`) move to their new class. Strings,
-comments and node paths are left alone. What it cannot do safely it lists with the line: a `setget` it cannot convert,
-`move_and_slide(velocity)`, `master`/`mastersync`, `yield()` without arguments, `update()` in scripts with a path base,
-export hints it does not know. Scenes and project settings are not touched; Godot's own `--convert-3to4` does those.
-Commit first; a second run makes no further changes.
+`migrate` rewrites the mechanical part of a port. `export`, `onready` and `tool` become annotations, using
+`@export_range`, `@export_enum`, `@export_file`, `@export_flags`, `@export_color_no_alpha`, `@export_exp_easing`, typed
+arrays, and the script's or project's own enums and classes as types where the hint is clear; `@tool` and the `@icon`
+of `class_name X, "icon"` go to the top of the script, before `extends` and `class_name`. Network keywords on functions
+become `@rpc(...)` annotations. `.f()` and `func _init(a).(b):` become `super.f()` and `super(b)`. Simple `setget`
+becomes Godot 4 property syntax (`set = ...`, `get = ...`). Renamed classes, functions, properties and constants get
+their Godot 4 names, but only when Godot 4 no longer has that kind of member under the old name and the name is not the
+project's own; a name the project also declares, used on another object, gets a TO DO. `yield(x, "sig")` becomes
+`await x.sig`, and `yield(f(), "completed")` becomes `await f()`. `connect("sig", target, "method", [binds])` becomes
+`sig.connect(target.method.bind(...))`, and `emit_signal` and `funcref` become signals and callables. The SceneTree's
+networking (`get_tree().is_network_server()`, `network_peer`, `network_peer_connected`) moves to `multiplayer`.
+`update()` becomes `queue_redraw()` in CanvasItem scripts, also through the project's own base classes.
+`apply_impulse(Vector3.ZERO, j)` becomes `apply_impulse(j)`, and a 2D `add_force(offset, force)` becomes
+`apply_force(force, offset)`. `rect_rotation` becomes `rotation_degrees` (it was in degrees; `rotation` is in radians).
+Members that moved (`OS.get_ticks_msec()`) move to their new class. Strings, comments and node paths are left alone.
+What it cannot do safely it lists with the line number: a `setget` it cannot convert, `move_and_slide(velocity)`,
+`master`/`mastersync`, network variables, `rset()` and `rpc_unreliable()`, `yield()` without arguments, a `yield()` or
+`connect()` that goes on over more lines, `apply_impulse()` with a position that is not zero (the argument order
+changed), `update()` in scripts whose base it cannot follow, and export hints it does not know. Scenes and project
+settings are not touched; Godot's own `--convert-3to4` does those. Commit first; a second run makes no further
+changes. A single file (`migrate scripts/old.gd --write`) is written through the journal too, so `godotwright undo`
+takes it back.
 
 `migrate` also ports `.gdshader` and `.gdshaderinc` files: the names in Godot's own shader rename table (`hint_albedo` and
 `hint_color` to `source_color`, `hint_black_albedo` to `source_color, hint_default_black`, `WORLD_MATRIX` to
 `MODEL_MATRIX`, `CAMERA_MATRIX` to `INV_VIEW_MATRIX`, `INV_CAMERA_MATRIX` to `VIEW_MATRIX`, `NORMALMAP` to `NORMAL_MAP`,
 `TRANSMISSION` to `BACKLIGHT`, `ALPHA_SCISSOR` to `ALPHA_SCISSOR_THRESHOLD`, `hint_aniso` to `hint_anisotropy`,
-`depth_draw_alpha_prepass` to `depth_prepass_alpha`, ...), also inside `#define` lines, and `SCREEN_TEXTURE`,
+`depth_draw_alpha_prepass` to `depth_prepass_alpha`, ...), also inside `#define` lines, the render mode
+`depth_test_disable` (now `depth_test_disabled`), and `SCREEN_TEXTURE`,
 `DEPTH_TEXTURE` and `NORMAL_ROUGHNESS_TEXTURE` get the sampler uniform Godot's own error suggests
 (`uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_linear_mipmap;`). It lists `CLEARCOAT_GLOSS` (now
-`CLEARCOAT_ROUGHNESS`, which is 1.0 - gloss), a particle shader's `vertex()` (now `start()` and `process()`) and `COLOR`
-written in a spatial `fragment()` as work by hand. Shaders stored inside scenes are not rewritten.
+`CLEARCOAT_ROUGHNESS`, which is 1.0 - gloss), the Godot 3 `canvas_item` built-ins Godot 4 does not have (`LIGHT_VEC`,
+`SHADOW_VEC`, `LIGHT_HEIGHT`, `LIGHT_UV`, `SHADOW_COLOR`, now `SHADOW_MODULATE`, `PROJECTION_MATRIX`, now
+`SCREEN_MATRIX` and `CANVAS_MATRIX`, and `MODULATE`, already in `COLOR`), the render modes it dropped
+(`async_visible`, `async_hidden`, `specular_blinn`, `specular_phong`, `diffuse_oren_nayar`), a particle shader's
+`vertex()` (now `start()` and `process()`) and `COLOR` written in a spatial `fragment()` as work by hand, each with
+what to write instead. Shaders stored inside scenes are not rewritten.
 
 ### Cheaper fix loops: only what changed
 
@@ -1085,6 +1218,7 @@ repaired mechanically, through the undo journal. Each rule was reproduced with G
 | `structure/invalid-uid` | A header, `.uid` or `.import` uid that is not `uid://` plus lowercase letters and digits is ignored: the file has no uid | `safe`: a new valid uid |
 | `structure/unknown-uid` | An `ext_resource` uid no file has: "invalid UID ... using text path instead" on every load | `safe`: the uid of the file the path names, or no `uid=`; a script, shader, scene or resource that lost its uid (a `.uid` file not committed) gets back the uid its references use |
 | `structure/uid-path-mismatch` | The uid names another file than the path: Godot silently loads the uid's file | `check`: the uid of the path's file |
+| `structure/orphan-uid` | A `.uid` file whose file is gone (deleted, or moved outside the editor): Godot reads a `.uid` only next to its file, so its uid belongs to no file, references by it find nothing (with no path to fall back on, a `structure/broken-reference`), and the moved file gets a new uid | `godotwright uid sync` (MCP: `godot_uid`): moves the `.uid` next to the file that moved and points the references there, or deletes it when nothing uses it |
 | `structure/missing-resource-id` | `ExtResource("x")` or `SubResource("x")` with no section of that id, or a sub_resource used above its definition: "Parse Error", the file does not load | by hand; the message lists the ids that exist |
 | `structure/duplicate-resource-id` | Two ext_resources or sub_resources with one id: Godot keeps one (the last ext_resource, the first sub_resource) | by hand |
 | `structure/section-order` | An ext_resource after a sub_resource or node, or a sub_resource after a node or `[resource]`: "Parse Error" | by hand |
@@ -1155,6 +1289,19 @@ godotwright uid sync            # the plan: move, path, new, restore, delete, by
 godotwright uid sync --write    # apply it through the journal; godotwright undo takes it back
 godotwright uid check           # write nothing; exit 1 when anything is out of sync
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--write` (MCP: `write: true`) | `sync` only: apply the plan through the undo journal (default: show it) |
+| `--check`, or `uid check` (MCP: op `check`) | write nothing; say `in sync` or `out of sync` with the same lines, exit 1 when out of sync |
+| `--no-git` (MCP: `git: false`) | do not ask git for renames and committed versions (default: ask when the project is in git) |
+| `--include-addons` (MCP: `include_addons`) | also give scripts and shaders in `res://addons/` without a `.uid` one |
+| `--detail <level>` | `brief` (capped lists, the default) or `full` |
+| `--json` | print the result as JSON |
+
+The review reports each `.uid` left behind as `structure/orphan-uid` (see
+[Scene and resource integrity](#scene-and-resource-integrity)): Godot reads a `.uid` only next to its file, so that
+uid belongs to no file, and a reference by it with no path to fall back on is reported as broken.
 
 To stop a commit that leaves a `.uid` behind, add a git pre-commit hook (`.git/hooks/pre-commit`, executable):
 
@@ -1422,7 +1569,10 @@ scenario headless and deterministically, with no editor.
 
 - `expect`: at least one claim, `<Node.property> <==|!=|>=|<=|>|<> <value> [@ frame]`. Without a frame, the claim
   is checked on the last frame. A claim on a recorded signal (`"Hero.landed >= 1 @ 60"`) counts how often the signal
-  fired up to that frame.
+  fired up to that frame. A text value (a Label's `text`, a node's `name`) is compared as its text, with or without
+  quotes: `HUD/Label.text == "HP 2"` and `HUD/Label.text == HP 2` both hold when the label shows HP 2, and the value
+  exactly as Godot prints it (`&"Hero"`) still matches. Numbers compare as numbers, also when a text holds one; other
+  values as Godot writes them (`Vector2(1, 2)`). `until` compares the same way.
 - Optional: `scene` (default: the main scene), `watch` (more values to sample), `frames` (default 120, or one past
   the last frame a claim names), `until` (stop at the first frame a condition holds; the scenario fails when it never
   does), and `signals` (the signals to record). Files written before `until` and `signals` existed still work.
@@ -1541,7 +1691,7 @@ Pick a profile with `--tier`:
 
 CI connects both Claude Code and Codex to the server on every push.
 
-### The 53 tools
+### The 55 tools
 
 | Tool | What it does |
 | --- | --- |
@@ -1549,7 +1699,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_scan` | Map the project: scenes and node trees, scripts, signals, autoloads, input map |
 | `godot_api` | Exact Godot 4.7 lookup: signatures, inheritance, Godot 3 names |
 | `godot_api_search` | Search the Godot 4.7 class reference |
-| `godot_review` | AAA review with scores; also reviews unsaved code (`code` + `file`), or only what changed (`only_new`); `from`/`target` for upgrades between 4.x releases |
+| `godot_review` | AAA review with scores; also reviews unsaved code (`code` + `file`), or only what changed (`only_new`); `rules`, `categories` and `severities` narrow the list, not the scores; findings kept on purpose (`# godotwright-ignore:`, `godotwright.json`) are counted in `ignored`; `from`/`target` for upgrades between 4.x releases; `include_addons` adds `res://addons/` (a file named there is always reviewed) |
 | `godot_checklist` | Every AAA rule with its fix |
 | `godot_feedback` | Mark a review finding as wrong or right, or say whether a lesson helped, so Godotwright learns from it |
 | `godot_lessons` | Lessons from real Godot projects (symptom, cause, fix, test) by words, Godot error, rule or topic; `gaps` lists what it cannot predict yet |
@@ -1603,8 +1753,8 @@ CI connects both Claude Code and Codex to the server on every push.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 53 cost about 114,900 characters (about
-28,700 tokens); the `core` set about 23,900 (about 6,000 tokens). Load only what the work needs, or run lean (below):
+Every tool definition goes into the agent's context on every turn. All 55 cost about 123,200 characters (about
+30,800 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
 godotwright mcp --tools core            # or GODOTWRIGHT_TOOLS=core
@@ -1615,14 +1765,14 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 
 | Set | Tools | Size of the tool list |
 | --- | --- | --- |
-| `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~23,900 characters |
-| `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, tilemap, animation, new, preset, translations | 14 tools, ~36,900 |
+| `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~24,900 characters |
+| `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~41,900 |
 | `verify` | diff, impact, merge, bisect, collisions, metrics | 6 tools, ~12,400 |
 | `run` | test, play, scenario, perf, leaks, screenshot | 6 tools, ~16,500 |
-| `game` | session, game, editor | 3 tools, ~7,900 |
+| `game` | session, game, editor, logs | 4 tools, ~10,300 |
 | `export` | export, export_run, deps | 3 tools, ~5,500 |
 | `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect | 8 tools, ~11,800 |
-| `all` (default) | everything | 53 tools, ~114,900 |
+| `all` (default) | everything | 55 tools, ~123,200 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -1635,14 +1785,15 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
 
 - left out: `godot_undo`, `godot_model_build` and `godot_export_run`, which always write;
 - kept, but `write: true` is refused, so they show their dry run: `godot_fix`, `godot_rename`, `godot_scene_edit`,
-  `godot_project_edit`, `godot_resource_edit`, `godot_migrate`, `godot_merge`, `godot_format`, `godot_tilemap`,
-  `godot_animation`, `godot_preset`, `godot_translations`;
+  `godot_project_edit`, `godot_resource_edit`, `godot_migrate`, `godot_merge`, `godot_format`, `godot_uid`,
+  `godot_tilemap`, `godot_animation`, `godot_preset`, `godot_translations`;
 - refused: `godot_scenario` op `save`, `godot_game` ops `set`, `call` and `eval`, `godot_dream` with `apply`,
-  `godot_screenshot` with `model` or `baseline` (they write the picture into the project), `godot_new` (a new project
-  always; a script or shader unless `write: false`), and every `godot_editor` op except `status`, `selection`,
-  `inspect`, `tree`, `is_scanning`, `errors` and `ops`;
-- kept as they are: the review, API and lessons tools (they write only counters to the local learning file in your
-  home folder, which `GODOTWRIGHT_LEARN=0` turns off), and the tools that run Godot.
+  `godot_screenshot` with `model`, `baseline` or `update_baseline` (they write the picture into the project),
+  `godot_new` (a new project always; a script or shader unless `write: false`), and every `godot_editor` op except `status`, `selection`, `inspect`, `tree`, `is_scanning`, `errors` and `ops`.
+  `godot_scenario` op `run` still runs, but reports a missing screenshot baseline as missing (as `godotwright ci`
+  does) instead of saving it;
+- kept as they are: the review, API and lessons tools and `godot_logs` (they write only counters to the local
+  learning file in your home folder, which `GODOTWRIGHT_LEARN=0` turns off), and the tools that run Godot.
 
 Read-only does not make an untrusted project safe: `godot_check`, `godot_test`, `godot_play`, `godot_perf`,
 `godot_leaks`, `godot_screenshot`, `godot_session` and `godot_doctor` (when Godot is installed) run the project's own
@@ -1650,7 +1801,7 @@ scripts, and Godot rewrites its cache in `.godot/`. For a project you do not tru
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
 
-## Lean mode: two tools instead of 53
+## Lean mode: two tools instead of 55
 
 ```sh
 godotwright mcp --lean                  # or GODOTWRIGHT_LEAN=1
@@ -1667,9 +1818,9 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 53 | ~114,900 characters (~28,700 tokens) |
-| `--tools core` | 13 | ~23,900 (~6,000 tokens) |
-| `--lean` | 2 | ~4,000 (~1,000 tokens): 96% less |
+| full (default) | 55 | ~123,200 characters (~30,800 tokens) |
+| `--tools core` | 13 | ~24,900 (~6,200 tokens) |
+| `--lean` | 2 | ~4,100 (~1,000 tokens): 97% less |
 | `--lean --tools core` | 2 | ~2,100 |
 
 The tools, their checks, results (structured results included), tool sets and read-only refusals are the same. A call

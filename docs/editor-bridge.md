@@ -57,7 +57,7 @@ editor changes; `run` starts or stops the game. A read-only server should allow 
 | `edit_node` | `{path}` | view | `{editing: {path, name, class, script?}}` |
 | `inspect` | `{path?, limit?}` | read | node info plus `properties: [{name, type, value}]`, `more` |
 | `tree` | `{depth?, limit?}` | read | `{scene, depth, nodes: [{path, name, class, script?, scene?, depth, children}], truncated}` |
-| `play` | `{mode?: "main"\|"current"\|"scene", scene?}` | run | `{mode, scene, playing}` |
+| `play` | `{mode?: "main"\|"current"\|"scene", scene?}` | run | `{mode, scene, playing, log_cursor}` (`log_cursor` is added by the Node client: the game's log cursor, taken just before the game starts; `godot_logs` with it as `since` reads only that run) |
 | `stop` | `{}` | run | `{stopped}` |
 | `screenshot` | `{target?: "editor"\|"viewport_2d"\|"viewport_3d", index?}` | view | `{path, res_path, width, height, target}` |
 | `filesystem_scan` | `{}` | write | `{started, scanning, importing, progress}` |
@@ -90,8 +90,10 @@ Left out on purpose:
   sequence number; pass the `next` of one answer as `since` of the following call to get only new ones.
 - Not captured: errors of a **game started from the editor**. The game is another process. The editor receives its
   errors as the debugger message `error`, and `EditorDebuggerPlugin._capture` is only given messages with a
-  `prefix:` that a plugin registered (`_has_capture`), so there is no supported way to read them. The answer says so
-  in `game_errors`. Use `godot_session`, `godot_play` or `godot_check` for the game's errors.
+  `prefix:` that a plugin registered (`_has_capture`), so there is no supported way to read them here. `godot_logs`
+  (CLI: `godotwright logs`) reads them from the log file the game writes (`user://logs/godot.log`, on by default on
+  desktops through `debug/file_logging/enable_file_logging.pc`), with file:line and the call chain; `play` returns the
+  cursor for the run it starts. The client prints that pointer instead of the addon's `game_errors` note.
 - Not captured: errors the script editor shows only while typing, before the file is saved.
 - On Godot 4.4 the answer is `{supported: false, reason}` and points to `godot_check`.
 
@@ -181,7 +183,9 @@ Every command is `godotwright editor <op> P [--args '<json>']`; add `--json` to 
    `core/variant/variant_utility.cpp`. If `file` is the .cpp file, note it: the backtrace was empty.
 4. Call `errors` again with the new `next`: nothing new.
 5. `play` a scene whose script calls `push_error("from the game")`. `errors` must **not** show it (it is the game's
-   process), and the last line says so. If it does show up, the note in `error_log.gd` and here is wrong: report it.
+   process), and its last line points to `godot_logs`. If it does show up, the note in `error_log.gd` and here is
+   wrong: report it. Then `godotwright logs --since <the log_cursor printed by play>` must show
+   `res://<that>.gd:<line>: error: from the game`.
 6. Check that no entry appears twice (once as `error`, once as `stderr`). If one does, report it.
 
 ### 4. Safety

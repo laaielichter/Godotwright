@@ -56,7 +56,7 @@ This is six runs of one model on one tool version: an indication, not a benchmar
    spacecraft (rocket, spaceship, satellite), a rowing boat and a campfire, so these get parts, sizes and rules instead of a
    guess. Made-up sizes (a dragon, a spaceship) are marked class X: a wide range that only catches unit mistakes.
 
-More is planned: recipes that can be placed inside a spec, and a second run of the same six tasks to measure the difference. See the roadmap.
+More is planned: a second run of the same six tasks to measure the difference. Recipes can now be placed inside a spec (`"recipe": "barrel"`, `"set"`), so a quay with a row of barrels or a bus at a stop needs no copied recipe JSON. See the roadmap.
 
 ## The second run
 
