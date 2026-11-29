@@ -280,7 +280,7 @@ footer a { color: var(--muted); }
 
   <section id="next">
     <div class="wrap">
-      <p class="eyebrow">On main now · in the next release</p><h2>Fewer silent breaks.</h2>
+      <p class="eyebrow">New in 0.10.0</p><h2>Fewer silent breaks.</h2>
       <p class="sub">These are on the <code>main</code> branch and ship in the first npm release after 0.9.0. Each one closes a way a Godot project breaks without a clear error. <a href="https://github.com/laaielichter/Godotwright/blob/main/CHANGELOG.md">Full changelog</a></p>
       <ul class="tree">
         <li><span class="node"><span class="dot" style="background:var(--nui)"></span>godot_uid</span><p>A script moved with <code>git mv</code>, VS Code or an agent leaves its <code>.uid</code> file behind, and Godot quietly gives it a new uid. <code>uid sync</code> moves each <code>.uid</code> to its file, strongest evidence first, and lists two files that both fit instead of guessing. Paths follow with the uid kept. Dry run first, <code>undo</code> takes it back.</p><code>godotwright uid sync --write</code></li>
@@ -432,7 +432,7 @@ footer a { color: var(--muted); }
   <section id="tools">
     <div class="wrap">
       <h2>55 MCP tools, one CLI</h2>
-      <p class="sub">55 tools on <code>main</code>; the 0.9.0 release on npm has 53, and <code>godot_uid</code> and <code>godot_logs</code> come in the next one. Most tools are also CLI commands, so they work from any shell or agent. Output is compact and stable, so it is cheap for a model to read. Every write shows the change first, and <code>godot_undo</code> takes it back.</p>
+      <p class="sub">55 tools, among them <code>godot_uid</code> and <code>godot_logs</code>, new in 0.10.0. Most tools are also CLI commands, so they work from any shell or agent. Output is compact and stable, so it is cheap for a model to read. Every write shows the change first, and <code>godot_undo</code> takes it back.</p>
       <details class="tool-inventory"><summary>Explore the complete tool inventory <span aria-hidden="true">+</span></summary>      <ul class="tree">
         <li><span class="node"><span class="dot" style="background:var(--n2d)"></span>godot_scan</span><p>Map the project without starting Godot: scenes and node trees, scripts with signals and exports, autoloads, input map, broken references.</p><code>godotwright scan</code></li>
         <li><span class="node"><span class="dot" style="background:var(--accent-ink)"></span>godot_api</span><p>Exact Godot 4.7 lookup from the bundled class reference (1078 classes): signatures, inheritance, Godot 3 names.</p><code>godotwright api Node2D.look_at</code></li>

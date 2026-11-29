@@ -2,7 +2,7 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
-## Unreleased
+## 0.10.0 (uid sync, game errors from editor play, null-safe review: 55 tools)
 
 ### New
 
