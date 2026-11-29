@@ -10,7 +10,7 @@ import { KEYWORDS } from "../review/tokens.js";
 import { loadProject, projectRootOf, type ProjectData } from "../scan/scan.js";
 import { findUsages, relativeResourcePaths, type Usage, type UsageKind } from "../usages/usages.js";
 import { nodePathTokens, Receivers, renamePathSegments, type Verdict } from "./receivers.js";
-import { renameActionValues, renameNodePaths, renameSavedProperty, renameScriptClass, sceneTree, scriptsWithVariable } from "./scenes.js";
+import { extTarget, renameActionValues, renameNodePaths, renameSavedProperty, renameScriptClass, sceneTree, scriptsWithVariable } from "./scenes.js";
 
 export class RenameError extends Error {}
 
@@ -146,6 +146,35 @@ const LOOKUP_CALLS = new Set([
   ..."call callv call_deferred has_method connect disconnect is_connected emit_signal has_signal has_user_signal add_user_signal set get set_deferred get_indexed set_indexed Callable Signal rpc rpc_id tween_property tween_method call_group call_group_flags set_group set_group_flags".split(" "),
   ..."Call Callv CallDeferred HasMethod Connect Disconnect IsConnected EmitSignal HasSignal HasUserSignal AddUserSignal Set Get SetDeferred GetIndexed SetIndexed Rpc RpcId TweenProperty TweenMethod CallGroup CallGroupFlags SetGroup SetGroupFlags".split(" "),
 ]);
+/** Lookups whose first argument is the object that has the member the second one names (Callable(obj, "m")). */
+const OBJECT_ARG = new Set(["Callable", "Signal", "tween_property"]);
+/**
+ * The first argument of the call whose name starts at `nameAt`, as an expression receiverAt reads: as written when it is
+ * a plain name, path or chain, else in parentheses (which reads as an object of unknown type).
+ */
+function firstArg(line: string, nameAt: number): string | undefined {
+  const open = line.indexOf("(", nameAt);
+  if (open < 0) return undefined;
+  let depth = 0;
+  for (let i = open + 1; i < line.length; i++) {
+    const c = line[i]!;
+    if (c === '"' || c === "'") {
+      const close = line.indexOf(c, i + 1);
+      if (close < 0) return undefined;
+      i = close;
+    } else if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") {
+      if (depth === 0) return undefined;
+      depth--;
+    } else if (c === "," && depth === 0) {
+      const arg = line.slice(open + 1, i).trim();
+      if (!arg) return undefined;
+      const plain = /^(?:[$%][^\s()]+|(?:get_node(?:_or_null)?\(\s*\^?(["'])[^"'\n]*\1\s*\)|[A-Za-z_]\w*(?:\([^()]*\))?)(?:\s*\.\s*[A-Za-z_]\w*(?:\([^()]*\))?)*)$/;
+      return plain.test(arg) ? arg : `(${arg})`;
+    }
+  }
+  return undefined;
+}
 /** Object.get and Object.set (and their C# names): a Dictionary has a get and a set of its own, whose keys are no members. */
 const GET_SET = new Set(["get", "set", "Get", "Set"]);
 /** Methods that take an input action name, by argument (Input, InputMap and InputEvent in Godot 4.7). */
@@ -273,8 +302,16 @@ function replaceLiterals(line: string, from: string, to: string, roles: Roles, c
           left = true;
           return m;
         }
-        // Without a resolver (C#), another object's Get/Set is left; other calls are renamed as before.
-        const verdict = context.verdict ? context.verdict(line, call.nameAt) : getSet && call.receiver === "other" ? "unsure" : "own";
+        // Callable(obj, "m"), Signal(obj, "s") and tween_property(obj, "p") name a member of their first argument, not
+        // of the call's receiver: judge that object, as if it were written obj.m.
+        const object = OBJECT_ARG.has(call.name) && call.arg === 1 && context.verdict ? firstArg(line, call.nameAt) : undefined;
+        const verdict = object !== undefined && context.verdict
+          ? context.verdict(`${object}.${from}`, object.length + 1)
+          : context.verdict
+            ? context.verdict(line, call.nameAt)
+            : getSet && call.receiver === "other"
+              ? "unsure"
+              : "own";
         if (verdict === "keep" || (getSet && call.receiver === "other" && verdict !== "own")) {
           left = true;
           return m;
@@ -339,6 +376,45 @@ function refuseSiblingClash(data: ProjectData, from: string, to: string, inScope
       const here = res.nodes.some((n) => n.path === sibling && (n.type !== undefined || n.instanceRef !== undefined));
       throw new RenameError(`${file}: ${parent} already has a child called ${to}${here ? "" : " (from the scene it instances)"}, so ${path} cannot take that name; pick another name`);
     }
+  }
+}
+
+/**
+ * The nodes of a scene that hold a %unique name under its root, by path, with the file that names them: the ones it
+ * makes or marks unique itself, and (for an inherited scene) those of the scene it inherits, which its root owns too.
+ */
+function uniqueNodes(data: ProjectData, file: string, stack: string[] = []): Map<string, { name: string; maker: string }> {
+  const out = new Map<string, { name: string; maker: string }>();
+  const res = data.resources.get(file);
+  if (!res || res.kind !== "scene" || stack.includes(file) || stack.length > 16) return out;
+  const root = res.nodes.find((n) => n.path === ".");
+  const base = root?.instanceRef ? extTarget(data, res, root.instanceRef) : undefined;
+  if (base) for (const [path, node] of uniqueNodes(data, base, [...stack, file])) out.set(path, node);
+  // Nodes inside an instance (not the root) belong to that scene's own root, so their unique names live there.
+  const instances = res.nodes.filter((n) => n.instanceRef && n.path !== ".").map((n) => `${n.path}/`);
+  for (const n of res.nodes) {
+    if (n.path === "." || instances.some((i) => n.path.startsWith(i))) continue;
+    const madeHere = n.type !== undefined || n.instanceRef !== undefined;
+    const known = out.get(n.path);
+    if (n.uniqueName) out.set(n.path, madeHere || !known ? { name: n.name, maker: file } : known);
+    else if (madeHere) out.delete(n.path);
+  }
+  return out;
+}
+
+/**
+ * Refuses a node rename that gives a node with a %unique name the unique name another node under the same owner has.
+ * Godot lets the first node keep it and drops the second claim (Node::_acquire_unique_name_in_owner), so %Name in code
+ * would reach the other node.
+ */
+function refuseUniqueClash(data: ProjectData, from: string, to: string, inScope: (file: string) => boolean): void {
+  for (const [file, res] of data.resources) {
+    if (res.kind !== "scene") continue;
+    const unique = [...uniqueNodes(data, file)];
+    const renamed = unique.filter(([, n]) => n.name === from && inScope(n.maker));
+    const holder = unique.find(([, n]) => n.name === to);
+    if (!renamed.length || !holder) continue;
+    throw new RenameError(`${file}: ${holder[0]} already has the %unique name ${to}, so ${renamed[0]![0]} cannot take it (Godot drops the second claim, and %${to} would reach ${holder[0]}); pick another name`);
   }
 }
 
@@ -434,6 +510,7 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
   if (!isFile && sceneNode) {
     const trees = new Map<string, Map<string, boolean>>();
     refuseSiblingClash(data, from, to, inScope, trees);
+    refuseUniqueClash(data, from, to, inScope);
     for (const [file] of data.resources) {
       if (!inScope(file) || !/\.(tscn|tres)$/.test(file)) continue;
       const f = open(file);

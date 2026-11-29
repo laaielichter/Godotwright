@@ -126,6 +126,25 @@ export function resolveResPath(from: string, path: string): string {
 }
 
 /**
+ * The res:// path a run-time load of `path` opens (load(), ResourceLoader.load(), load_threaded_request(),
+ * change_scene_to_file()): ResourceLoader::_validate_local_path (core/io/resource_loader.cpp, 4.5 to master) makes a
+ * path without a scheme `"res://" + path`, simplified, never relative to the script; only preload() and extends are.
+ * Undefined for a `..` that climbs out of res://, which finds no file.
+ */
+export function resolveLoadPath(path: string): string | undefined {
+  if (path.startsWith("uid://")) return path;
+  const rest = path.startsWith("res://") ? path.slice("res://".length) : path;
+  const parts: string[] = [];
+  for (const part of rest.replaceAll("\\", "/").split("/")) {
+    if (part === "..") {
+      if (!parts.length) return undefined;
+      parts.pop();
+    } else if (part !== "." && part !== "") parts.push(part);
+  }
+  return `res://${parts.join("/")}`;
+}
+
+/**
  * A parsed scene or resource as Godot loads it from `resPath`: an ext_resource path without a scheme
  * ("f35b_flight.gd", "../shared/x.tres") is relative to the file's folder (resource_format_text.cpp joins it to
  * `local_path.get_base_dir()`). Returns a copy with those paths made res://, `pathAsWritten` keeping the text; the

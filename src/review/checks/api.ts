@@ -163,9 +163,10 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
   const typeLabel = (type: GType): string =>
     type.kind === "native" ? type.name : type.kind === "script" ? (type.model.name ?? type.model.path) : "enum";
 
-  const renameHint = (name: string, kind: "type" | "member" | "function"): string => {
-    const r = kind === "type" ? api.renamedClass(name) : api.renamedMember(name);
-    return r ? ` In Godot 4 it is \`${r.to}\` (Godot 3 name).` : "";
+  /** `on` is the class the member is looked up on, which decides a force call's name (add_force) in 2D or 3D. */
+  const renameHint = (name: string, kind: "type" | "member" | "function", on?: GType): string => {
+    const r = kind === "type" ? api.renamedClass(name) : api.renamedMember(name, on && on.kind !== "enum" ? (on.kind === "native" ? on.name : pm.nativeOf(on.model)) : undefined);
+    return r ? ` In Godot 4 it is \`${r.to}\` (Godot 3 name).${r.note ? ` ${r.note}` : ""}` : "";
   };
 
   /**
@@ -850,7 +851,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         removed && (!removed.canvas || api.ancestors(pm.nativeOf(model)).some((c) => c.name === "CanvasItem"))
           ? ` In Godot 4 use \`${removed.to}\`.`
           : "";
-      const hint = renameHint(name, "function") || (/^[A-Z]/.test(name) ? renameHint(name, "type") : "") || removedHint;
+      const hint = renameHint(name, "function", selfType) || (/^[A-Z]/.test(name) ? renameHint(name, "type") : "") || removedHint;
       // An unresolved parent class is already reported; only Godot 3 names are certain then.
       const unresolved = pm.chain(model).some((c) => c.extendsRaw && !c.parent && !c.renamedBase && !pm.resolveClassRef(c.extendsRaw, c));
       if (unresolved && !hint) return undefined;
@@ -971,7 +972,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       }
       const moved = MOVED[`${label}.${name}`];
       const renamed = type.kind === "native" ? renamedMember(api, type.name, name) : undefined;
-      const hint = moved ? ` In Godot 4 use ${moved}.` : renamed ? ` Godot ${renamed.to} renamed it to ${renamed.replacement}.` : renameHint(name, "member");
+      const hint = moved ? ` In Godot 4 use ${moved}.` : renamed ? ` Godot ${renamed.to} renamed it to ${renamed.replacement}.` : renameHint(name, "member", type);
       const names =
         type.kind === "native"
           ? api.ancestors(type.name).flatMap((c) => [...(c.methods ?? []), ...(c.members ?? []), ...(c.signals ?? []), ...(c.constants ?? [])].map((x) => x.name))
@@ -1048,7 +1049,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         ...api.ancestors(pm.nativeOf(model)).flatMap((c) => (c.methods ?? []).map((x) => x.name)),
       ];
       const where = model.name ? `"${model.name}"` : `this script (${pm.nativeOf(model)})`;
-      const hint = renameHint(name, "function");
+      const hint = renameHint(name, "function", selfType);
       report(
         "api/unknown-function",
         ll.line,

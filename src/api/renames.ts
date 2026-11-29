@@ -15,6 +15,9 @@ import type { ApiRenames } from "./types.js";
  *   `.tangent` without a call (a dictionary key, a user member) is not Godot's and is left alone.
  * - tab_close: the signal of Godot 3's Tabs (3.6 scene/gui/tabs.cpp) is TabBar's tab_close_pressed in Godot 4
  *   (4.5 scene/gui/tab_bar.cpp); the table's `tab_closed` is a signal of no Godot 4 class.
+ * - add_force, add_central_force, add_torque and their body_ server forms: the table's apply_ names hold in 3D only.
+ *   They have no single new name, so functionRename() gives none, and forceRename() gives the one for the class
+ *   (FORCE_RENAMES).
  */
 export const PROPERTY_RENAME_FIXES: Readonly<Record<string, string | null>> = {
   rect_rotation: "rotation_degrees",
@@ -24,7 +27,45 @@ export const PROPERTY_RENAME_FIXES: Readonly<Record<string, string | null>> = {
 /** Function renames the table has wrong or lists under another kind. */
 export const FUNCTION_RENAME_FIXES: Readonly<Record<string, string | null>> = {
   tangent: "orthogonal",
+  add_force: null,
+  add_central_force: null,
+  add_torque: null,
+  body_add_force: null,
+  body_add_central_force: null,
+  body_add_torque: null,
 };
+
+/**
+ * The force calls of Godot 3's bodies, servers and direct body states, by the Godot 4 name in 2D and in 3D. Godot 3's
+ * 2D forces were constant: they added to the body's applied force, which stayed until it was set again (3.6
+ * servers/physics_2d/body_2d_sw.h), so they are Godot 4's add_constant_ forms. Godot 3's 3D forces were cleared after
+ * every step (3.6 servers/physics/body_sw.cpp), as Godot 4's apply_ forms are. `at` is the index of the first argument
+ * after the body of a server call, `count` the number of arguments, and `swap` marks the 2D (offset, force) order,
+ * which is (force, position) in Godot 4. The GDScript and C# migrations rewrite the calls from this table.
+ */
+export const FORCE_RENAMES: Readonly<Record<string, { at: number; count: number; two: string; three: string; swap: boolean }>> = {
+  add_force: { at: 0, count: 2, two: "add_constant_force", three: "apply_force", swap: true },
+  add_central_force: { at: 0, count: 1, two: "add_constant_central_force", three: "apply_central_force", swap: false },
+  add_torque: { at: 0, count: 1, two: "add_constant_torque", three: "apply_torque", swap: false },
+  body_add_force: { at: 1, count: 3, two: "body_add_constant_force", three: "body_apply_force", swap: true },
+  body_add_central_force: { at: 1, count: 2, two: "body_add_constant_central_force", three: "body_apply_central_force", swap: false },
+  body_add_torque: { at: 1, count: 2, two: "body_add_constant_torque", three: "body_apply_torque", swap: false },
+};
+
+/**
+ * The Godot 4 name of a Godot 3 force call (FORCE_RENAMES) on a 2D or 3D class, with a note on what else changed;
+ * undefined for another name. When the dimension is not known, the 3D name (the same arguments) with a note on 2D.
+ */
+export function forceRename(name: string, dimension: 2 | 3 | undefined): { to: string; note?: string } | undefined {
+  if (!Object.hasOwn(FORCE_RENAMES, name)) return undefined;
+  const f = FORCE_RENAMES[name]!;
+  const body = f.at ? "body, " : "";
+  const stays = `a force that stays until it is cleared, as Godot 3's 2D forces did (${f.three}() lasts one physics step)`;
+  const two = f.swap ? `${f.two}(${body}force, position), with the force first (Godot 3 had (${body}offset, force)): ${stays}` : `${f.two}(): ${stays}`;
+  if (dimension === 2) return { to: f.two, note: `On a 2D body it is ${two}.` };
+  if (dimension === 3) return { to: f.three };
+  return { to: f.three, note: `That is on a 3D body; on a 2D body it is ${two}.` };
+}
 
 /** Signal renames the table has wrong. */
 export const SIGNAL_RENAME_FIXES: Readonly<Record<string, string | null>> = {

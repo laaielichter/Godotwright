@@ -159,7 +159,7 @@ export function formatLookup(api: GodotApi, result: LookupResult, detail: Detail
     out.push(`not found in Godot ${api.version}: ${result.query}`);
     if (hints.length) out.push(`learned from earlier lookups, this usually means: ${hints.join(", ")}`);
     if (result.renamed) {
-      out.push(`Godot 3 name: the ${result.renamed.kind} ${result.renamed.from} is called ${result.renamed.to} in Godot 4.`);
+      out.push(`Godot 3 name: the ${result.renamed.kind} ${result.renamed.from} is called ${result.renamed.to} in Godot 4.${result.renamed.note ? ` ${result.renamed.note}` : ""}`);
     }
     out.push(...historyLines(api, result.query));
     if (result.suggestions.length) out.push(`did you mean: ${result.suggestions.join(", ")}`);

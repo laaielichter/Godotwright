@@ -6,7 +6,7 @@ import { KEY_SETTINGS, parseProjectSettings, type ProjectSettings } from "../god
 import { parseResourceFile } from "../godot/resource-file.js";
 import { parseResourceText, type ResourceFile } from "../godot/scene.js";
 import { asString, VariantParseError } from "../godot/variant.js";
-import { ASSET_KINDS, extension, findProjectRoot, fromResPath, listProjectFiles, realResPath, resolveResPath, withLoadPaths, withoutSubResource } from "../project/files.js";
+import { ASSET_KINDS, extension, findProjectRoot, fromResPath, listProjectFiles, realResPath, resolveLoadPath, resolveResPath, withLoadPaths, withoutSubResource } from "../project/files.js";
 import type { CSharpScriptInfo, ProjectMap, ResourceInfo, SceneInfo, ScriptInfo, ShaderInfo, Warning } from "./types.js";
 
 export class ProjectNotFoundError extends Error {
@@ -490,8 +490,11 @@ export function loadProject(path: string, options: LoadOptions = {}): ProjectDat
   const scriptUids = new Map([...uids].map(([uid, path]) => [path, uid]));
   for (const [file, outline] of scripts) {
     for (const ref of outline.preloads) {
-      const target = resolveResPath(withoutSubResource(file), ref.path);
-      if (!resolve({ path: target })) {
+      // preload() is relative to the script's folder; load() and the other run-time loads to res:// (resolveLoadPath),
+      // and they may also open a user:// or file system path, which is not the project's to check.
+      if (ref.kind !== "preload" && !/^(?:res|uid):\/\//.test(ref.path) && (/^[/\\]/.test(ref.path) || /:[/\\]/.test(ref.path))) continue;
+      const target = ref.kind === "preload" ? resolveResPath(withoutSubResource(file), ref.path) : resolveLoadPath(ref.path);
+      if (target === undefined || !resolve({ path: target })) {
         warnings.push({ file, line: ref.line, message: `${ref.kind}() path not found: ${ref.path}` });
       }
     }

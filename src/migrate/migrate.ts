@@ -10,7 +10,7 @@ import { MOVED } from "../review/checks/api.js";
 import { assertWritable } from "../project/protect.js";
 import { DOTNET_TARGET_FRAMEWORK, GODOT_NET_SDK } from "../scaffold/project.js";
 import { csharpMigrationContext, migrateCSharp, migrateCsproj, type CSharpMigrationContext } from "./csharp.js";
-import { functionRename, propertyRename, signalRename } from "../api/renames.js";
+import { FORCE_RENAMES, functionRename, propertyRename, signalRename } from "../api/renames.js";
 import { TREE_SIGNALS_GONE } from "./renames.js";
 import { migrateShader } from "./shader.js";
 
@@ -70,22 +70,8 @@ const EXTRA_FUNCTIONS: Record<string, string> = {
   percent_decode: "uri_decode",
 };
 
-/**
- * The force calls of Godot 3's bodies, servers and direct body states, by the Godot 4 name in 2D and in 3D. Godot 3's
- * 2D forces were constant: they added to the body's applied force, which stayed until it was set again (3.6
- * servers/physics_2d/body_2d_sw.h), so they are Godot 4's add_constant_ forms. Godot 3's 3D forces were cleared after
- * every step (3.6 servers/physics/body_sw.cpp), as Godot 4's apply_ forms are. `at` is the index of the first argument
- * after the body of a server call, `count` the number of arguments, and `swap` marks the 2D (offset, force) order,
- * which is (force, position) in Godot 4.
- */
-const FORCES: Record<string, { at: number; count: number; two: string; three: string; swap: boolean }> = {
-  add_force: { at: 0, count: 2, two: "add_constant_force", three: "apply_force", swap: true },
-  add_central_force: { at: 0, count: 1, two: "add_constant_central_force", three: "apply_central_force", swap: false },
-  add_torque: { at: 0, count: 1, two: "add_constant_torque", three: "apply_torque", swap: false },
-  body_add_force: { at: 1, count: 3, two: "body_add_constant_force", three: "body_apply_force", swap: true },
-  body_add_central_force: { at: 1, count: 2, two: "body_add_constant_central_force", three: "body_apply_central_force", swap: false },
-  body_add_torque: { at: 1, count: 2, two: "body_add_constant_torque", three: "body_apply_torque", swap: false },
-};
+/** The force calls of Godot 3 by their Godot 4 name in 2D and in 3D (FORCE_RENAMES in src/api/renames.ts). */
+const FORCES = FORCE_RENAMES;
 
 /**
  * Functions calls() rewrites with their arguments: the rename table's name alone would be wrong (dectime is not
@@ -490,7 +476,7 @@ class Migrator {
     this.isCanvasItem = engineBase !== undefined && this.api.inheritsFrom(engineBase, "CanvasItem");
     const isRigidBody = engineBase !== undefined && (this.api.inheritsFrom(engineBase, "RigidBody2D") || this.api.inheritsFrom(engineBase, "RigidBody3D"));
     this.rigidMode = isRigidBody && !/^\s*(?:export\b.*|onready\s+|@\w+.*)?\b(?:var|const)\s+mode\b/m.test(source) && !this.members.has("mode") && !this.defined.has("set_mode");
-    this.typedVars = new Map([...source.matchAll(/^\s*(?:[^#"'\n]*?\s)?var\s+(\w+)\s*:\s*([A-Za-z_]\w*)\b(?!\s*\.)/gm)].map((m) => [m[1] as string, m[2] as string]));
+    this.typedVars = new Map([...source.matchAll(/^[ \t]*(?:[^#"'\n]*?[ \t])?var\s+(\w+)\s*:\s*([A-Za-z_]\w*)\b(?!\s*\.)/gm)].map((m) => [m[1] as string, m[2] as string]));
     this.treeVars = new Set([...source.matchAll(/^\s*(?:@?onready\s+)?var\s+(\w+)\s*(?::\s*SceneTree\s*)?:?=\s*get_tree\s*\(\s*\)\s*(?:#.*)?$/gm)].map((m) => m[1] as string));
     // Comment lines are left out: a comment can be indented by anything.
     const indents = [...source.matchAll(/^([ \t]+)[^\s#]/gm)].map((m) => m[1] as string);

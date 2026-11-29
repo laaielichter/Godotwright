@@ -188,9 +188,11 @@ export class Receivers {
     if (receiver.kind === "unknown") return this.engineHasIt ? "unsure" : "rename";
     if (receiver.kind === "type") return this.ofType(receiver.type);
     if (receiver.kind === "path") {
+      // A node path always names a Node: when its type is not known, only a Node class with the member makes it unsure.
+      const node = native("Node");
       const types = this.nodeTypes(scope.model, receiver.sigil, receiver.path);
-      if (!types) return this.engineHasIt ? "keep" : "rename";
-      const verdicts = types.map((t) => (t ? this.ofType(t) : this.engineHasIt ? "keep" : "rename"));
+      if (!types) return this.ofType(node);
+      const verdicts = types.map((t) => this.ofType(t ?? node));
       return verdicts.every((v) => v === verdicts[0]) ? verdicts[0]! : verdicts.includes("keep") ? "keep" : "unsure";
     }
     const type = this.chainType(scope.model, receiver.parts, file, line);

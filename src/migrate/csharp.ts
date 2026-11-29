@@ -1,5 +1,5 @@
 import type { GodotApi } from "../api/api.js";
-import { functionRename, propertyRename, renamedNames, signalRename } from "../api/renames.js";
+import { FORCE_RENAMES, functionRename, propertyRename, renamedNames, signalRename } from "../api/renames.js";
 import { allClasses, maskCSharp, outlineCSharp, snakeToPascal, type CsClass } from "../godot/csharp.js";
 import { CSHARP_CLASS_NAMES } from "./csharp-names.js";
 import type { Change, Leftover, ScriptMigration } from "./migrate.js";
@@ -187,21 +187,13 @@ function attributeTarget(code: string, end: number): "method" | "member" | undef
   return undefined;
 }
 
-/**
- * Godot 3's force calls by their Godot 4 name in 2D and in 3D, as in the GDScript migration (FORCES in migrate.ts):
- * Godot 3's 2D forces stayed until they were set again (3.6 servers/physics_2d/body_2d_sw.h), which is Godot 4's
- * AddConstant forms; its 3D forces were cleared after every step (3.6 servers/physics/body_sw.cpp), as Godot 4's Apply
- * forms are. `at` is the index of the first argument after the body of a server call, `count` the number of arguments,
- * and `swap` marks the 2D (offset, force) order, which is (force, position) in Godot 4.
- */
-const FORCES: Record<string, { at: number; count: number; two: string; three: string; swap: boolean }> = {
-  AddForce: { at: 0, count: 2, two: "AddConstantForce", three: "ApplyForce", swap: true },
-  AddCentralForce: { at: 0, count: 1, two: "AddConstantCentralForce", three: "ApplyCentralForce", swap: false },
-  AddTorque: { at: 0, count: 1, two: "AddConstantTorque", three: "ApplyTorque", swap: false },
-  BodyAddForce: { at: 1, count: 3, two: "BodyAddConstantForce", three: "BodyApplyForce", swap: true },
-  BodyAddCentralForce: { at: 1, count: 2, two: "BodyAddConstantCentralForce", three: "BodyApplyCentralForce", swap: false },
-  BodyAddTorque: { at: 1, count: 2, two: "BodyAddConstantTorque", three: "BodyApplyTorque", swap: false },
-};
+/** Godot 3's force calls by their Godot 4 name in 2D and in 3D: FORCE_RENAMES of src/api/renames.ts, in C# names. */
+const FORCES = Object.fromEntries(
+  Object.entries(FORCE_RENAMES).map(([name, f]) => [snakeToPascal(name), { ...f, two: snakeToPascal(f.two), three: snakeToPascal(f.three) }]),
+);
+
+/** The number of line breaks in `text`. */
+const newlines = (text: string) => text.split("\n").length - 1;
 
 /** A position argument that is certainly a zero vector: then a Godot 3 (position, impulse) pair can lose it. */
 const ZERO_VECTOR = /^(?:Vector[23]\s*\.\s*Zero|new\s+Vector[23]\s*\(\s*(?:0(?:\.0*)?[fdm]?\s*,\s*0(?:\.0*)?[fdm]?\s*(?:,\s*0(?:\.0*)?[fdm]?\s*)?)?\)|default(?:\s*\(\s*Vector[23]\s*\))?)$/;
@@ -358,7 +350,14 @@ class CSharpMigrator {
       kept.push(e);
       last = e.end;
     }
-    for (const e of kept) this.changes.push({ line: this.lineOf(e.start), rule: e.rule, from: shown(this.source.slice(e.start, e.end)), to: shown(e.text) });
+    // An edit that adds or removes lines moves the lines earlier passes recorded below it: those are the lines of the
+    // migrated file.
+    const shifts = kept
+      .map((e) => ({ after: this.lineOf(e.end), by: newlines(e.text) - newlines(this.source.slice(e.start, e.end)) }))
+      .filter((x) => x.by !== 0);
+    const rebase = (line: number) => line + shifts.reduce((sum, x) => (line > x.after ? sum + x.by : sum), 0);
+    if (shifts.length) for (const list of [this.changes, this.left, this.maybe]) for (const l of list) l.line = rebase(l.line);
+    for (const e of kept) this.changes.push({ line: rebase(this.lineOf(e.start)), rule: e.rule, from: shown(this.source.slice(e.start, e.end)), to: shown(e.text) });
     for (const e of kept.reverse()) this.source = this.source.slice(0, e.start) + e.text + this.source.slice(e.end);
   }
 
@@ -725,38 +724,88 @@ class CSharpMigrator {
       const open = m.index + m[0].length - 1;
       const a = this.args(code, open);
       if (!a) continue;
-      const args = a.list.map((x) => this.source.slice(x.start, x.end).trim());
+      // Each argument's code without the whitespace and comments around it. The call is edited in these spans only,
+      // so the separators, comments and line breaks between the arguments stay where they are.
+      const cores = a.list.map((x) => {
+        let start = x.start;
+        let end = x.end;
+        while (start < end && /\s/.test(code[start]!)) start++;
+        while (end > start && /\s/.test(code[end - 1]!)) end--;
+        return { start, end };
+      });
+      const args = cores.map((x) => this.source.slice(x.start, x.end));
       const whole = this.source.slice(m.index, a.close + 1).replace(/\s+/g, " ");
+      const named = args.filter((x) => /^[A-Za-z_]\w*\s*:(?!:)/.test(x)).length;
+      /** The whole call with these edits (offsets in the source) made inside it: one change. */
+      const call = (inner: Edit[]): Edit => {
+        let text = this.source.slice(m.index, a.close + 1);
+        for (const e of [...inner].sort((x, y) => y.start - x.start)) text = text.slice(0, e.start - m.index) + e.text + text.slice(e.end - m.index);
+        return { start: m.index, end: a.close + 1, text, rule: "arguments" };
+      };
+      /** Argument `i` with the comma after it and the spaces up to the next argument, a comment or the line end. */
+      const drop = (i: number): Edit => {
+        let end = a.list[i]!.end + 1;
+        // From the source: the masked code has comments blanked to spaces too.
+        while (end < a.close && (this.source[end] === " " || this.source[end] === "\t")) end++;
+        return { start: cores[i]!.start, end, text: "", rule: "arguments" };
+      };
+      /** Godot 3's 2D `offset:` argument is `position:` in Godot 4; named arguments keep their order. */
+      const renameOffset = (): Edit[] =>
+        cores.flatMap((x, i) => (/^offset\s*:/.test(args[i]!) ? [{ start: x.start, end: x.start + "offset".length, text: "position", rule: "arguments" }] : []));
       if (name === "ApplyImpulse" || name === "BodyApplyImpulse") {
         const at = name === "ApplyImpulse" ? 0 : 1;
         if (args.length !== at + 2) continue;
+        const body = at ? "body, " : "";
+        if (named === args.length) {
+          const renamed = renameOffset();
+          if (renamed.length) edits.push(call(renamed));
+          continue;
+        }
+        if (named > 0) {
+          this.todoIfGodot3(m.index, `${whole}: ${name}(${body}position, impulse) of Godot 3 is ${name}(${body}impulse, position) in Godot 4, and this call mixes positional and named arguments: check them`);
+          continue;
+        }
         if (ZERO_VECTOR.test(args[at]!)) {
-          const kept = a.list.filter((_, i) => i !== at);
-          edits.push({ start: m.index, end: a.close + 1, text: `${name}${m[2]}(${kept.map((x) => this.source.slice(x.start, x.end).trim()).join(", ")})`, rule: "arguments" });
+          edits.push(call([drop(at)]));
           continue;
         }
         // SoftBody3D.ApplyImpulse(pointIndex, impulse) is Godot 4's own.
         if (/^\d+$/.test(args[at]!)) continue;
-        const body = at ? "body, " : "";
         this.todoIfGodot3(m.index, `${whole}: ${name}(${body}position, impulse) of Godot 3 is ${name}(${body}impulse, position) in Godot 4: check the order (swap the two if this is the Godot 3 order)`);
         continue;
       }
       const f = FORCES[name]!;
       if (args.length !== f.count) continue;
       const dimension = this.callDimension(code, m.index, args.slice(f.at));
+      const body = f.at ? "body, " : "";
       if (dimension === undefined) {
-        const body = f.at ? "body, " : "";
         const two = f.swap ? `${f.two}(${body}force, position) (Godot 3 had (${body}offset, force))` : `${f.two}()`;
         this.todo(m.index, `${whole}: on a 2D body this is ${two} in Godot 4, a force that stays until it is removed as Godot 3's 2D forces did (${f.three}() lasts one physics step); on a 3D body it is ${f.three}()${f.swap ? " with the same arguments" : ""}: the type is not certain from this file, rewrite it by hand`);
         continue;
       }
+      const rename: Edit = { start: m.index, end: m.index + name.length, text: dimension === 3 ? f.three : f.two, rule: "rename" };
       if (dimension === 3 || !f.swap) {
-        edits.push({ start: m.index, end: m.index + name.length, text: dimension === 3 ? f.three : f.two, rule: "rename" });
+        edits.push(rename);
         continue;
       }
-      const offset = args[f.at]!;
-      const order = [...args.slice(0, f.at), args[f.at + 1]!, ...(ZERO_VECTOR.test(offset) ? [] : [offset])];
-      edits.push({ start: m.index, end: a.close + 1, text: `${f.two}${m[2]}(${order.join(", ")})`, rule: "arguments" });
+      if (named === args.length) {
+        edits.push(call([rename, ...renameOffset()]));
+        continue;
+      }
+      if (named > 0) {
+        this.todo(m.index, `${whole}: on a 2D body this is ${f.two}(${body}force, position) in Godot 4 (Godot 3 had (${body}offset, force)), and this call mixes positional and named arguments: rewrite it by hand`);
+        continue;
+      }
+      // A zero offset is dropped with its comma; any other trades places with the force, each in the other's span.
+      const offset = cores[f.at]!;
+      const force = cores[f.at + 1]!;
+      const inner: Edit[] = ZERO_VECTOR.test(args[f.at]!)
+        ? [drop(f.at)]
+        : [
+            { start: offset.start, end: offset.end, text: args[f.at + 1]!, rule: "arguments" },
+            { start: force.start, end: force.end, text: args[f.at]!, rule: "arguments" },
+          ];
+      edits.push(call([rename, ...inner]));
     }
     this.apply(edits, true);
   }

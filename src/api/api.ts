@@ -12,7 +12,7 @@ import type {
   EnumInfo,
   ApiShaderType,
 } from "./types.js";
-import { functionRename, propertyRename, signalRename } from "./renames.js";
+import { forceRename, functionRename, propertyRename, signalRename } from "./renames.js";
 
 const DATA_URL = new URL("../../data/godot-api.json.gz", import.meta.url);
 
@@ -23,6 +23,8 @@ export interface Rename {
   kind: "class" | "function" | "property" | "signal" | "constant" | "type" | "shader name";
   from: string;
   to: string;
+  /** What else changed with the name (a force call's arguments and lifetime in 2D). */
+  note?: string;
 }
 
 export interface LookupResult {
@@ -250,7 +252,7 @@ export class GodotApi {
         if (!global.entries.length) enumSuggestions = global.suggestions;
       }
       if (result.entries.length === 0) {
-        result.renamed = this.renamedMember(memberName);
+        result.renamed = this.renamedMember(memberName, cls.name);
         result.suggestions = enumSuggestions ?? this.closeMemberNames(cls.name, memberName);
       }
       return result;
@@ -370,8 +372,13 @@ export class GodotApi {
     return undefined;
   }
 
-  /** A Godot 3 member name and its Godot 4 name, from Godot's table with the fixes of renames.ts (rect_rotation, tangent, tab_close). */
-  renamedMember(name: string): Rename | undefined {
+  /**
+   * A Godot 3 member name and its Godot 4 name, from Godot's table with the fixes of renames.ts (rect_rotation, tangent,
+   * tab_close). A force call (add_force) is renamed by the dimension of `className` when it is given (forceRename).
+   */
+  renamedMember(name: string, className?: string): Rename | undefined {
+    const force = forceRename(name, this.physicsDimension(className));
+    if (force) return { kind: "function", from: name, to: force.to, ...(force.note ? { note: force.note } : {}) };
     const r = this.data.renames;
     const table: [Rename["kind"], string | undefined][] = [
       ["function", functionRename(r, name)],
@@ -380,6 +387,18 @@ export class GodotApi {
       ["constant", ownRename(r.constants, name)],
     ];
     for (const [kind, to] of table) if (to) return { kind, from: name, to };
+    return undefined;
+  }
+
+  /** 2 or 3 for a class (Godot 4 or Godot 3 name) that is a 2D or a 3D physics body, body state or server. */
+  physicsDimension(className: string | undefined): 2 | 3 | undefined {
+    if (!className) return undefined;
+    const r = this.data.renames;
+    const name = r.classes && Object.hasOwn(r.classes, className) ? r.classes[className]! : className;
+    if (/^PhysicsServer2D(?:Manager|Extension)?$/.test(name)) return 2;
+    if (/^PhysicsServer3D(?:Manager|Extension)?$/.test(name)) return 3;
+    if (this.inheritsFrom(name, "CollisionObject2D") || this.inheritsFrom(name, "PhysicsDirectBodyState2D")) return 2;
+    if (this.inheritsFrom(name, "CollisionObject3D") || this.inheritsFrom(name, "PhysicsDirectBodyState3D")) return 3;
     return undefined;
   }
 

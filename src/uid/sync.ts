@@ -333,7 +333,14 @@ export function syncUids(path: string, options: UidSyncOptions = {}): UidSyncRep
     // 4. The same content as the file had at the last commit (at its path then, when git saw it move earlier).
     const committedContent = committed ? committedHash(committed) : undefined;
     if (committedContent) {
-      let same = candidates.filter((f) => hashOf(f) === committedContent);
+      const matched = candidates.filter((f) => hashOf(f) === committedContent);
+      // A new file with a .uid of its own and another name may be a new script made from the same template (Godot's
+      // stock templates are byte-identical): content alone does not say it is the file that moved.
+      let same = matched.filter((f) => !hasUidFile.has(f) || baseName(f) === baseName(o.owner));
+      if (!same.length && matched.length && uses().length) {
+        const one = matched.length === 1;
+        return hand(matched, `${list(matched)} ${one ? "has" : "have"} the content ${o.owner} had at the last commit, but ${one ? "has" : "each has"} a .uid of its own and another name, so ${one ? "it" : "each"} may be a new file made from the same template; ${MOVE_BY_HAND}`);
+      }
       if (same.length > 1) same = narrow(same);
       if (same.length > 1) same = same.filter((f) => baseName(f) === baseName(o.owner));
       if (same.length === 1) return settle(same[0]!, "same content");
@@ -674,6 +681,25 @@ export function readGitView(root: string): GitView {
     changedKnown = true;
   } catch {
     // No commit yet, or git failed: history may still help.
+  }
+  // Renames in the index: a `git mv` followed by edits shows as a delete and an add against the working tree, while
+  // the index still holds the rename. A rename the working tree shows wins.
+  if (changedKnown) {
+    const staged = (git(root, ["diff", "--cached", "--name-status", "-z", "-M", "--relative", "HEAD", "--", "."])?.toString("utf8") ?? "").split("\0");
+    for (let i = 0; i < staged.length - 1; ) {
+      const code = staged[i++]!;
+      if (code.startsWith("R") || code.startsWith("C")) {
+        const from = staged[i++]!;
+        const to = staged[i++]!;
+        if (!code.startsWith("R") || /^(\.godot|\.git)\//.test(to) || /^(\.godot|\.git)\//.test(from)) continue;
+        const f = `res://${from}`;
+        const t = `res://${to}`;
+        if (tree.has(f) || !existsSync(fromResPath(root, t))) continue;
+        tree.set(f, t);
+        changed.add(f);
+        changed.add(t);
+      } else i++;
+    }
   }
   const listing = git(root, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "."]);
   const head = listing ? new Set(listing.toString("utf8").split("\0").filter(Boolean).map((f) => `res://${f}`)) : undefined;
