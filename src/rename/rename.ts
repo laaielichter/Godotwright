@@ -233,8 +233,13 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
     let f = files.get(file);
     if (f) return f;
     const full = fromResPath(root, file);
-    if (!existsSync(full)) return undefined;
-    const original = readFileSync(full, "utf8").split("\n");
+    let text: string;
+    try {
+      text = readFileSync(full, "utf8");
+    } catch {
+      return undefined; // not there (or not readable): nothing of it to rename
+    }
+    const original = text.split("\n");
     f = { full, original, lines: [...original] };
     files.set(file, f);
     return f;

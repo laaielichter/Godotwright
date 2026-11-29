@@ -9,7 +9,7 @@
  * The view (#220): which findings a caller shows (files, rules, categories, severities). It never changes the review:
  * scores, counts and the exit code stay those of the whole project.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { closest, nearest } from "../api/api.js";
 import { logicalLines } from "../godot/gdscript.js";
@@ -58,10 +58,16 @@ export function unknownRuleMessage(id: string): string | undefined {
 /** Reads the "review" section of godotwright.json in the project root (none: nothing is configured). */
 export function readReviewConfig(root: string): ReviewConfig {
   const file = resolve(root, CONFIG_FILE);
-  if (!existsSync(file)) return { rules: {} };
+  let source: string;
+  try {
+    source = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { rules: {} };
+    throw new ReviewConfigError(error instanceof Error ? error.message : String(error));
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
+    parsed = JSON.parse(source);
   } catch (error) {
     throw new ReviewConfigError(error instanceof Error ? error.message : String(error));
   }

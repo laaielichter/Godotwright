@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { isAbsolute, join, posix } from "node:path";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import type { Variant } from "../godot/variant.js";
@@ -209,7 +209,7 @@ export function loadGameSettings(root: string, features: ReadonlySet<string>, us
   const files: string[] = [];
   if (readSettingsFile(join(root, "project.godot"), values)) files.push("project.godot");
   if (truthy(effectiveSetting(values, "application/config/disable_project_settings_override", features).value)) return { values, files };
-  if (existsSync(join(root, "override.cfg")) && readSettingsFile(join(root, "override.cfg"), values)) files.push("override.cfg");
+  if (readSettingsFile(join(root, "override.cfg"), values)) files.push("override.cfg");
   const custom = text(effectiveSetting(values, "application/config/project_settings_override", features).value);
   if (custom && readSettingsFile(toLocal(custom, root, userDirOf(values)), values)) files.push(custom);
   return { values, files };
