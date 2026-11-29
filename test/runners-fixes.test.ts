@@ -7,7 +7,7 @@ import { compare, judgeClaims, parseExpectation, variantText } from "../src/ci/s
 import { checkProject, cleanup, EXIT_LEAK, missingFile } from "../src/check/check.js";
 import { checkerSource } from "../src/check/checker-script.js";
 import { findDotnet } from "../src/check/csharp-build.js";
-import { findGodot, GodotNotFoundError, runGodot } from "../src/check/godot.js";
+import { findGodot, GodotNotFoundError, runProcess } from "../src/check/godot.js";
 import { mentionedPaths, parseGodotLog, type Diagnostic } from "../src/check/log.js";
 import { GDSCRIPT_WARNINGS, IGNORE_WARNINGS, RUNNER_WARNINGS } from "../src/check/script-warnings.js";
 import { SHADER_COMPILE_SCRIPT } from "../src/check/shader-compile.js";
@@ -245,7 +245,8 @@ describe("a main scene saved as a uid:// path", () => {
     const { bin, dir } = fakeGodot();
     await checkProject(root, { godot: bin, import: false, scene: "uid://b4player0scn" });
     const run = calls(dir).find((c) => c.includes("--quit-after"))!;
-    expect(run.at(-1)).toBe("res://scenes/player.tscn");
+    // The scene is the last argument of the check's; Godot's --log-file <temp file> comes after it.
+    expect(run.slice(run.indexOf("--quit-after") + 2, run.indexOf("--log-file"))).toEqual(["res://scenes/player.tscn"]);
   });
 });
 
@@ -297,7 +298,7 @@ describe.skipIf(process.platform === "win32")("Godot started in its own process 
   it("is stopped with what it started when this process gets SIGTERM, and the signal still ends the process", { timeout: 20_000 }, async () => {
     const before = new Set(process.listeners("SIGTERM"));
     const file = join(tempFolder("gw-group-"), "pids");
-    const run = runGodot(process.execPath, ["-e", LONG_RUN(file)], { signal: new AbortController().signal, timeoutMs: 60_000 });
+    const run = runProcess(process.execPath, ["-e", LONG_RUN(file)], { signal: new AbortController().signal, timeoutMs: 60_000 });
     expect(await until(() => existsSync(file) && readFileSync(file, "utf8").includes(" "))).toBe(true);
     const pids = readFileSync(file, "utf8").split(" ").map(Number);
     const hook = process.listeners("SIGTERM").find((l) => !before.has(l));
@@ -315,7 +316,7 @@ describe.skipIf(process.platform === "win32")("Godot started in its own process 
     }
     // The next run arms it again.
     const again = new AbortController();
-    const next = runGodot(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { signal: again.signal, timeoutMs: 60_000 });
+    const next = runProcess(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { signal: again.signal, timeoutMs: 60_000 });
     expect(process.listeners("SIGTERM").filter((l) => !before.has(l))).toHaveLength(1);
     again.abort();
     await expect(next).rejects.toThrow();
@@ -330,7 +331,7 @@ describe.skipIf(process.platform === "win32")("Godot started in its own process 
     const godot = pathToFileURL(join(dirname(built), "godot.js")).href;
     writeFileSync(
       main,
-      `import { runGodot } from ${JSON.stringify(godot)};\nrunGodot(process.execPath, ["-e", ${JSON.stringify(LONG_RUN(file))}], { signal: new AbortController().signal, timeoutMs: 600000 }).catch(() => {});\n`,
+      `import { runProcess } from ${JSON.stringify(godot)};\nrunProcess(process.execPath, ["-e", ${JSON.stringify(LONG_RUN(file))}], { signal: new AbortController().signal, timeoutMs: 600000 }).catch(() => {});\n`,
     );
     const child = spawn(process.execPath, [main], { stdio: "ignore" });
     const ended = new Promise<NodeJS.Signals | null>((resolve) => child.on("exit", (_code, signal) => resolve(signal)));

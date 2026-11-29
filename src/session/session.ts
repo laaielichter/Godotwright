@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
-import { findGodot, runGodot } from "../check/godot.js";
+import { findGodot, runGodot, withLogFile } from "../check/godot.js";
 import { CancelledError, currentRun, throwIfCancelled } from "../check/progress.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
@@ -62,7 +62,20 @@ const paths = (root: string) => ({
   info: join(root, ...DIR.split("/"), "session.json"),
   script: join(root, ...DIR.split("/"), "session.gd"),
   log: join(root, ...DIR.split("/"), "session.log"),
+  /**
+   * Godot's own log of the game (`--log-file`), removed when the session stops: never the project's
+   * user://logs/godot.log, whose runs (the user's F5/F6) godot_logs reads. The output is read from `log`.
+   */
+  godotLog: join(root, ...DIR.split("/"), "session-godot.log"),
 });
+
+function removeFile(file: string): void {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // Still held by a game that is ending (Windows): the next start writes it anew.
+  }
+}
 
 function projectRoot(path: string): string {
   const root = projectRootOf(path);
@@ -169,7 +182,10 @@ export async function startSession(path: string, options: SessionOptions = {}): 
   const started = Date.now();
   const child = spawn(
     bin,
-    ["--headless", "--path", root, "--fixed-fps", String(fps), "-s", `res://${DIR}/session.gd`, "--", `--gw-port=${port}`, `--gw-token=${token}`, `--gw-scene=${scene}`, `--gw-idle=${Math.round((options.idleMinutes ?? 15) * 60)}`],
+    withLogFile(
+      ["--headless", "--path", root, "--fixed-fps", String(fps), "-s", `res://${DIR}/session.gd`, "--", `--gw-port=${port}`, `--gw-token=${token}`, `--gw-scene=${scene}`, `--gw-idle=${Math.round((options.idleMinutes ?? 15) * 60)}`],
+      p.godotLog,
+    ),
     { cwd: root, detached: true, stdio: ["ignore", log, log] },
   );
   child.unref();
@@ -214,6 +230,9 @@ export async function startSession(path: string, options: SessionOptions = {}): 
       }
       await sleep(100);
     }
+  } catch (error) {
+    removeFile(p.godotLog);
+    throw error;
   } finally {
     closeSync(log);
   }
@@ -269,6 +288,7 @@ export async function stopSession(path: string): Promise<boolean> {
   }
   rmSync(p.info, { force: true });
   rmSync(p.script, { force: true });
+  removeFile(p.godotLog);
   return stopped;
 }
 

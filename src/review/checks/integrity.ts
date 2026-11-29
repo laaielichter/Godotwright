@@ -1,4 +1,4 @@
-import { extension } from "../../project/files.js";
+import { extension, withoutSubResource } from "../../project/files.js";
 import { isUidText, SIDECAR_EXTENSIONS } from "../../scene/uid.js";
 import type { ResourceFile } from "../../godot/scene.js";
 import type { SceneInfo } from "../../scan/types.js";
@@ -39,6 +39,8 @@ export function checkIntegrity(data: ProjectData): Finding[] {
     const line = c.from === "header" ? data.resources.get(c.file)?.headerLine : undefined;
     out.push(finding("structure/invalid-uid", c.file, line, `"${c.uid}" (${where(c)}) is not a uid Godot can read, so Godot ignores it and the file has no uid; references to it by uid fail.`));
   }
+
+  out.push(...orphanUids(data));
 
   // Per file: references by uid, resource ids, section order.
   const claimed = new Set(data.uidClaims.map((c) => c.file));
@@ -90,6 +92,59 @@ export function checkIntegrity(data: ProjectData): Finding[] {
     }
   }
   return out;
+}
+
+/**
+ * `.uid` files whose file is gone. Godot reads a uid as `<file>.uid` when it scans `<file>` (ResourceFormatLoader::
+ * get_resource_uid) and skips `.uid` files themselves (EditorFileSystem), so one left behind gives its uid to no file:
+ * references by that uid find nothing, and a file moved outside the editor gets a new uid at its new place.
+ */
+function orphanUids(data: ProjectData): Finding[] {
+  const orphans = data.orphanUids.filter((o) => !data.external.has(o.file));
+  if (!orphans.length) return [];
+  // Where each uid is named: ext_resource lines (uid= or a uid:// path) and "uid://..." strings in code.
+  const named = new Map<string, string[]>();
+  const add = (uid: string, at: string) => named.set(uid, [...(named.get(uid) ?? []), at]);
+  for (const [file, parsed] of data.resources) {
+    if (data.external.has(file)) continue;
+    for (const e of parsed.extResources) {
+      if (e.uid) add(e.uid, `${file}:${e.line}`);
+      else if (e.path?.startsWith("uid://")) add(e.path, `${file}:${e.line}`);
+    }
+  }
+  const code = [...data.sources, ...[...data.csharp].map(([file, c]) => [file, c.source] as const)];
+  for (const [file, source] of code) {
+    if (data.external.has(withoutSubResource(file)) || !source.includes("uid://")) continue;
+    source.split("\n").forEach((line, i) => {
+      for (const m of line.matchAll(/["'](uid:\/\/[a-z0-9]+)["']/g)) add(m[1]!, `${file}:${i + 1}`);
+    });
+  }
+  const name = (file: string) => file.slice(file.lastIndexOf("/") + 1);
+  const present = new Set(data.files);
+  return orphans.map((o) => {
+    const uid = isUidText(o.uid) ? o.uid : undefined;
+    // Its uid lives on with another file (a .uid copied along, or a scene's header): only the leftover goes.
+    const now = uid ? data.uids.get(uid) : undefined;
+    if (now && (present.has(now) || data.shipped.has(now))) {
+      return finding(
+        "structure/orphan-uid",
+        o.file,
+        1,
+        `${name(o.file)} is left behind: ${o.owner} is gone, and ${uid} is the uid of ${now} now (Godot reads a .uid only next to its file, so this one counts for nothing). Delete it; godotwright uid sync (godot_uid) does.`,
+        "info",
+      );
+    }
+    const uses = uid ? (named.get(uid) ?? []) : [];
+    const refs = uses.length
+      ? `; ${uses.length} reference${uses.length === 1 ? "" : "s"} still name${uses.length === 1 ? "s" : ""} it (${uses.slice(0, 3).join(", ")}${uses.length > 3 ? ", ..." : ""}) and find no file by it`
+      : "";
+    return finding(
+      "structure/orphan-uid",
+      o.file,
+      1,
+      `${name(o.file)} is left behind: ${o.owner} is gone, and Godot reads a .uid only next to its file, so ${uid ?? "its uid"} belongs to no file${refs}. A file moved outside the editor gets a new uid at its new place on Godot's next scan: run godotwright uid sync (godot_uid) to move the .uid next to it and point the references there, or to delete it when the file was deleted.`,
+    );
+  });
 }
 
 function claimsByUid(claims: UidClaim[]): Map<string, UidClaim[]> {

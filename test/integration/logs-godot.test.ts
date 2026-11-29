@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runGodot } from "../../src/check/godot.js";
+import { runProcess } from "../../src/check/godot.js";
 import { rotatedLogs } from "../../src/logs/follow.js";
 import { formatGameLog, playCursor, readGameLog } from "../../src/logs/logs.js";
 import { gameLogLocation } from "../../src/logs/userdir.js";
@@ -39,7 +39,8 @@ describe.skipIf(!GODOT)("godot_logs on the log a real Godot game writes", () => 
     const where = gameLogLocation(root, { env });
     expect(where.userDir).toMatch(/app_userdata\/Logs- Test$/);
     expect(where.enabled).toBe(true);
-    const run = (args: string[] = []) => runGodot(GODOT!, ["--headless", "--path", root, "--quit-after", "10", ...(args.length ? ["--", ...args] : [])], { cwd: root, env, timeoutMs: 120_000 });
+    // The user's own run: Godot as it is started outside Godotwright (runGodot would send its log to a temp file).
+    const run = (args: string[] = []) => runProcess(GODOT!, ["--headless", "--path", root, "--quit-after", "10", ...(args.length ? ["--", ...args] : [])], { cwd: root, env, timeoutMs: 120_000 });
     const read = (since?: string) => readGameLog(root, { env, now: Date.now() + 5000, ...(since ? { since } : {}) });
 
     const first = await run();

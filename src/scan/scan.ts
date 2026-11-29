@@ -67,6 +67,8 @@ export interface ProjectData {
    * `uids` keeps one file per uid; this keeps them all, so duplicates show.
    */
   uidClaims: UidClaim[];
+  /** `.uid` files whose file is gone (deleted, or moved outside the editor): Godot gives their uid to no file. */
+  orphanUids: OrphanUid[];
   /** Files that come only from a base project (see LoadOptions.base). */
   external: Set<string>;
   /** Files only the shipped game holds (from LoadOptions.baseFiles): present, but their contents are unknown. */
@@ -88,6 +90,15 @@ export interface UidClaim {
   /** The file the uid belongs to (not the .uid or .import file). */
   file: string;
   from: "header" | "uid" | "import";
+}
+
+export interface OrphanUid {
+  /** The `.uid` file. */
+  file: string;
+  /** The file it was written for, which is not there. */
+  owner: string;
+  /** Its text, trimmed: a uid, or what stands there instead ("" when it cannot be read). */
+  uid: string;
 }
 
 export interface LoadOptions {
@@ -270,9 +281,12 @@ export function loadProject(path: string, options: LoadOptions = {}): ProjectDat
     }
   }
 
+  const listed = listedFiles(root, options.baseFiles);
+
   // uid:// -> res:// from .uid sidecars, .import files and resource headers.
   const uids = new Map<string, string>();
   const uidClaims: UidClaim[] = [];
+  const orphanUids: OrphanUid[] = [];
   const resources = new Map<string, ResourceFile>();
   const scripts = new Map<string, ScriptOutline>();
   const sources = new Map<string, string>();
@@ -281,10 +295,22 @@ export function loadProject(path: string, options: LoadOptions = {}): ProjectDat
     const ext = extension(file);
     try {
       if (ext === "uid") {
+        // A .uid file left behind by a deleted or moved file gives its uid to no file: Godot reads a .uid only next to
+        // its file. So a reference by that uid is as broken as its path (review: structure/orphan-uid).
+        const owner = file.slice(0, -".uid".length);
+        if (!fileSet.has(owner) && !listed.has(owner)) {
+          let text = "";
+          try {
+            text = read(file).trim();
+          } catch {
+            // Unreadable: still left behind.
+          }
+          orphanUids.push({ file, owner, uid: text });
+          continue;
+        }
         const uid = read(file).trim();
-        if (uid.startsWith("uid://")) uids.set(uid, file.slice(0, -".uid".length));
-        // A .uid file left behind by a deleted or moved file claims nothing: Godot only reads it next to its file.
-        if (fileSet.has(file.slice(0, -".uid".length))) uidClaims.push({ uid, file: file.slice(0, -".uid".length), from: "uid" });
+        if (uid.startsWith("uid://")) uids.set(uid, owner);
+        if (fileSet.has(owner)) uidClaims.push({ uid, file: owner, from: "uid" });
       } else if (ext === "import") {
         const remap = parsed(file, "import", parseResourceFile).find((s) => s.tag === "remap");
         const uid = asString(remap?.props["uid"]);
@@ -311,7 +337,6 @@ export function loadProject(path: string, options: LoadOptions = {}): ProjectDat
     }
   }
 
-  const listed = listedFiles(root, options.baseFiles);
   /**
    * Where a `res://` path points: a listed file, or a file on disk inside the project or a base (which
    * covers folders the listing skips, such as .gdignore ones). A path through a folder link resolves to
@@ -593,7 +618,7 @@ export function loadProject(path: string, options: LoadOptions = {}): ProjectDat
     // A base project's own problems are not this project's.
     warnings: warnings.filter((w) => !external.has(withoutSubResource(w.file))).sort((a, b) => a.file.localeCompare(b.file) || (a.line ?? 0) - (b.line ?? 0)),
   };
-  return { root, files, map, scripts, sources, csharp, resources, shaders: shaderSources, uids, uidClaims, external, shipped: new Set([...listed].filter((f) => !fileSet.has(f))) };
+  return { root, files, map, scripts, sources, csharp, resources, shaders: shaderSources, uids, uidClaims, orphanUids, external, shipped: new Set([...listed].filter((f) => !fileSet.has(f))) };
 }
 
 /** Settings of a base project with the project's own on top; autoloads and input actions add up. */
