@@ -335,8 +335,10 @@ function voidReturnValues(pm: ProjectModel, path: string, lines: LogicalLine[]):
   return out;
 }
 
+const LAMBDA_DECLARATION = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])\s*(?:[\p{XID_Start}_][\p{XID_Continue}_]*\s*)?\(/u;
+
 export function opensMultilineLambda(code: string): boolean {
-  const declaration = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])\s*(?:[\p{XID_Start}_][\p{XID_Continue}_]*\s*)?\(/gu;
+  const declaration = new RegExp(LAMBDA_DECLARATION, "gu");
   for (let match = declaration.exec(code); match !== null; match = declaration.exec(code)) {
     let depth = 0;
     let close = -1;
@@ -357,7 +359,7 @@ export function opensMultilineLambda(code: string): boolean {
 /** Masks inline lambda bodies so their returns do not hide or impersonate enclosing-function returns. */
 export function withoutInlineLambdaBodies(code: string): string {
   const masked = code.split("");
-  const declaration = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])\s*(?:[\p{XID_Start}_][\p{XID_Continue}_]*\s*)?\(/gu;
+  const declaration = new RegExp(LAMBDA_DECLARATION, "gu");
   for (let match = declaration.exec(code); match !== null; match = declaration.exec(code)) {
     let depth = 0;
     let close = -1;
@@ -424,7 +426,6 @@ function inlineLambdaBodyEnd(code: string, bodyStart: number): number {
       matchBody = true;
     } else if (char === ";" && openers.length === enclosingDepth) {
       matchHeader = false;
-      matchBody = false;
     }
     updateStack(index);
   }
@@ -433,20 +434,30 @@ function inlineLambdaBodyEnd(code: string, bodyStart: number): number {
 
 /** A comma in a match arm's pattern list is not an argument separator. */
 function isMatchPatternComma(code: string, comma: number): boolean {
+  const declaration = new RegExp(LAMBDA_DECLARATION, "uy");
   const openers: string[] = [];
   const closes = new Map([
     [")", "("],
     ["]", "["],
     ["}", "{"],
   ]);
-  for (let index = comma + 1; index < code.length; index++) {
+  let argumentStart = comma + 1;
+  for (let index = argumentStart; index < code.length; index++) {
     const char = code[index]!;
     if (char === "\"" || char === "'") {
       index = afterQuotedString(code, index) - 1;
       continue;
     }
-    if (char === ":" && openers.length === 0) return code.slice(comma + 1, index).trim().length > 0;
-    if ((char === ";" || closes.has(char)) && openers.length === 0) return false;
+    if (openers.length === 0) {
+      if (char === ":") return code.slice(comma + 1, index).trim().length > 0;
+      if (char === ";" || closes.has(char)) return false;
+      if (char === ",") argumentStart = index + 1;
+      // A sibling lambda starts an argument. A lambda in a match guard follows its pattern.
+      if (char === "f" && code.slice(argumentStart, index).trim() === "") {
+        declaration.lastIndex = index;
+        if (declaration.test(code)) return false;
+      }
+    }
     if (char === "(" || char === "[" || char === "{") openers.push(char);
     else if (closes.get(char) === openers.at(-1)) openers.pop();
   }
@@ -491,9 +502,11 @@ function afterQuotedString(code: string, start: number): number {
 
 /** Calls can themselves be void, so leave direct call returns for a separate check. */
 function isDirectCall(value: string): boolean {
-  let expression = value.trim();
-  expression = expression.replace(/^await(?![\p{XID_Continue}_])\s+/u, "");
-  while (isWrappedInParentheses(expression)) expression = expression.slice(1, -1).trim();
+  const awaitKeyword = /^await(?![\p{XID_Continue}_])/u;
+  let expression = unwrapParentheses(value);
+  const awaited = awaitKeyword.exec(expression);
+  if (awaited) expression = unwrapParentheses(expression.slice(awaited[0].length));
+  if (awaitKeyword.test(expression)) return false;
   let index = 0;
   const readIdentifier = (): boolean => {
     const identifier = /^[\p{XID_Start}_][\p{XID_Continue}_]*/u.exec(expression.slice(index));
@@ -569,6 +582,12 @@ function isDirectCall(value: string): boolean {
   }
 
   return called && endsInCall && expression.slice(index).trim() === "";
+}
+
+function unwrapParentheses(value: string): string {
+  let expression = value.trim();
+  while (isWrappedInParentheses(expression)) expression = expression.slice(1, -1).trim();
+  return expression;
 }
 
 function isWrappedInParentheses(value: string): boolean {

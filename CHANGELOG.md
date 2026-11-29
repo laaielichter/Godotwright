@@ -6,6 +6,7 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 
 ### New
 
+- **`deps graph` draws what a scene loads as a Mermaid diagram** (`godot_deps` op `graph`): a fenced `mermaid` flowchart from the main scene or a given file (`res://`, project-relative or `uid://`), `--depth` levels deep (default 3), that GitHub renders in issues, pull requests and Markdown files. Scenes, scripts, resources and shaders are nodes; textures, models and other media show as `+N files` on the file that loads them. Missing files and scene or resource loops are marked, `--later` adds runtime loads, folders and file names as dotted links, and the node ids are stable, so a diff shows only what changed. Up to 150 nodes and 500 links, with a note on what was left out. Thanks to @FLYING-SNUFALUF! (#152, #263)
 - **`godot_uid` (CLI: `godotwright uid sync`, `uid check`): `.uid` files follow a move made outside the editor.**
   Since Godot 4.4 every script and shader has a `.uid` file next to it. A `git mv`, VS Code, Rider or an agent left it
   behind, Godot gave the moved file a new uid without a word, and a reference by the old uid failed to load later.
@@ -296,6 +297,8 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
   - README: the two-step plugin install (`/plugin marketplace add laaielichter/Godotwright`, then `/plugin install
     godotwright@godotwright`) for Claude Code older than 2.1.275.
 - **Tests: the cancellation tests no longer time out on a busy runner.** They wait until both the fake Godot and the process it started are really running before cancelling, and count a process that has exited but not yet been reaped as gone, so a slow CI machine no longer fails them while cancelling works. Thanks to @FLYING-SNUFALUF! (#250, #257)
+- **Review: three corner cases of `api/void-return-value` fixed.** `return (await helper())` in a `-> void` function is quiet like `return await helper()`; `return await(get_tree().process_frame)` (no space after `await`) is reported like the spaced form; and a `match` arm with `print(x); return false` in a lambda passed as an argument no longer ends the lambda early, so its returns are not blamed on the enclosing function. Thanks to @FLYING-SNUFALUF! (#209, #264)
+- **Tests: the xvfb-run wrapper timeout test no longer fails on a busy runner.** It waits until the wrapper really runs both processes before the timeout can fire, and then waits a bounded time for both to be gone, while still checking that the run timed out, the wrapper's EXIT trap ran and nothing was left running. Thanks to @FLYING-SNUFALUF! (#258, #262)
 
 ## 0.9.0 (scenes that merge, the commit that broke it, C#, and the open editor: 53 tools)
 

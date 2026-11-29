@@ -68,6 +68,7 @@ godotwright deps unused [--json]      # files nothing the game starts with reach
 godotwright deps why <file> [--json]  # why the game reaches a file, or why it looks unused
 godotwright deps of <file> [--json]   # what a file loads, including missing dependencies
 godotwright deps cycles [--json]      # scene and resource loops; exits 1 when any are found
+godotwright deps graph [file] [--depth <n>] [--later]   # Mermaid flowchart from a file or the main scene
 godotwright diff                      # what changed by meaning against git HEAD, and what it breaks elsewhere (`--ref main`, `--against old.tscn`)
 godotwright impact                    # the scenes, tests and scenarios a change reaches, and the checks to run (or name the files)
 godotwright collisions                # physics layers and masks; `--between Player Enemy` says who detects whom and the mask to set
@@ -333,6 +334,18 @@ with its path (`nodes[0].children[2].size[1]: unknown variable $x`).
 - `deps cycles --json` returns a `cycles` array. A nonempty result is valid JSON on stdout and still exits with code 1; no cycles exits with code 0.
 
 Invalid project paths and unknown files stay plain text on stderr and exit with code 1.
+
+## Dependency diagrams
+
+`deps graph` prints a fenced Mermaid flowchart you can save as Markdown (`godotwright deps graph > docs/scenes.md`).
+It starts at the main scene by default and also accepts a `res://` path, project-relative path or scan-known `uid://`.
+`--depth` defaults to 3, with 0 showing only the start. Scenes, scripts, resources and shaders get nodes.
+Other existing dependencies, such as textures or models, count once per direct loader as `+N files` and end that branch.
+`--later` adds dotted, labelled links for runtime loads, folders and file names.
+Missing files and scene or resource loops are marked in the diagram and still exit with code 0.
+The diagram shows up to 150 nodes and 500 links and reports any omissions. Mermaid hosts can also limit diagram text length,
+which may affect diagrams containing unusually long paths. With the nondefault Mermaid setting `htmlLabels: false`,
+some punctuation may appear as entity text. The `godot_deps` tool's `graph` op takes the same `file`, `depth` and `later` options.
 
 ## The whole change: diff, impact, collisions
 
@@ -1727,7 +1740,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_migrate` | Rewrite Godot 3 GDScript, C# and shaders to Godot 4 where that is mechanical, and list what is left |
 | `godot_shader` | Review every shader against Godot 4.7's shader tables and compile it with Godot headless; `gpu: true` also draws it for GPU driver errors; errors as `file:line` |
 | `godot_code` | Godot's own GDScript language server, kept warm: diagnostics at the project's warning levels, hover (inferred types and signatures), definition, references, symbols and completion, also for unsaved code. A `.cs` file is answered by the C# language server `csharp-ls` (you install it) with the same ops |
-| `godot_deps` | The project as a graph of files from where the game starts: unused files with their size (paths the code builds count), why a file is used, what a scene loads with it, scene loops Godot cannot load |
+| `godot_deps` | The project as a graph of files from where the game starts: unused files with their size (paths the code builds count), why a file is used, what a scene loads with it, scene loops Godot cannot load, and `graph` for a Mermaid dependency diagram |
 | `godot_undo` | Undo the last Godotwright writes (edits, renames with their moves, migrations, fixes, model builds), newest first; a file changed by hand since is left alone |
 | `godot_fix` | Apply the mechanical fixes for review findings, each labelled `safe` or `check`, uid repairs across files included; shows them first, then reviews the changed files again |
 | `godot_check` | Run Godot headless (load every script and scene, compile every shader) and report errors as `file:line`, runtime errors with their call chain; `shaders: true` also draws every shader; `compare_godot` diffs against a second Godot |

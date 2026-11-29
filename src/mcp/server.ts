@@ -109,6 +109,7 @@ import { CODE_OPS, CodeError, codeIntel, formatCode } from "../lsp/code.js";
 import { LanguageServerError } from "../lsp/server.js";
 import { shaderSummary } from "../shaders/shaders.js";
 import { formatJournal, formatUndo, readJournal, undoJournal } from "../journal/journal.js";
+import { depsGraph } from "../deps/graph.js";
 import { depsOf, formatCycles, formatDepsOf, formatUnused, formatWhy, sceneCycles, unusedFiles, whyUsed } from "../deps/deps.js";
 import { bisectProject, formatBisect } from "../bisect/bisect.js";
 import { diffProject, formatDiff } from "../diff/diff.js";
@@ -1366,17 +1367,19 @@ export function createServer(options: ServerOptions = {}): McpServer {
   tool(
     "godot_deps",
     {
-      title: "The project's files as a graph: unused, why used, what a scene loads",
+      title: "The project's files as a graph: unused, why used, what a scene loads, Mermaid diagrams",
       description:
-        "Follow what loads what, from where the game starts (main scene, autoloads, every res:// path in project.godot, export include filters, the shipped file list from godotwright.json, add-ons, tests, editor scripts), through ext_resource, preload, load, class_name, folders and file names the code builds paths from, textures next to models and import settings. op `unused`: files nothing reaches, biggest first, whole folders as one line (when in doubt a file counts as used, so the list can be trusted). op `why` (file): the chain from the game to the file, before you delete or move it. op `of` (file): what a scene or resource loads with it, biggest first, what it can load later, and paths that do not exist. op `cycles`: scenes or resources that load each other through ext_resource, which Godot cannot load (it reports \"[ext_resource] referenced non-existent resource\" for a file that is there). Read-only.",
+        "Follow what loads what, from where the game starts (main scene, autoloads, every res:// path in project.godot, export include filters, the shipped file list from godotwright.json, add-ons, tests, editor scripts), through ext_resource, preload, load, class_name, folders and file names the code builds paths from, textures next to models and import settings. op `unused`: files nothing reaches, biggest first, whole folders as one line (when in doubt a file counts as used, so the list can be trusted). op `why` (file): the chain from the game to the file, before you delete or move it. op `of` (file): what a scene or resource loads with it, biggest first, what it can load later, and paths that do not exist. op `cycles`: scenes or resources that load each other through ext_resource, which Godot cannot load (it reports \"[ext_resource] referenced non-existent resource\" for a file that is there). op `graph`: a fenced Mermaid diagram of what loads from the main scene or a selected file, with missing files and scene loops marked. Read-only.",
       inputSchema: {
         path: pathParam,
-        op: z.enum(["unused", "why", "of", "cycles"]).describe("unused, why, of or cycles"),
-        file: z.string().optional().describe("why and of: the res:// file"),
+        op: z.enum(["unused", "why", "of", "cycles", "graph"]).describe("unused, why, of, cycles or graph"),
+        file: z.string().optional().describe("why and of: the res:// file. graph: a res:// path, project-relative path or uid:// (default: main scene)"),
+        depth: z.number().int().nonnegative().optional().describe("graph: maximum dependency depth (default 3, 0 shows only the start)"),
+        later: z.boolean().optional().describe("graph: include dotted runtime links (load, folder and file name)"),
       },
       annotations: readOnly,
     },
-    async ({ path, op, file }) =>
+    async ({ path, op, file, depth, later }) =>
       guard(() => {
         const dir = where(path);
         if (op === "unused") return text(formatUnused(unusedFiles(dir), profile.detail === "full" ? 60 : 25));
@@ -1384,6 +1387,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
           const cycles = sceneCycles(dir);
           return cycles.length ? failure(formatCycles(cycles)) : text(formatCycles(cycles));
         }
+        if (op === "graph") return text(depsGraph(dir, file, { depth, later }));
         if (!file) return failure(`${op} needs file (a res:// path)`);
         if (op === "why") return text(formatWhy(whyUsed(dir, file)));
         const d = depsOf(dir, file);

@@ -36,6 +36,9 @@ const NAMED = /\.(tscn|scn|tres|res|gd|gdshader|png|jpe?g|webp|svg|glb|gltf|wav|
 
 export type EdgeKind = "ext_resource" | "preload" | "load" | "class_name" | "file name" | "folder" | "next to model" | "import" | "include" | "path in text";
 
+/** In order for the graph, including when two kinds reach the same path. */
+export const LOAD_TIME_KINDS: readonly EdgeKind[] = ["ext_resource", "preload", "include", "class_name", "next to model", "import"];
+
 export interface Edge {
   to: string;
   kind: EdgeKind;
@@ -44,6 +47,8 @@ export interface Edge {
 
 export interface DepsGraph {
   root: string;
+  mainScene?: string;
+  uids: ReadonlyMap<string, string>;
   /** The project root first, then its base projects. */
   dirs: string[];
   /** The project's own asset files (not from a base project, not add-ons). */
@@ -127,6 +132,10 @@ export function buildGraph(path: string): DepsGraph {
   }
   const fileSet = new Set(data.files);
   const exists = (f: string) => fileSet.has(f) || data.shipped.has(f);
+  // A .uid left behind by a move still names the file it was written for: following it to that missing file lets deps
+  // report the reference as broken, with the path, instead of dropping it (the scan no longer trusts such a uid).
+  const uids = new Map(data.uids);
+  for (const o of data.orphanUids) if (o.uid.startsWith("uid://") && !uids.has(o.uid)) uids.set(o.uid, o.owner);
   const assets = data.files.filter((f) => ASSET.test(f) && !NOT_ASSET.test(f) && !data.external.has(f) && !f.startsWith("res://addons/"));
   const assetList = data.files.filter((f) => ASSET.test(f) && !NOT_ASSET.test(f));
   const byName = new Map<string, string[]>();
@@ -156,7 +165,7 @@ export function buildGraph(path: string): DepsGraph {
   }
   /** A path as written (res://, uid:// or relative to the file) as a res:// path. */
   const resolve = (from: string, ref: string): string | undefined => {
-    if (ref.startsWith("uid://")) return data.uids.get(ref);
+    if (ref.startsWith("uid://")) return uids.get(ref);
     const rest = ref.startsWith("res://") ? ref.slice(6) : `${dirname(from).slice(6)}/${ref}`;
     const normal = posix.normalize(rest).replace(/^\/+/, "");
     return normal.startsWith("..") ? undefined : `res://${normal}`;
@@ -225,7 +234,7 @@ export function buildGraph(path: string): DepsGraph {
     };
     const resource = data.resources.get(file);
     if (resource) {
-      for (const ext of resource.extResources) add(ext.path && exists(ext.path) ? ext.path : ((ext.uid && data.uids.get(ext.uid)) ?? ext.path), "ext_resource", ext.line);
+      for (const ext of resource.extResources) add(ext.path && exists(ext.path) ? ext.path : ((ext.uid && uids.get(ext.uid)) ?? ext.path), "ext_resource", ext.line);
       // Code stored in the file: built-in scripts and shaders. Godot writes their quotes escaped (\"res://a.gd\"), so
       // they are read from the parsed code, with their own kinds (preload, include) and relative paths.
       const inside = embedded.get(file);
@@ -358,7 +367,7 @@ export function buildGraph(path: string): DepsGraph {
     }
     run();
   }
-  return { root, dirs, assets, roots, parent, edgesOf, missing, exists };
+  return { root, mainScene: data.map.project.mainScene, uids, dirs, assets, roots, parent, edgesOf, missing, exists };
 }
 
 export interface UnusedReport {
@@ -405,7 +414,7 @@ export class DepsFileError extends Error {
 }
 
 /** The file as a res:// path. A file that is not in the project is an error, not "unused" or "loads nothing". */
-function knownFile(g: DepsGraph, file: string): string {
+export function knownFile(g: DepsGraph, file: string): string {
   const target = file.startsWith("res://") ? file : `res://${file.replace(/^\/+/, "")}`;
   if (g.exists(target)) return target;
   const near = closest(target.slice(6), g.assets.map((f) => f.slice(6)), 1)[0];
@@ -473,7 +482,7 @@ export function depsOf(path: string, file: string): DepsOf {
     const f = queue.shift()!;
     // Only what loads with it: not files named for later (load at run time, folders, names in strings).
     for (const e of g.edgesOf(f)) {
-      if (!["ext_resource", "preload", "include", "class_name", "next to model", "import"].includes(e.kind) || depth.has(e.to)) continue;
+      if (!LOAD_TIME_KINDS.includes(e.kind) || depth.has(e.to)) continue;
       depth.set(e.to, depth.get(f)! + 1);
       queue.push(e.to);
     }
@@ -520,8 +529,13 @@ export function depsOf(path: string, file: string): DepsOf {
  */
 export function sceneCycles(path: string): string[][] {
   const g = buildGraph(path);
-  const nodes = g.assets.concat([...g.parent.keys()].filter((f) => !g.assets.includes(f))).filter((f) => /\.(tscn|tres|scn|res)$/i.test(f));
-  const next = (f: string) => g.edgesOf(f).filter((e) => e.kind === "ext_resource" && /\.(tscn|tres|scn|res)$/i.test(e.to)).map((e) => e.to);
+  return sceneCyclesFrom(g, [...g.assets, ...g.parent.keys()]);
+}
+
+const SCENE_OR_RESOURCE = /\.(tscn|tres|scn|res)$/i;
+
+export function sceneCyclesFrom(g: Pick<DepsGraph, "edgesOf" | "exists">, seeds: Iterable<string>): string[][] {
+  const next = (f: string) => g.edgesOf(f).filter((e) => e.kind === "ext_resource" && SCENE_OR_RESOURCE.test(e.to)).map((e) => e.to);
   // Tarjan's strongly connected components.
   let index = 0;
   const idx = new Map<string, number>();
@@ -551,7 +565,7 @@ export function sceneCycles(path: string): string[][] {
       if (comp.length > 1) out.push(comp.reverse());
     }
   };
-  for (const n of [...new Set(nodes)].sort()) if (!idx.has(n)) visit(n);
+  for (const n of [...new Set(seeds)].sort()) if (SCENE_OR_RESOURCE.test(n) && g.exists(n) && !idx.has(n)) visit(n);
   return out;
 }
 
