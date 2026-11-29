@@ -127,6 +127,23 @@ describe("review takes res:// paths", () => {
     expect(own.exitCode).toBe(0);
   });
 
+  it("reports a mistyped project path by its supplied spelling when naming an existing res:// file", async () => {
+    const parent = makeProject({
+      "game/project.godot": settings(),
+      "game/nested/a.gd": CLEAN,
+    });
+    const cwd = process.cwd();
+    try {
+      process.chdir(parent);
+      await expect(runCli(["review", "./gmae", "res://nested/a.gd"])).rejects.toHaveProperty(
+        "message",
+        "./gmae: no such file or directory",
+      );
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
   it("refuses one that is not in the project, by its res:// name", async () => {
     const root = addonProject();
     await expect(runCli(["review", root, "res://nope.gd"])).rejects.toThrow("res://nope.gd: no such file in the project");

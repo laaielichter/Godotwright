@@ -122,6 +122,7 @@ export function reviewCommand(): Command {
 function fromResPaths(paths: string[]): string[] {
   if (!paths.some((p) => p.startsWith("res://"))) return paths;
   const dir = paths.find((p) => !p.startsWith("res://")) ?? ".";
+  assertPathExists(dir);
   const root = findProjectRoot(dir);
   if (!root) throw Object.assign(new ProjectNotFoundError(dir), { message: `${paths.find((p) => p.startsWith("res://"))}: a res:// path needs a project (no project.godot in ${resolve(dir)} or above)` });
   return paths.map((p) => {
