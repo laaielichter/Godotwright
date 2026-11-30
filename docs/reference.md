@@ -183,6 +183,8 @@ each finding as `res://file.gd:12: error [rule] message`:
 | quality | static typing coverage, long or deeply nested functions, signals never emitted, string-based signals, naming, TODOs |
 | structure | broken references, scene connections to missing methods or signals, `$Node` paths missing from the scene, unknown groups, file naming |
 
+See the [review rule reference](rules.md) for every rule ID, its default severity and how to fix it.
+
 The checks follow Godot's own rules (inheritance, scripts on more specific nodes,
 inherited scenes, built-in scripts, duck typing with `has_method()` and `has_node()`), and are tuned
 on the official demo projects so they report real problems, not noise.
