@@ -108,7 +108,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | copies a scene or writes a `.tscn` by hand | duplicate or invalid uids, edits Godot drops on the next save | caught from the files alone; `fix` repairs uids across files, with undo |
 | says the build works | never exports it | `export run` exports headless, reads the `.pck`, checks it against what the game loads and runs it; patch packs too |
 | changes the HUD | cannot see what changed | screenshot baselines with a pixel diff, in scenarios and in CI |
-| needs a 3D model | needs Blender | `model build` makes a clean `.glb` from one of 59 kinds, then lints it |
+| needs a 3D model | needs Blender | `model build` makes a clean `.glb` from one of 65 kinds, then lints it |
 | opens a pull request | nobody checks the Godot side | a GitHub Action posts a receipt: review, check and tests |
 | needs to know what a scene pulls in | opens `.tscn` files one by one | `deps graph` draws what it loads as a Mermaid diagram that GitHub renders |
 | is asked why the game runs slow | guesses at draw calls and shadows | the `perf` skill measures frame times, then hands rendering cost to the [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) |
@@ -323,10 +323,10 @@ the files nothing reaches. When the game is correct but slow, the
 
 <p align="center">
   <a href="https://laaielichter.github.io/Godotwright/models.html"><img src="docs/gallery/overview.jpg" alt="Cars, aircraft, boats, buildings, trees and terrain built by Godotwright" width="860"></a><br>
-  <sub>3D models from code, no Blender: 59 ready-made kinds. <a href="https://laaielichter.github.io/Godotwright/models.html">See the gallery</a></sub>
+  <sub>3D models from code, no Blender: 65 ready-made kinds. <a href="https://laaielichter.github.io/Godotwright/models.html">See the gallery</a></sub>
 </p>
 
-**Build 3D models.** `model build` makes a clean `.glb` with no Blender: one of 59 ready-made kinds (vehicles, aircraft,
+**Build 3D models.** `model build` makes a clean `.glb` with no Blender: one of 65 ready-made kinds (vehicles, aircraft,
 ships, buildings, plants, terrain with lakes and rivers) or your own JSON spec. `model identify` says what a thing is
 (parts, sizes, pivots), `model view` draws it as text for agents that cannot see pictures, and `model lint` scores it.
 The [asset library](LIBRARY.md) adds over a thousand ready-made base recipes to build or start from.

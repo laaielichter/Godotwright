@@ -11,8 +11,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { libraryOverview, loadAssetLibrary } from "../dist/library/library.js";
+import { allKinds } from "../dist/build/generators/index.js";
 
 const COLS = 6;
+/** What `model build` can make, for the links to the gallery of kinds. */
+const kinds = allKinds().length;
 
 const docs = (name) => fileURLToPath(new URL(`../docs/${name}`, import.meta.url));
 const index = readFileSync(docs("index.html"), "utf8");
@@ -107,7 +110,7 @@ ${style.replace(
 <header class="bar">
   <div class="wrap">
     <a class="brand" href="./"><img src="logo.svg" alt="" width="28" height="28">Godotwright</a>
-    <nav aria-label="Main"><a href="./">Home</a><a href="./#models">3D models</a><a href="models.html">59 kinds</a><a href="library.html" aria-current="page">Asset library</a><a href="install.html">Docs</a><a href="https://github.com/laaielichter/Godotwright">GitHub</a></nav>
+    <nav aria-label="Main"><a href="./">Home</a><a href="./#models">3D models</a><a href="models.html">${kinds} kinds</a><a href="library.html" aria-current="page">Asset library</a><a href="install.html">Docs</a><a href="https://github.com/laaielichter/Godotwright">GitHub</a></nav>
   </div>
 </header>
 
@@ -130,7 +133,7 @@ ${cards.join("\n")}
 <footer>
   <div class="wrap">
     <span>Godotwright · MIT licensed · not affiliated with the Godot Engine project</span>
-    <span><a href="./">Home</a> · <a href="models.html">59 kinds</a> · <a href="https://github.com/laaielichter/Godotwright/blob/main/LIBRARY.md">LIBRARY.md</a> · <a href="https://github.com/laaielichter/Godotwright">GitHub</a> · <a href="https://github.com/laaielichter/Godotwright/issues">Issues</a></span>
+    <span><a href="./">Home</a> · <a href="models.html">${kinds} kinds</a> · <a href="https://github.com/laaielichter/Godotwright/blob/main/LIBRARY.md">LIBRARY.md</a> · <a href="https://github.com/laaielichter/Godotwright">GitHub</a> · <a href="https://github.com/laaielichter/Godotwright/issues">Issues</a></span>
   </div>
 </footer>
 <script>
