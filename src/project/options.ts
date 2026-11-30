@@ -23,7 +23,7 @@ function fixableList(fixable: readonly string[]): string {
 export function checkRules(rules: readonly string[], fixable: readonly string[]): void {
   for (const rule of rules) {
     if (fixable.includes(rule)) continue;
-    if (RULES[rule]) throw new OptionError(`${rule} has no mechanical fix (${fixableList(fixable)})`);
+    if (Object.hasOwn(RULES, rule)) throw new OptionError(`${rule} has no mechanical fix (${fixableList(fixable)})`);
     const near = nearest(rule, Object.keys(RULES));
     throw new OptionError(`unknown rule "${rule}"${near.length ? `; did you mean ${near.join(", ")}?` : ""} (${fixableList(fixable)})`);
   }
