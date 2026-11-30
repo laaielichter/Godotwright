@@ -144,29 +144,28 @@ export function resolveLoadPath(path: string): string | undefined {
   return `res://${parts.join("/")}`;
 }
 
+/** The file named by a written ext_resource path, relative to its owner if it has no scheme. */
+export function resolveExtResourcePath(owner: string, path: string): string | undefined {
+  if (path.startsWith("res://")) return resolveLoadPath(path);
+  // Godot treats a leading separator or :/ and :\ as absolute on every platform.
+  if (!path || /^[\\/]|:[\\/]/.test(path)) return undefined;
+  return resolveLoadPath(owner.slice(0, owner.lastIndexOf("/") + 1) + path);
+}
+
 /**
  * A parsed scene or resource as Godot loads it from `resPath`: an ext_resource path without a scheme
  * ("f35b_flight.gd", "../shared/x.tres") is relative to the file's folder (resource_format_text.cpp joins it to
- * `local_path.get_base_dir()`). Returns a copy with those paths made res://, `pathAsWritten` keeping the text; the
- * parse cache keeps the file as written.
+ * `local_path.get_base_dir()`). Project paths use Godot's normalized separators. `pathAsWritten` keeps the original
+ * relative path for callers that need its spelling. The parse cache keeps the file as written.
  */
 export function withLoadPaths(file: ResourceFile, resPath: string): ResourceFile {
-  const relative = (p: string | undefined): p is string => !!p && !p.includes("://") && !isAbsolute(p);
-  if (!file.extResources.some((e) => relative(e.path))) return file;
-  // A path that climbs out of the project with ../ is not a res:// path; Godot fails to load it, so it stays as written.
-  const escapes = (rel: string): boolean => {
-    let depth = resPath.replace(/^res:\/\//, "").split("/").length - 1;
-    for (const part of rel.split("/")) {
-      if (part === "..") depth--;
-      else if (part !== "." && part !== "") depth++;
-      if (depth < 0) return true;
-    }
-    return false;
-  };
-  return {
-    ...file,
-    extResources: file.extResources.map((e) => (relative(e.path) && !escapes(e.path) ? { ...e, path: resolveResPath(resPath, e.path), pathAsWritten: e.path } : e)),
-  };
+  const extResources = file.extResources.map((e) => {
+    if (!e.path) return e;
+    const path = resolveExtResourcePath(resPath, e.path);
+    if (!path || path === e.path) return e;
+    return e.path.startsWith("res://") ? { ...e, path } : { ...e, path, pathAsWritten: e.path };
+  });
+  return extResources.some((e, i) => e !== file.extResources[i]) ? { ...file, extResources } : file;
 }
 
 /** A project's .tscn or .tres read and parsed as Godot loads it (relative ext_resource paths made res://). */

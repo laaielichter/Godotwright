@@ -86,7 +86,7 @@ export interface ResourceFile {
 const SECTION_PHASE: Record<string, number> = { ext_resource: 1, sub_resource: 2, node: 3, resource: 3, connection: 3, editable: 3 };
 
 export function parseResourceText(text: string): ResourceFile {
-  const sections = parseResourceFile(text);
+  const sections = parseResourceFile(text, "resource");
   const head = sections[0];
   const file: ResourceFile = {
     kind: head?.tag === "gd_resource" ? "resource" : "scene",
