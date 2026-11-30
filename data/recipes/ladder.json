@@ -1,0 +1,49 @@
+{
+ "version": 1,
+ "name": "ladder",
+ "archetype": "prop.ladder",
+ "description": "An upright wooden ladder prop with its origin between the feet at floor level and its climbing face along +Z.",
+ "params": [
+  {
+   "name": "length",
+   "type": "number",
+   "default": 3,
+   "min": 1.5,
+   "max": 6,
+   "description": "Rail length in metres. The rungs stay 0.28 m apart, and the row recenters when the rung count changes."
+  }
+ ],
+ "nodes": [
+  {
+   "name": "Ladder",
+   "material": "wood",
+   "children": [
+    {
+     "name": "RailLeft",
+     "shape": "box",
+     "size": [0.04, "$length", 0.07],
+     "anchor": "bottom",
+     "bevel": 0.004,
+     "at": [0.205, 0, 0],
+     "mirror": "RailRight"
+    },
+    {
+     "name": "Rung",
+     "shape": "cylinder",
+     "radius": 0.017,
+     "height": 0.37,
+     "axis": "x",
+     "segments": 14,
+     "vars": {
+      "spacing": 0.28
+     },
+     "at": [0, "($length - ($n - 1) * $spacing) / 2", 0],
+     "repeat": {
+      "count": "floor(($length - 0.36) / $spacing + 1e-9) + 1",
+      "step": [0, "$spacing", 0]
+     }
+    }
+   ]
+  }
+ ]
+}
