@@ -3,7 +3,7 @@ import { accessSync, constants, existsSync, mkdtempSync, readdirSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, delimiter, join, resolve as resolvePath } from "node:path";
 import { cleanupOnEnd } from "./process-end.js";
-import { CancelledError, ProgressParser, currentRun, phaseOf, throttle } from "./progress.js";
+import { CancelledError, ProgressParser, currentRun, phaseOf, throttle, throwIfCancelled } from "./progress.js";
 
 export class GodotNotFoundError extends Error {
   constructor() {
@@ -169,6 +169,8 @@ export interface RunResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** The process exited before its deadline, but its output pipes were still open at the deadline. */
+  pipesStillOpen?: true;
   ms: number;
 }
 
@@ -353,11 +355,10 @@ export function runProcess(bin: string, args: string[], options: RunOptions = {}
   const report = context?.onProgress && phase !== "version" ? throttle(context.onProgress) : undefined;
   const parser = report ? new ProgressParser(phase) : undefined;
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new CancelledError());
-      return;
-    }
+    throwIfCancelled(signal);
     report?.(`${phase}: started`, true);
+    // The progress callback can cancel synchronously, before the child and its abort listener exist.
+    throwIfCancelled(signal);
     // With a signal, Godot gets its own process group so a cancel stops what it started too. Without one (the CLI),
     // it stays in ours, so Ctrl+C in a terminal still reaches it.
     const group = signal !== undefined && process.platform !== "win32";
@@ -397,6 +398,8 @@ export function runProcess(bin: string, args: string[], options: RunOptions = {}
     const onAbort = () => {
       if (done) return;
       cancelled = true;
+      if (timer) clearTimeout(timer);
+      if (timedOut) return; // The timeout already started teardown.
       if (exitCode === undefined) stop();
       else {
         // Godot is gone, but a process it started still holds the output: stop its process group too.
@@ -405,8 +408,8 @@ export function runProcess(bin: string, args: string[], options: RunOptions = {}
       }
     };
     // 'close' waits for every process that holds the pipes, and a process Godot started can keep them open.
-    // So after a timeout, or once Godot has exited on its own, the run is taken as finished at 'exit'.
-    const finish = (code: number | null) => {
+    // Wait for 'close' after a normal exit, bounded by the deadline. A timeout or cancel can finish sooner.
+    const finish = (code: number | null, pipesStillOpen?: true) => {
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
@@ -417,7 +420,10 @@ export function runProcess(bin: string, args: string[], options: RunOptions = {}
       if (cancelled) report?.stop();
       else report?.flush();
       if (cancelled) reject(new CancelledError());
-      else resolve({ code, ...(exitSignal ? { signal: exitSignal } : {}), stdout, stderr, timedOut, ms: Date.now() - started });
+      else resolve({
+        code, ...(exitSignal ? { signal: exitSignal } : {}), stdout, stderr, timedOut,
+        ...(pipesStillOpen ? { pipesStillOpen } : {}), ms: Date.now() - started,
+      });
     };
     const lines = (stream: "stdout" | "stderr") => {
       let partial = "";
@@ -459,8 +465,8 @@ export function runProcess(bin: string, args: string[], options: RunOptions = {}
           timedOut = true;
           stop();
         } else {
-          // Godot had already exited; only a process it started was still holding the output.
-          finish(exitCode);
+          // Keep the exit status even when a process Godot started still holds the output.
+          finish(exitCode, true);
         }
       }, options.timeoutMs);
     }
@@ -480,7 +486,10 @@ export function runProcess(bin: string, args: string[], options: RunOptions = {}
       groups.delete(child);
       if (timedOut || cancelled) finishWhenGone(code);
     });
-    child.on("close", (code) => finish(code));
+    child.on("close", (code) => {
+      // The direct child's pipes can close while its stopped descendants still need time to finish.
+      if (!cancelled) finish(code);
+    });
   });
 }
 

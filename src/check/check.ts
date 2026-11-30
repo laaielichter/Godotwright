@@ -200,10 +200,23 @@ async function checkOne(root: string, options: CheckOptions): Promise<CheckResul
     diagnostics.push({ severity: "warning", file: w.file, line: w.line, message: w.message, source: "scan" });
   }
 
-  const run = async (name: string, args: string[]): Promise<RunResult> => {
-    const result = await runGodot(bin, ["--headless", "--path", root, ...args], { cwd: root, timeoutMs });
-    steps.push({ name, ms: result.ms, exitCode: result.code, timedOut: result.timedOut });
+  const keepLog = (name: string, result: RunResult) => {
     if (options.keepLogs) logs[name] = `${result.stdout}\n--- stderr ---\n${result.stderr}`;
+  };
+  const run = async (name: string, args: string[]): Promise<RunResult> => {
+    const command = ["--headless", "--path", root, ...args];
+    const runOptions = { cwd: root, timeoutMs };
+    let result = await runGodot(bin, command, runOptions);
+    let ms = result.ms;
+    // Retry an editor crash only after the output pipes have closed. A helper may still be running otherwise.
+    if (name === "import" && result.code === null && !result.timedOut && !result.pipesStillOpen
+      && (result.signal === "SIGABRT" || result.signal === "SIGSEGV")) {
+      keepLog("import-first-attempt", result);
+      result = await runGodot(bin, command, runOptions);
+      ms += result.ms;
+    }
+    steps.push({ name, ms, exitCode: result.code, timedOut: result.timedOut });
+    keepLog(name, result);
     if (result.timedOut) {
       diagnostics.push({ severity: "error", message: `${name} timed out after ${Math.round(timeoutMs / 1000)}s`, source: name });
     }
