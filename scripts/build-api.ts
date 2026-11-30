@@ -1,7 +1,7 @@
 /**
  * Builds data/godot-api.json.gz from Godot's class reference XML.
  *
- * Usage: node scripts/build-api.ts <godot-source-dir> [version] [commit]
+ * Usage: npm run build:api -- <godot-source-dir> [version] [commit]
  *
  * The source dir is a checkout of github.com/godotengine/godot at a release tag
  * (only doc/classes, modules/<name>/doc_classes and platform/<name>/doc_classes are read, plus
@@ -326,7 +326,7 @@ export function readShaderTypes(source: string): Record<string, ShaderModeData> 
 function main(): void {
   const [source, version = "4.7.2-stable", commit = ""] = process.argv.slice(2);
   if (!source) {
-    console.error("usage: node scripts/build-api.ts <godot-source-dir> [version] [commit]");
+    console.error("usage: npm run build:api -- <godot-source-dir> [version] [commit]");
     process.exit(1);
   }
   const classes = xmlFiles(source)
