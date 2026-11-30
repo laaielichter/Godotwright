@@ -11,6 +11,9 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 ### Fixed
 
 - **`check` tries an import once more when Godot crashes in it.** The headless editor import now and then dies with `SIGABRT` (seen on the official `2d/platformer` demo in CI). When the import is killed by `SIGABRT` or `SIGSEGV`, it runs once more before anything is reported, so one random engine crash no longer fails `check`; a Godot that crashes every time is still reported with the same message. Timeouts, cancelling, exit codes and a crash while a process Godot started still holds its output are not retried, and `check --verbose` keeps the log of both attempts. Thanks to @FLYING-SNUFALUF! (#267, #269)
+- **`review --rule` rejects a name that is not a rule, such as `toString` or `constructor`.** Such a name matched a property that every JavaScript object has, so the review showed an empty list instead of `unknown rule "toString"` with exit code 1. Thanks to @FLYING-SNUFALUF! (#220, #276)
+- **`review <path> res://file.gd` names a mistyped project path.** `review ./gmae res://nested/a.gd` now stops with `./gmae: no such file or directory` (exit code 1) instead of blaming the `res://` file. Thanks to @FLYING-SNUFALUF! (#197, #277)
+- **`npm run build:api` runs on Node 22.12**, the oldest Node that Godotwright supports: it turns on TypeScript type stripping itself instead of relying on a newer Node to do it. Thanks to @FLYING-SNUFALUF! (#278)
 
 ## 0.10.0 (uid sync, game errors from editor play, null-safe review: 55 tools)
 
