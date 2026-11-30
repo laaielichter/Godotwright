@@ -21,7 +21,7 @@ junto a un servidor MCP que maneja el editor.
 | copia una escena o escribe un `.tscn` a mano | uids duplicados o inválidos, ediciones que Godot descarta al siguiente guardado | detectado solo desde los archivos; `fix` repara los uids entre archivos, con deshacer |
 | dice que la compilación funciona | nunca la exporta | `export run` exporta sin interfaz, lee el `.pck`, lo comprueba contra lo que carga el juego y lo ejecuta; también paquetes de parche |
 | cambia el HUD | no puede ver qué cambió | líneas base de capturas con diferencia de píxeles, en escenarios y en CI |
-| necesita un modelo 3D | necesita Blender | `model build` crea un `.glb` limpio a partir de uno de los 59 tipos y luego lo analiza |
+| necesita un modelo 3D | necesita Blender | `model build` crea un `.glb` limpio a partir de uno de los 65 tipos y luego lo analiza |
 | abre un pull request | nadie revisa la parte de Godot | una GitHub Action publica un recibo: review, check y tests |
 
 ## Inicio rápido

@@ -35,6 +35,8 @@ a `description`, an `archetype` id, `params` with ranges, and `nodes`. Put the p
 hub or hinge (use `offset` to move a shape without moving its pivot). `npm test` builds every recipe, checks it
 against its archetype and tries each parameter at its lowest and highest value, so a recipe that only works with
 its defaults is caught. Look at it too: `model build <kind>` writes a `.glb` you can open in any viewer.
+A new kind also goes in the list of kinds in `docs/reference.md`, and the number of kinds in the README, the site
+(`docs/*.html`) and `docs/llms.txt` goes up by one; `test/model-kinds-docs.test.ts` checks both.
 
 ## Set up
 
