@@ -118,6 +118,13 @@ describe("godotwright fix", () => {
     expect(read()).toBe(code);
   });
 
+  it("rejects inherited object keys as unknown rules", () => {
+    const { root } = project("extends Node\n");
+    for (const rule of ["toString", "constructor", "__proto__"]) {
+      expect(() => fixProject(root, { rules: [rule] })).toThrow(`unknown rule "${rule}"`);
+    }
+  });
+
   it("says a real rule has no mechanical fix, and keeps today's message for a name with nothing close", () => {
     const { root } = project("extends Node\n");
     expect(() => fixProject(root, { rules: ["api/unknown-member"] })).toThrow(/^api\/unknown-member has no mechanical fix \(fixable rules: /);
