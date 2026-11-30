@@ -374,6 +374,22 @@ describe("review --rule, --category and --severity", () => {
     expect(severity.output).toContain("Allowed choices are error, warning, info.");
     process.exitCode = undefined;
   });
+
+  it.each([
+    ["toString", []],
+    ["constructor", []],
+    ["__proto__", []],
+    ["__proto__", ["--rule", "api/infer-variant"]],
+  ])("reject the inherited name %s with preceding options %j", async (id, precedingOptions) => {
+    const root = project(lines("extends Node"));
+    await expect(runCli(["review", root, ...precedingOptions, "--rule", id])).rejects.toThrow(`unknown rule "${id}"`);
+  });
+
+  it("accept a registered rule with no matching findings", async () => {
+    const root = project(lines("extends Node"));
+    const result = await runCli(["review", root, "--rule", "api/infer-variant", "--github"]);
+    expect(result).toEqual({ output: "", exitCode: 0 });
+  });
 });
 
 describe("godot_review rules, categories and severities", () => {

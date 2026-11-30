@@ -52,7 +52,7 @@ function didYouMean(id: string): string {
 
 /** The error message for a rule id that is not a review rule, or undefined for a known one. */
 export function unknownRuleMessage(id: string): string | undefined {
-  return RULES[id] ? undefined : `unknown rule "${id}"${didYouMean(id)}`;
+  return Object.hasOwn(RULES, id) ? undefined : `unknown rule "${id}"${didYouMean(id)}`;
 }
 
 /** Reads the "review" section of godotwright.json in the project root (none: nothing is configured). */
