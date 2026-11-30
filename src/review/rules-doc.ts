@@ -1,13 +1,27 @@
 import { CATEGORIES, RULES } from "./rules.js";
 
 function escapeTableCell(text: string): string {
-  // Prose backslashes are literal even before Markdown punctuation.
-  // Matched backtick runs mark intentional code. GFM tables require pipe escapes in both.
-  const codeSpanOrProsePunctuation = /(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|[\\<>]/gs;
-  return text
-    .replace(/\r\n?|\n/g, " ")
-    .replace(codeSpanOrProsePunctuation, (match, fence: string | undefined) => fence ? match : `\\${match}`)
-    .replace(/\|/g, "\\|");
+  const normalized = text.replace(/\r\n?|\n/g, " ");
+  const lastRunByLength = new Map<number, number>();
+  for (const run of normalized.matchAll(/`+/g)) {
+    lastRunByLength.set(run[0].length, run.index);
+  }
+
+  let fenceLength = 0;
+  return normalized.replace(/`+|[\\<>|]/g, (token, offset: number) => {
+    if (token.startsWith("`")) {
+      if (token.length === fenceLength) {
+        fenceLength = 0;
+      } else if (fenceLength === 0 && lastRunByLength.get(token.length) !== offset) {
+        // A run opens a code span only when a matching run follows.
+        fenceLength = token.length;
+      }
+      return token;
+    }
+
+    // GFM tables escape pipes in both contexts. Backslashes and angle brackets stay literal in code.
+    return token === "|" || fenceLength === 0 ? `\\${token}` : token;
+  });
 }
 
 export function renderRulesMarkdown(): string {

@@ -28,6 +28,12 @@ const cases = [
     fix: "Use \\`one\\|two` then ``three`four\\||five``.",
     row: "| `test/inline` | warning | \\\\*word\\\\* | Use \\\\`one\\\\|two` then ``three`four\\\\|\\|five``. |",
   },
+  {
+    id: "test/unmatched-backtick",
+    title: "Use `left|right <value> here.",
+    fix: "Keep the literal fence.",
+    row: "| `test/unmatched-backtick` | warning | Use `left\\|right \\<value\\> here. | Keep the literal fence. |",
+  },
   ...["2028", "2029"].map((hex) => {
     const id = `test/separator-${hex}`;
     const separator = String.fromCodePoint(parseInt(hex, 16));
