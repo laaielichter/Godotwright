@@ -1,0 +1,91 @@
+{
+ "version": 1,
+ "name": "door",
+ "archetype": "prop.door",
+ "description": "A wood door with a brass knob in a stationary white frame. Rotate Leaf about Y by positive degrees for hinge 0 and negative degrees for hinge 1 to open it toward +Z.",
+ "params": [
+  {
+   "name": "width",
+   "type": "number",
+   "default": 0.83,
+   "min": 0.7,
+   "max": 1,
+   "description": "Finished leaf width in metres."
+  },
+  {
+   "name": "height",
+   "type": "number",
+   "default": 2.03,
+   "min": 1.95,
+   "max": 2.15,
+   "description": "Finished leaf height in metres."
+  },
+  {
+   "name": "hinge",
+   "type": "integer",
+   "default": 0,
+   "min": 0,
+   "max": 1,
+   "description": "0 for model-left (+X, on the right when viewed from +Z), 1 for model-right (-X)."
+  }
+ ],
+ "nodes": [
+  {
+   "name": "Door",
+   "vars": {
+    "s": "1 - 2 * $hinge",
+    "jambX": "$width / 2 + 0.003 + 0.0225",
+    "jambHeight": "$height + 0.011"
+   },
+   "children": [
+    {
+     "name": "Frame",
+     "material": "frame_white",
+     "children": [
+      {
+       "name": "Jamb_L",
+       "shape": "box",
+       "size": [0.045, "$jambHeight", 0.1],
+       "anchor": "bottom",
+       "at": ["$jambX", 0, 0]
+      },
+      {
+       "name": "Jamb_R",
+       "shape": "box",
+       "size": [0.045, "$jambHeight", 0.1],
+       "anchor": "bottom",
+       "at": ["-$jambX", 0, 0]
+      },
+      {
+       "name": "Header",
+       "shape": "box",
+       "size": ["$width + 0.096", 0.045, 0.1],
+       "anchor": "bottom",
+       "at": [0, "$jambHeight", 0]
+      }
+     ]
+    },
+    {
+     "name": "Leaf",
+     "shape": "box",
+     "material": "wood",
+     "size": ["$width", "$height", 0.04],
+     "anchor": "bottom",
+     "at": ["$s * $width / 2", 0.008, 0.05],
+     "offset": ["-$s * $width / 2", 0, -0.02],
+     "children": [
+      {
+       "name": "Handle",
+       "shape": "cylinder",
+       "material": "brass",
+       "axis": "z",
+       "radius": 0.025,
+       "height": 0.045,
+       "at": ["-$s * ($width - 0.065)", 1.012, 0.0225]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
