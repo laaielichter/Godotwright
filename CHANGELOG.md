@@ -6,6 +6,7 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 
 ### New
 
+- **A review rule reference** ([`docs/rules.md`](docs/rules.md)): every review rule ID, grouped by category, with its default severity, title and how to fix it. The page is generated from the rule list (`npm run build:rules-doc`), and a test fails when the two drift apart, so it stays in step as rules are added. The README and the reference link to it. Thanks to @FLYING-SNUFALUF! (#160, #275)
 - **Recipes `door`, `ladder`, `well` and `tent`**, so `model build` makes the `prop.door`, `prop.ladder`, `prop.well` and `prop.tent` archetypes: a door in a white frame whose `Leaf` swings on its hinge edge, with the knob on the leaf (`width`, `height`, `hinge` 0 or 1); a wooden ladder whose rungs stay 0.28 m apart and centred at any `length` from 1.5 to 6 m; a round stone well with an open bore, a dark shaft below the rim and a windlass that turns on its axle (`radius`); and an A-frame canvas tent that shows from inside too, with an open front, a rear vent, poles, guy ropes and pegs (`length`). Each builds and lints clean against its archetype. Thanks to @FLYING-SNUFALUF! (#111, #270; #112, #271, #272, #274)
 
 ### Fixed
@@ -14,6 +15,7 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 - **`review --rule` rejects a name that is not a rule, such as `toString` or `constructor`.** Such a name matched a property that every JavaScript object has, so the review showed an empty list instead of `unknown rule "toString"` with exit code 1. Thanks to @FLYING-SNUFALUF! (#220, #276)
 - **`review <path> res://file.gd` names a mistyped project path.** `review ./gmae res://nested/a.gd` now stops with `./gmae: no such file or directory` (exit code 1) instead of blaming the `res://` file. Thanks to @FLYING-SNUFALUF! (#197, #277)
 - **`npm run build:api` runs on Node 22.12**, the oldest Node that Godotwright supports: it turns on TypeScript type stripping itself instead of relying on a newer Node to do it. Thanks to @FLYING-SNUFALUF! (#278)
+- **`fix --rule` rejects a name that is not a rule, such as `toString` or `constructor`.** Such a name matched a property that every JavaScript object has, so `fix --rule toString` said `toString has no mechanical fix` instead of `unknown rule "toString"`. It now gets the unknown-rule message with exit code 1, the same as `review --rule` since #276. Thanks to @abhicodes-007! (#284, #285)
 
 ## 0.10.0 (uid sync, game errors from editor play, null-safe review: 55 tools)
 
