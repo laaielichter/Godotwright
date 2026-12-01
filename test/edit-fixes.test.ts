@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseProjectSettings } from "../src/godot/project-settings.js";
 import { parseResourceText } from "../src/godot/scene.js";
 import { readJournal, undoJournal } from "../src/journal/journal.js";
 import { createServer } from "../src/mcp/server.js";
@@ -13,6 +14,7 @@ import { ProtectedPathError } from "../src/project/protect.js";
 import { renameInProject } from "../src/rename/rename.js";
 import { reviewProject } from "../src/review/review.js";
 import { editScene } from "../src/scene/edit.js";
+import { findUsages } from "../src/usages/usages.js";
 import { commitAll } from "./git-helpers.js";
 import { DEMO, makeProject, tempFolder } from "./helpers.js";
 
@@ -332,6 +334,79 @@ libraries = {&"": SubResource("AnimationLibrary_a")}
 });
 
 describe("rename of a file", () => {
+  const project = "config_version=5\n";
+
+  it("keeps semicolons in config section names when renaming the main scene", () => {
+    const settings = project + '[custom;section]\nflag=true\n[ext_resource;settings]\nchoice=7\n[application]\nrun/main_scene="res://old/main.tscn"\n';
+    const scene = '[gd_scene format=3]\n[node name="Main" type="Node"]\n';
+    const root = makeProject({ "project.godot": settings, "old/main.tscn": scene });
+    expect(parseProjectSettings(settings).values).toMatchObject({
+      "custom;section/flag": true,
+      "ext_resource;settings/choice": 7,
+    });
+    const from = "res://old/main.tscn";
+    const to = "res://new/main.tscn";
+    const dry = renameInProject(root, from, to);
+    expect(dry.edits).toEqual([{
+      file: "res://project.godot",
+      line: 7,
+      before: 'run/main_scene="res://old/main.tscn"',
+      after: 'run/main_scene="res://new/main.tscn"',
+    }]);
+    expect(dry.skipped).toEqual([]);
+    expect(read(root, "project.godot")).toBe(settings);
+    expect(readJournal(root).entries).toEqual([]);
+    const wet = renameInProject(root, from, to, { write: true });
+    expect(wet.edits).toEqual(dry.edits);
+    expect(wet.review).toEqual({ before: 0, after: 0 });
+    expect(read(root, "project.godot")).toBe(settings.replace(from, to));
+    expect(read(root, "new/main.tscn")).toBe(scene);
+    undoJournal(root);
+    expect(read(root, "project.godot")).toBe(settings);
+    expect(read(root, "old/main.tscn")).toBe(scene);
+    expect(existsSync(join(root, "new/main.tscn"))).toBe(false);
+  });
+
+  it("matches escaped separators in relative and res:// headers when the referenced curve moves", () => {
+    const relative = 'assets\\\\curve.tres';
+    const absolute = 'res://old\\u005cassets\\\\curve.tres';
+    const from = "res://old/assets/curve.tres";
+    const to = "res://fresh/curve.tres";
+    const comment = ' ; path="' + from + '"';
+    const scene = "\uFEFF" + [
+      '[gd_scene format=3]',
+      '[ext_resource id="r" ; path="' + from + '" ]',
+      ' type="Curve"',
+      ' path = "' + relative + '"]' + comment,
+      '[ext_resource type="Curve" path="' + absolute + '" id="a"]' + comment,
+      '[node name="Main" type="Node"]',
+      'metadata/relative = ExtResource("r")',
+      'metadata/absolute = ExtResource("a")',
+      'metadata/saved = "' + from + '::meta"',
+      '',
+    ].join("\r\n");
+    const curve = '[gd_resource type="Curve" format=3 uid="uid://bkwqb2hpwt73c"]\n[resource]\nresource_name = "original"\n';
+    const root = makeProject({
+      "project.godot": project + '[application]\nrun/main_scene="res://old/owner.tscn"\n',
+      "old/owner.tscn": scene,
+      "old/assets/curve.tres": curve,
+    });
+    expect(renameInProject(root, "res://old/owner.tscn", "res://old/renamed.tscn").edits.map((e) => e.file)).toEqual(["res://project.godot"]);
+    expect(findUsages(root, from).usages.map((u) => u.line)).toEqual([2, 5]);
+    const dry = renameInProject(root, from, to);
+    expect(dry.edits.map((e) => e.line)).toEqual([4, 5, 9]);
+    expect(dry.skipped).toEqual([]);
+    const wet = renameInProject(root, from, to, { write: true });
+    expect(wet.edits).toEqual(dry.edits);
+    expect(wet.review).toEqual({ before: 0, after: 0 });
+    expect(read(root, "old/owner.tscn")).toBe(scene.replace(relative, "../fresh/curve.tres").replace(absolute, to).replace(from + "::meta", to + "::meta"));
+    expect(read(root, "fresh/curve.tres")).toBe(curve);
+    undoJournal(root);
+    expect(read(root, "old/owner.tscn")).toBe(scene);
+    expect(read(root, "old/assets/curve.tres")).toBe(curve);
+    expect(existsSync(join(root, "fresh/curve.tres"))).toBe(false);
+  });
+
   it("refuses a new path outside the project", () => {
     const root = tempFolder("gw-outside-");
     cpSync(DEMO, join(root, "proj"), { recursive: true });
@@ -367,6 +442,118 @@ describe("rename of a file", () => {
     renameInProject(root, "res://scripts/flight.gd", "res://scenes/vehicles/flight.gd", { write: true });
     expect(read(root, "scenes/vehicles/heli.tscn")).toContain('path="flight.gd"');
     expect(errors(root)).toBe(0);
+  });
+
+  it("edits the physical path line of a commented multiline header and leaves an embedded usage for review", () => {
+    const scene = "\uFEFF" + [
+      '[gd_scene load_steps=2 format=3]',
+      '',
+      '[ext_resource id="1_f" ; path="res://heli/flight.gd" ]',
+      ' type="Script"',
+      ' path = "fl\\u0069ght.gd"] ; path="res://heli/flight.gd"',
+      '',
+      '[node name="Heli" type="Node"]',
+      'script = ExtResource("1_f")',
+      '',
+    ].join("\r\n");
+    const embedded = '[gd_scene format=3]\n[sub_resource type="GDScript" id="probe"]\nscript/source = '
+      + JSON.stringify('extends Node\nconst FLIGHT_PATH = "res://heli/flight.gd"\n')
+      + '\n[node name="Embedded" type="Node"]\nscript = SubResource("probe")\n';
+    const script = "extends Node\n";
+    const root = makeProject({ "project.godot": project, "heli/heli.tscn": scene, "heli/flight.gd": script, "embedded.tscn": embedded });
+    const from = "res://heli/flight.gd";
+    const to = "res://scripts/flight.gd";
+    expect(findUsages(root, from).usages).toContainEqual(expect.objectContaining({ file: "res://heli/heli.tscn", line: 3 }));
+    const dry = renameInProject(root, from, to);
+    expect(dry.written).toBe(false);
+    expect(dry.edits).toEqual([{
+      file: "res://heli/heli.tscn",
+      line: 5,
+      before: 'path = "fl\\u0069ght.gd"] ; path="res://heli/flight.gd"',
+      after: 'path = "../scripts/flight.gd"] ; path="res://heli/flight.gd"',
+    }]);
+    expect(dry.skipped.map((u) => u.file)).toEqual(["res://embedded.tscn::probe"]);
+    expect(read(root, "heli/heli.tscn")).toBe(scene);
+    expect(readJournal(root).entries).toEqual([]);
+
+    const wet = renameInProject(root, from, to, { write: true });
+    expect(wet.edits).toEqual(dry.edits);
+    expect(wet.skipped).toEqual(dry.skipped);
+    expect(read(root, "heli/heli.tscn")).toBe(scene.replace("fl\\u0069ght.gd", "../scripts/flight.gd"));
+    expect(read(root, "embedded.tscn")).toBe(embedded);
+    expect(read(root, "scripts/flight.gd")).toBe(script);
+    expect(readJournal(root).entries).toHaveLength(1);
+    undoJournal(root);
+    expect(read(root, "heli/heli.tscn")).toBe(scene);
+    expect(read(root, "heli/flight.gd")).toBe(script);
+    expect(existsSync(join(root, "scripts/flight.gd"))).toBe(false);
+  });
+
+  it("rewrites incoming and outgoing headers for a moved resource in the same plan", () => {
+    const entry = '[gd_scene format=3]\n[ext_resource id="b" path = "../old/B.tres"\n type="CurveTexture"]\n[node name="A" type="Node"]\nmetadata/chain = ExtResource("b")\n';
+    const middle = '[gd_resource type="CurveTexture" format=3]\n[ext_resource type="Curve"\n path = "curve.tres" id="c"]\n[resource]\ncurve = ExtResource("c")\n';
+    const curve = '[gd_resource type="Curve" format=3]\n[resource]\n';
+    const root = makeProject({ "project.godot": project, "scene/A.tscn": entry, "old/B.tres": middle, "old/curve.tres": curve, "new/curve.tres": curve });
+    const plan = renameInProject(root, "res://old/B.tres", "res://new/B.tres", { write: true });
+    expect(plan.skipped).toEqual([]);
+    expect(read(root, "scene/A.tscn")).toBe(entry.replace("../old/B.tres", "../new/B.tres"));
+    expect(read(root, "new/B.tres")).toBe(middle.replace('"curve.tres"', '"../old/curve.tres"'));
+    undoJournal(root);
+    expect(read(root, "scene/A.tscn")).toBe(entry);
+    expect(read(root, "old/B.tres")).toBe(middle);
+    expect(existsSync(join(root, "new/B.tres"))).toBe(false);
+  });
+
+  it("matches the written fallback independently of the UID and still rewrites saved properties", () => {
+    const uid = "uid://bkwqb2hpwt73c";
+    const otherUid = "uid://cvewfdg1x";
+    const comment = ' ; path="res://heli/flight.gd"';
+    const keep = '[ext_resource type="Script" uid="' + uid + '" path="fallback.gd" id="fallback"]' + comment;
+    const update = '[ext_resource type="Script" uid="' + otherUid + '" path="res://heli/flight.gd" id="flight"]' + comment;
+    const scene = [
+      '[gd_scene format=3]',
+      keep,
+      update,
+      '[node name="Heli" type="Node"]',
+      'metadata/path = "res://heli/flight.gd::sub_resource"',
+      '',
+    ].join("\n");
+    const root = makeProject({
+      "project.godot": project,
+      "heli/heli.tscn": scene,
+      "heli/flight.gd": "extends Node\n",
+      "heli/flight.gd.uid": uid + "\n",
+      "heli/fallback.gd": "extends Node\n",
+      "heli/fallback.gd.uid": otherUid + "\n",
+    });
+    const plan = renameInProject(root, "res://heli/flight.gd", "res://scripts/flight.gd", { write: true });
+    expect(plan.skipped).toEqual([]);
+    expect(read(root, "heli/heli.tscn")).toBe(scene
+      .replace(update, update.replace('path="res://heli/flight.gd"', 'path="res://scripts/flight.gd"'))
+      .replace('"res://heli/flight.gd::sub_resource"', '"res://scripts/flight.gd::sub_resource"'));
+    expect(read(root, "scripts/flight.gd.uid")).toBe(uid + "\n");
+  });
+
+  it("preserves a still-valid spelling, rebases a deep path and ignores a fallback above the project", () => {
+    const scene = (path: string) => '[gd_scene format=3]\n[ext_resource type="Script" path="' + path + '" id="1"]\n[node name="Heli" type="Node"]\nscript = ExtResource("1")\n';
+    const root = makeProject({
+      "project.godot": project,
+      "heli/heli.tscn": scene("./flight.gd"),
+      "heli/flight.gd": "extends Node\n",
+      "deep/nested/heli.tscn": scene("../../root.gd"),
+      "deep/nested/above.tscn": scene("../../../root.gd"),
+      "deep/nested/above-backslash.tscn": scene("..\\\\..\\\\..\\\\root.gd"),
+      "deep/nested/rooted-backslash.tscn": scene("\\\\root.gd"),
+      "deep/nested/drive-backslash.tscn": scene("C:\\\\root.gd"),
+      "root.gd": "extends Node\n",
+    });
+    renameInProject(root, "res://heli/heli.tscn", "res://heli/renamed.tscn", { write: true });
+    expect(read(root, "heli/renamed.tscn")).toBe(scene("./flight.gd"));
+    renameInProject(root, "res://deep/nested/heli.tscn", "res://heli.tscn", { write: true });
+    expect(read(root, "heli.tscn")).toBe(scene("root.gd"));
+    const incoming = renameInProject(root, "res://root.gd", "res://moved/root.gd");
+    expect(incoming.edits.map((e) => e.file)).toEqual(["res://heli.tscn"]);
+    expect(incoming.skipped).toEqual([]);
   });
 });
 

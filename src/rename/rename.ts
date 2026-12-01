@@ -1,9 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { GLOBAL_SCOPES, GodotApi } from "../api/api.js";
+import { parseResourceFile } from "../godot/resource-file.js";
+import { formatVariant } from "../godot/variant.js";
 import { JournalWriter } from "../journal/journal.js";
 import { codeMask } from "../migrate/migrate.js";
-import { fromResPath, isInside, withoutSubResource } from "../project/files.js";
+import { fromResPath, isInside, resolveExtResourcePath, withoutSubResource } from "../project/files.js";
 import { assertWritable } from "../project/protect.js";
 import { reviewProject } from "../review/review.js";
 import { KEYWORDS } from "../review/tokens.js";
@@ -347,6 +349,38 @@ function pathFor(holder: string, target: string, relative: boolean): string {
   return rel === "" ? posix.basename(target) : rel;
 }
 
+/** Moves the owner and the target of each written fallback independently. */
+function moveResourcePaths(text: string, owner: string, from: string, to: string, savedPaths: (text: string) => string): { text: string; handled: Set<number> } {
+  const destination = owner === from ? to : owner;
+  const handled = new Set<number>();
+  let out = "";
+  let at = 0;
+  for (const { attrs, extResourceHeader: header, line } of parseResourceFile(text, "resource")) {
+    if (!header) continue;
+    const { start, end, path } = header;
+    // Saved properties use the existing path substitution, outside external-resource headers and their comments.
+    out += savedPaths(text.slice(at, start));
+    at = end;
+
+    const written = attrs["path"];
+    if (!path || typeof written !== "string") {
+      if (typeof written !== "string") handled.add(line); // UID-only usage
+      out += text.slice(start, end);
+      continue;
+    }
+    handled.add(line);
+    const originalTarget = resolveExtResourcePath(owner, written);
+    const target = originalTarget === from ? to : originalTarget;
+    if (target === undefined || resolveExtResourcePath(destination, written) === target) {
+      out += text.slice(start, end);
+      continue;
+    }
+    const replacement = pathFor(destination, target, !written.startsWith("res://"));
+    out += text.slice(start, path.start) + formatVariant(replacement) + text.slice(path.end, end);
+  }
+  return { text: out + savedPaths(text.slice(at)), handled };
+}
+
 /** The `[global_group]` entry of a group in project.godot (Godot 4.3+), as a 1-based line, or undefined. */
 function globalGroupLine(lines: string[], name: string): number | undefined {
   let section = "";
@@ -544,6 +578,7 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
   const uids = isFile ? [...data.uids].filter(([, p]) => p === from).map(([u]) => u) : [];
 
   for (const [file, lines] of byLine) {
+    if (isFile && data.resources.has(file)) continue; // handled by the external-resource header pass below
     // A built-in script lives inside its scene; its lines are not lines of the .tscn, so leave it to a person.
     const f = file.includes("::") ? undefined : open(file);
     if (!f) {
@@ -565,9 +600,7 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
       let leftCode = false;
       if (isFile) {
         after = before.replace(resPath(), `$1${to}`);
-        // An ext_resource path written relative to the scene stays relative (#248).
-        if (isScene) after = after.replace(/(\[ext_resource\b[^\n]*?\bpath=")([^"]*)(")/, (m: string, a: string, p: string, b: string) => (p.includes("://") || p === "" ? m : `${a}${pathFor(file, to, true)}${b}`));
-        else if (/\.gd$/.test(file)) after = moveRelative(file, after);
+        if (/\.gd$/.test(file)) after = moveRelative(file, after);
       } else if (isScene) {
         for (const u of uses) {
           // A node of another scene that keeps its name (an addon's) is not renamed where this scene changes it.
@@ -625,26 +658,23 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
       }
     }
   } else {
-    // res:// paths saved as strings in scenes and resources (an @export_file value), not only in ext_resource lines.
+    // Rewrite each external-resource header once, along with res:// paths saved as properties.
+    const savedPaths = (text: string): string => text.replace(resPath(), (_match, quote: string) => quote + to);
     for (const [file] of data.resources) {
       if (!inScope(file)) continue;
       const f = open(file);
-      if (!f || !f.lines.some((l) => l.includes(from))) continue;
-      f.lines = f.lines.map((l) => (l.includes(from) ? l.replace(resPath(), `$1${to}`) : l));
+      const uses = byLine.get(file);
+      if (!f) {
+        if (uses) for (const lineUses of uses.values()) skipped.push(...lineUses);
+        continue;
+      }
+      const { text, handled } = moveResourcePaths(f.original.join("\n"), file, from, to, savedPaths);
+      f.lines = text.split("\n");
+      if (uses) for (const [line, lineUses] of uses) if (!handled.has(line)) skipped.push(...lineUses);
     }
     // A script that moves: its preload() and extends paths written relative to its folder must start from the new one.
     const script = data.sources.has(from) && /\.gd$/.test(from) ? open(from) : undefined;
     if (script) script.lines = script.lines.map((l, i) => (l === script.original[i] ? moveRelative(from, l) : l));
-    // A scene or resource that moves: the ext_resource paths it writes relative to its folder must start from the new one.
-    const moving = data.resources.get(from);
-    const f = moving ? open(from) : undefined;
-    if (moving && f) {
-      for (const ext of moving.extResources) {
-        if (!ext.pathAsWritten || !ext.path || ext.path === from) continue;
-        const i = ext.line - 1;
-        f.lines[i] = (f.lines[i] ?? "").replace(/(\bpath=")([^"]*)(")/, (m: string, a: string, p: string, b: string) => (p === ext.pathAsWritten ? `${a}${pathFor(to, ext.path!, true)}${b}` : m));
-      }
-    }
   }
 
   const edits: RenameEdit[] = [];
