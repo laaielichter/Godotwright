@@ -32,11 +32,11 @@
       "installs": 7
     },
     "api/unknown-member": {
-      "reported": 5,
-      "confirmed": 0,
+      "reported": 6,
+      "confirmed": 2,
       "contradicted": 2,
       "dismissed": 0,
-      "installs": 5
+      "installs": 6
     },
     "api/unknown-type": {
       "reported": 7,
@@ -167,7 +167,6 @@
   },
   "missedByReview": {
     "Parse Error: Could not parse global class \"<s>\" from \"<s>\".": 1,
-    "Parse Error: Expected end of statement after return statement, found \"<s>\" instead.": 1,
-    "Parse Error: Identifier \"<s>\" not declared in the current scope. Did you mean to use \"<s>\"?": 1
+    "Parse Error: Expected end of statement after return statement, found \"<s>\" instead.": 1
   }
 }
