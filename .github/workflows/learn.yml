@@ -2,7 +2,8 @@ name: Learn
 
 # Learns from public projects for free: the official demos for Godot 4 and,
 # for real migration mistakes, the same demos written for Godot 3.
-# The result is data/learned.json, which ships with every release.
+# The result is data/learned.json, which ships with every release. main takes changes only through a pull
+# request with green checks, so a change goes to the learn/data branch and a pull request from it.
 
 on:
   schedule:
@@ -11,6 +12,8 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
 
 concurrency: learn
 
@@ -79,11 +82,25 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - run: npm test
-      - name: Commit when something changed
+      - name: Open a pull request when something changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: learn/data
         run: |
           git config user.name laaielichter
           git config user.email 314876474+laaielichter@users.noreply.github.com
           git add data/learned.json
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git switch -c "$BRANCH"
           git commit -m "Update learned data from public projects"
-          git push origin HEAD:main
+          git push --force origin "$BRANCH"
+          # A push made with this token starts no workflows: start the required checks on the branch here.
+          gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run codeql.yml --ref "$BRANCH"
+          open=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH" --jq length)
+          if [ "$open" = 0 ]; then
+            gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="Update learned data from public projects" \
+              -f head="$BRANCH" -f base=main \
+              -f body="data/learned.json from this week's Learn run on the official Godot demos. Merge when the checks are green." \
+              || { echo "::error::Could not open the pull request; open one from $BRANCH by hand."; exit 1; }
+          fi
