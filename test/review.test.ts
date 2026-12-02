@@ -1586,6 +1586,81 @@ describe("runtime pitfalls from real projects", () => {
     ]);
   });
 
+  it("api/other-language-syntax: finds postfix steps in typed loops and guarded match arms", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "extends Node",
+        "var count := 0",
+        "func probe(a: bool) -> void:",
+        "\tfor i: int in range(1): count++",
+        "\tfor j: int in range(1): count++; self.count--",
+        "\tfor item: Array[int] in [[1]]: self.count--",
+        "\tfor k in range(1): count++",
+        "\twhile a: self.count--; break",
+        "\tmatch 1:",
+        "\t\t1 when a: count++",
+        "\t\t2, 3 when a: count++; self.count--",
+        "\t\t_:",
+        "\t\t\tvar typed: int = 2++count",
+        "\t\t\tif a: self.count--",
+        '\t@warning_ignore("unsafe_call_argument") match [1]:',
+        "\t\t[var item] when item > 0: count++",
+        "\t\t_: pass",
+        '\tmatch {"n": 1}:',
+        '\t\t{"n": var item}: self.count--',
+        "\t\t_: pass",
+        "\tif a: for i: int in range(1): self.count--",
+        '@warning_ignore("unused_parameter") func inline(a: bool) -> void: count++',
+        "static func increment(counter: Node) -> void: counter.count++",
+        "var tracked: int:",
+        "\tget: count++; return count",
+        "\tset(value): self.count--",
+        "var alternate: int:",
+        "\tget(): count--; return count",
+      ].join("\n"),
+    });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    expect(findings.map((f) => [f.line, f.message])).toEqual([
+      [4, "GDScript has no ++ operator. Write: count += 1"],
+      [5, "GDScript has no ++ operator. Write: count += 1"],
+      [6, "GDScript has no -- operator. Write: self.count -= 1"],
+      [7, "GDScript has no ++ operator. Write: count += 1"],
+      [8, "GDScript has no -- operator. Write: self.count -= 1"],
+      [10, "GDScript has no ++ operator. Write: count += 1"],
+      [11, "GDScript has no ++ operator. Write: count += 1"],
+      [14, "GDScript has no -- operator. Write: self.count -= 1"],
+      [16, "GDScript has no ++ operator. Write: count += 1"],
+      [19, "GDScript has no -- operator. Write: self.count -= 1"],
+      [21, "GDScript has no -- operator. Write: self.count -= 1"],
+      [22, "GDScript has no ++ operator. Write: count += 1"],
+      [23, "GDScript has no ++ operator. Write: counter.count += 1"],
+      [25, "GDScript has no ++ operator. Write: count += 1"],
+      [26, "GDScript has no -- operator. Write: self.count -= 1"],
+      [28, "GDScript has no -- operator. Write: count -= 1"],
+    ]);
+  });
+
+  it("api/other-language-syntax: separates ternary operands from assignment and comparison operators", () => {
+    const assignments = ["=", "+=", "-=", "*=", "**=", "/=", "%=", "<<=", ">>=", "&=", "|=", "^="];
+    const comparisons = ["<", ">", "<=", ">=", "==", "!="];
+    const lines = [
+      "extends Node",
+      "func probe(a: int, b: int) -> void:",
+      "\tvar value := a > b ? 1 : 0",
+      ...assignments.map((op) => "\tvalue " + op + " a > b ? 2 : 1"),
+      ...comparisons.map((op) => "\tvalue <<= a " + op + " b ? 2 : 1"),
+    ];
+    const root = makeProject({ "project.godot": PROJECT, "a.gd": lines.join("\n") });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    const prefix = 'GDScript has no "a ? b : c". Write: ';
+    expect(findings.map((f) => [f.line, f.message])).toEqual([
+      [3, prefix + "1 if a > b else 0"],
+      ...assignments.map((_, i) => [i + 4, prefix + "2 if a > b else 1"]),
+      ...comparisons.map((op, i) => [i + 4 + assignments.length, prefix + "2 if a " + op + " b else 1"]),
+    ]);
+  });
+
   it("quality/find-children-unowned: find_children() in a script that adds nodes", () => {
     const code = 'extends Node\n\n\nfunc _ready() -> void:\n\tadd_child(Node3D.new())\n\tprint(find_children("*", "Node3D"))\n';
     expect(run(code, "quality/find-children-unowned")).toEqual([6]);
