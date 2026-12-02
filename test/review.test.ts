@@ -1529,6 +1529,63 @@ describe("runtime pitfalls from real projects", () => {
     ]);
   });
 
+  it("api/other-language-syntax: finds the first postfix step in an inline suite", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "extends Node",
+        "var count := 0",
+        "func probe(a: bool, b: int) -> void:",
+        "\tif a: count++; self.count--",
+        '\telif {"ready": a}["ready"]: self.count--',
+        "\telse: count \\",
+        "\t\t++",
+        "\tvar typed: int = b++count",
+        '\tvar values := {"count++": b--count}',
+        '\tprint("if a: count++", typed, values)',
+        "\tif a: count += 1",
+        "\telse if b > 0: self.count--",
+        "\tmatch typed:",
+        "\t\t1: self.count++",
+        "func increment() -> void: count++",
+      ].join("\n"),
+    });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    expect(findings.map((f) => [f.line, f.message])).toEqual([
+      [4, "GDScript has no ++ operator. Write: count += 1"],
+      [5, "GDScript has no -- operator. Write: self.count -= 1"],
+      [7, "GDScript has no ++ operator. Write: count += 1"],
+      [12, 'GDScript has no "else if". Write: elif b > 0: self.count--'],
+      [14, "GDScript has no ++ operator. Write: self.count += 1"],
+      [15, "GDScript has no ++ operator. Write: count += 1"],
+    ]);
+  });
+
+  it("api/other-language-syntax: recognizes the return token and preserves ternary grouping", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "extends Node",
+        "func pick(a: bool) -> int:",
+        "\treturn(a) ? 1 : 0",
+        "func mixed(a: bool, b: bool) -> int:",
+        "\treturn a ? 1 if b else 2 : 3",
+        "func grouped(a: bool, b: bool) -> int:",
+        "\treturn a ? (1 if b else 2) : 3",
+        "func identifier(a: bool) -> void:",
+        "\treturn値(a) ? 1 : 0",
+        "func return値(a: bool) -> bool: return a",
+      ].join("\n"),
+    });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    expect(findings.map((f) => [f.line, f.message])).toEqual([
+      [3, 'GDScript has no "a ? b : c". Write: 1 if (a) else 0'],
+      [5, 'GDScript has no "a ? b : c". Write: a if condition else b'],
+      [7, 'GDScript has no "a ? b : c". Write: (1 if b else 2) if a else 3'],
+      [9, 'GDScript has no "a ? b : c". Write: 1 if return値(a) else 0'],
+    ]);
+  });
+
   it("quality/find-children-unowned: find_children() in a script that adds nodes", () => {
     const code = 'extends Node\n\n\nfunc _ready() -> void:\n\tadd_child(Node3D.new())\n\tprint(find_children("*", "Node3D"))\n';
     expect(run(code, "quality/find-children-unowned")).toEqual([6]);

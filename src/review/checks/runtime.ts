@@ -16,8 +16,10 @@ const KEYWORD_START = /^(?:if|elif|else|for|while|match|return|var|const|func|st
 const DEBUG_ONLY_MONITORS = ["OBJECT_ORPHAN_NODE_COUNT", "MEMORY_STATIC", "MEMORY_STATIC_MAX"];
 /** The start of a lambda, also a named one: `func(`, `func name(`. */
 const LAMBDA = /\bfunc\b(?:\s+[A-Za-z_]\w*)?\s*\(/;
+const FUNCTION_HEADER = new RegExp(String.raw`^(?:static\s+)?func\s+${IDENT}\s*\(`, "u");
 const POSTFIX_STEP = new RegExp(String.raw`^(${IDENT}(?:\s*\.\s*${IDENT})*)\s*(\+\+|--)$`, "u");
 const ELSE_IF = /^else\s+if(?!\p{XID_Continue})/u;
+const TERNARY_KEYWORD = /(?<!\p{XID_Continue})(?:if|else)(?!\p{XID_Continue})/u;
 
 /** The index of a top-level assignment in a statement (`=`, `:=`, `+=`, ...; not `==`, `!=`, `<=`, `>=`), or -1. */
 function assignmentAt(code: string): number {
@@ -37,9 +39,11 @@ function ternarySuggestion(code: string, text: string, question: number): string
   const assignment = assignmentAt(code);
   if (assignment > question || code.lastIndexOf("?") !== question) return generic;
   // A whole expression, optionally after an assignment or return. Leave nested and ambiguous cases generic.
-  const start = assignment >= 0 ? assignment + 1 : (/^return\s+/.exec(code)?.[0].length ?? 0);
+  const start = assignment >= 0 ? assignment + 1 : (/^return(?!\p{XID_Continue})\s*/u.exec(code)?.[0].length ?? 0);
   const top = topLevel(code.slice(start));
   if (top[question - start] !== "?" || !/^[^?:,;]+\?[^?:,;]+:[^?:,;]+$/.test(top)) return generic;
+  // Reordering an unparenthesized GDScript conditional can change how its branches group.
+  if (TERNARY_KEYWORD.test(top)) return generic;
   const colon = start + top.indexOf(":");
   const condition = text.slice(start, question).trim();
   const yes = text.slice(question + 1, colon).trim();
@@ -63,12 +67,6 @@ function checkOtherLanguageSyntax(lines: LogicalLine[], path: string): Finding[]
 
   for (const { line, start, end } of statementSpans(lines)) {
     const code = line.code.slice(start, end);
-    const postfix = POSTFIX_STEP.exec(code);
-    if (postfix) {
-      const target = line.text.slice(start, start + postfix[1]!.length);
-      const op = postfix[2]!;
-      report(line, start + code.length - op.length, `GDScript has no ${op} operator. Write: ${target} ${op[0]}= 1`);
-    }
     const elseIf = ELSE_IF.exec(code);
     if (elseIf) {
       const tail = line.text.slice(start + elseIf[0].length, end).trimStart();
@@ -78,6 +76,16 @@ function checkOtherLanguageSyntax(lines: LogicalLine[], path: string): Finding[]
     for (const question of code.matchAll(/\?/g)) {
       const replacement = ternarySuggestion(code, line.text.slice(start, end), question.index);
       report(line, start + question.index, `GDScript has no "a ? b : c". Write: ${replacement}`);
+    }
+    // A postfix step ends the statement and comes after any finding in its header.
+    if (!code.endsWith("++") && !code.endsWith("--")) continue;
+    const body = code.includes(":") ? afterHeader(code, true) : code;
+    const postfix = POSTFIX_STEP.exec(body);
+    if (postfix) {
+      const targetStart = end - body.length;
+      const target = line.text.slice(targetStart, targetStart + postfix[1]!.length);
+      const op = postfix[2]!;
+      report(line, end - op.length, `GDScript has no ${op} operator. Write: ${target} ${op[0]}= 1`);
     }
   }
   return out;
@@ -339,13 +347,15 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
 
 /**
  * The statement after a header on the same line: the body of a match branch (`"key": body`), of `if x: body` or of
- * `else: body`. A line without such a header comes back as it is; a header without a body comes back empty.
+ * `else: body`. Optionally also handles a function declaration. A line without such a header comes back as it is;
+ * a header without a body comes back empty.
  */
-function afterHeader(code: string): string {
+function afterHeader(code: string, includeFunction = false): string {
   const top = topLevel(code);
   for (let i = 0; i < top.length; i++) {
     if (top[i] !== ":" || top[i + 1] === "=") continue;
     const head = code.slice(0, i).trim();
+    if (includeFunction && FUNCTION_HEADER.test(head)) return code.slice(i + 1).trim();
     // A match pattern (a literal, a name, an enum value, `_`, several of them) or a block keyword ends at this colon.
     if (/^(?:if|elif|else|for|while|match)\b/.test(head) || /^(?:&?"[^"]*"|'[^']*'|-?[\d.]+|[A-Za-z_][\w.]*|_)(?:\s*,\s*(?:&?"[^"]*"|'[^']*'|-?[\d.]+|[A-Za-z_][\w.]*))*$/.test(head)) {
       return code.slice(i + 1).trim();
