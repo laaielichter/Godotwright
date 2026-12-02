@@ -1444,6 +1444,91 @@ describe("runtime pitfalls from real projects", () => {
     expect(run("extends Node\n\nvar n: int = 0\n\n\nfunc c(x: bool) -> void:\n\tn += 1 if x else 0\n", "quality/standalone-ternary")).toEqual([]);
   });
 
+  it("api/other-language-syntax: suggests GDScript for postfix steps, else if and C-style ternaries", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "extends Node",
+        "",
+        "var count := 0",
+        "",
+        "func _ready() -> void:",
+        "\tcount++",
+        "\tvar size := 10 if count > 1 else 5",
+        '\tvar label := count > 1 ? "many" : "one"',
+        "\tif count == 0:",
+        '\t\tprint("none")',
+        "\telse if count < 0:",
+        '\t\tprint("negative")',
+        "\telif count > 0:",
+        "\t\tcount--",
+        "\tvar 点数 := count",
+        "\t点数++",
+        "\tcount += 1",
+        "\tcount -= 1",
+        "\tvar a := 4",
+        "\tvar b := 1",
+        "\tvar x := a - -b",
+        "\tx = a--b",
+        "\tx = a++b",
+        '\tprint("a ? b; c++ -- else if", size, label, x)',
+        '\tprint(r"?? ++ -- else if")',
+        "\t# else if a ? b : c; count++",
+        "\telse if_value:",
+        "\telse if点数:",
+      ].join("\n"),
+    });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    expect(findings.map((f) => [f.file, f.line, f.severity, f.message])).toEqual([
+      ["res://a.gd", 6, "error", "GDScript has no ++ operator. Write: count += 1"],
+      ["res://a.gd", 8, "error", 'GDScript has no "a ? b : c". Write: "many" if count > 1 else "one"'],
+      ["res://a.gd", 11, "error", 'GDScript has no "else if". Write: elif count < 0:'],
+      ["res://a.gd", 14, "error", "GDScript has no -- operator. Write: count -= 1"],
+      ["res://a.gd", 16, "error", "GDScript has no ++ operator. Write: 点数 += 1"],
+    ]);
+  });
+
+  it("api/other-language-syntax: reports the first match on each physical line of a continued statement", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "extends Node",
+        "func probe(a: int, b: int, c: int, d: int) -> void:",
+        "\tvar earlier := [a ? b : c,",
+        "\t\td]",
+        "\tvar later := [",
+        "\t\ta ? b : c,",
+        "\t\td];  self.hp-- ; count++",
+        '\tvar quoted := """',
+        "\t\tinside ?? ++ else if",
+        '\t\t"""? 1 : 0; count++',
+        "\tvar continued := a + \\",
+        "\t\t-b",
+        "\tvar adjacent := a--\\",
+        "\t\tb",
+        "\tcount \\",
+        "\t\t++",
+        "\telse \\",
+        "\t\tif (a):",
+        "\t\t\tpass",
+        "\tvar both := [a ? b : c,",
+        "\t\tb ? c : d, a ? b : d]",
+      ].join("\n"),
+    });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    const ternary = 'GDScript has no "a ? b : c". Write: a if condition else b';
+    expect(findings.map((f) => [f.line, f.message])).toEqual([
+      [3, ternary],
+      [6, ternary],
+      [7, "GDScript has no -- operator. Write: self.hp -= 1"],
+      [10, expect.stringContaining('GDScript has no "a ? b : c"')],
+      [16, "GDScript has no ++ operator. Write: count += 1"],
+      [17, 'GDScript has no "else if". Write: elif (a):'],
+      [20, ternary],
+      [21, ternary],
+    ]);
+  });
+
   it("quality/find-children-unowned: find_children() in a script that adds nodes", () => {
     const code = 'extends Node\n\n\nfunc _ready() -> void:\n\tadd_child(Node3D.new())\n\tprint(find_children("*", "Node3D"))\n';
     expect(run(code, "quality/find-children-unowned")).toEqual([6]);

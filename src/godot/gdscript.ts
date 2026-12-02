@@ -15,6 +15,8 @@ export interface LogicalLine {
   line: number;
   /** 1-based last physical line. */
   endLine: number;
+  /** Offsets in the trimmed code where scanning resumes on later physical lines. */
+  lineStarts?: { offset: number; line: number }[];
   /** Indentation width of the first physical line (tab = 4). */
   indent: number;
 }
@@ -109,7 +111,7 @@ export interface ScriptOutline extends ClassOutline {
 }
 
 /** A GDScript identifier: a Unicode XID start or `_`, then XID continue characters. */
-const IDENT = String.raw`[\p{XID_Start}_]\p{XID_Continue}*`;
+export const IDENT = String.raw`[\p{XID_Start}_]\p{XID_Continue}*`;
 
 /** Builds a regex with the `u` flag (needed for `\p{...}`). Values are inserted as written. */
 function re(strings: TemplateStringsArray, ...values: string[]): RegExp {
@@ -128,14 +130,26 @@ export function logicalLines(source: string): LogicalLine[] {
   let indent = 0;
   let atLineStart = true;
   let i = 0;
+  let lineStarts: LogicalLine["lineStarts"];
+
+  const recordLineStart = () => {
+    (lineStarts ??= []).push({ offset: code.length, line });
+  };
 
   const flush = (endLine: number) => {
     const trimmed = text.trim();
     if (trimmed !== "") {
-      out.push({ text: trimmed, code: code.trim(), line: start, endLine, indent });
+      const trimmedCode = code.trim();
+      const logical: LogicalLine = { text: trimmed, code: trimmedCode, line: start, endLine, indent };
+      if (lineStarts) {
+        const leading = code.length - code.trimStart().length;
+        logical.lineStarts = lineStarts.map(({ offset, line }) => ({ offset: offset - leading, line }));
+      }
+      out.push(logical);
     }
     text = "";
     code = "";
+    lineStarts = undefined;
   };
 
   while (i < src.length) {
@@ -152,6 +166,7 @@ export function logicalLines(source: string): LogicalLine[] {
         indent = width;
         start = line;
       } else {
+        recordLineStart();
         text += " ";
         code += " ";
       }
@@ -179,12 +194,14 @@ export function logicalLines(source: string): LogicalLine[] {
       if (j >= src.length && firstBreak >= 0) j = firstBreak;
       const end = Math.min(j + quote.length, src.length);
       const literal = src.slice(i, end);
-      line += (literal.match(/\n/g) ?? []).length;
+      const breaks = (literal.match(/\n/g) ?? []).length;
+      line += breaks;
       const shown = literal.replace(/\n/g, "\\n");
       text += shown;
       const closed = src.startsWith(quote, j);
       const inner = shown.length - quote.length - (closed ? quote.length : 0);
       code += quote + " ".repeat(Math.max(0, inner)) + (closed ? quote : "");
+      if (breaks > 0) recordLineStart();
       i = end;
       continue;
     }

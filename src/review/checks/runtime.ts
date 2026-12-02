@@ -1,7 +1,7 @@
-import type { FunctionInfo, LogicalLine } from "../../godot/gdscript.js";
+import { IDENT, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
-import { splitStatements } from "./api.js";
+import { splitStatements, statementSpans } from "./api.js";
 import { bodyOf } from "./performance.js";
 import { opensMultilineLambda, withoutInlineLambdaBodies } from "./pitfalls.js";
 
@@ -16,6 +16,8 @@ const KEYWORD_START = /^(?:if|elif|else|for|while|match|return|var|const|func|st
 const DEBUG_ONLY_MONITORS = ["OBJECT_ORPHAN_NODE_COUNT", "MEMORY_STATIC", "MEMORY_STATIC_MAX"];
 /** The start of a lambda, also a named one: `func(`, `func name(`. */
 const LAMBDA = /\bfunc\b(?:\s+[A-Za-z_]\w*)?\s*\(/;
+const POSTFIX_STEP = new RegExp(String.raw`^(${IDENT}(?:\s*\.\s*${IDENT})*)\s*(\+\+|--)$`, "u");
+const ELSE_IF = /^else\s+if(?!\p{XID_Continue})/u;
 
 /** The index of a top-level assignment in a statement (`=`, `:=`, `+=`, ...; not `==`, `!=`, `<=`, `>=`), or -1. */
 function assignmentAt(code: string): number {
@@ -28,6 +30,57 @@ function assignmentAt(code: string): number {
     else if (c === "=" && depth === 0 && code[i + 1] !== "=" && !"=!<>".includes(code[i - 1] ?? "")) return i;
   }
   return -1;
+}
+
+function ternarySuggestion(code: string, text: string, question: number): string {
+  const generic = "a if condition else b";
+  const assignment = assignmentAt(code);
+  if (assignment > question || code.lastIndexOf("?") !== question) return generic;
+  // A whole expression, optionally after an assignment or return. Leave nested and ambiguous cases generic.
+  const start = assignment >= 0 ? assignment + 1 : (/^return\s+/.exec(code)?.[0].length ?? 0);
+  const top = topLevel(code.slice(start));
+  if (top[question - start] !== "?" || !/^[^?:,;]+\?[^?:,;]+:[^?:,;]+$/.test(top)) return generic;
+  const colon = start + top.indexOf(":");
+  const condition = text.slice(start, question).trim();
+  const yes = text.slice(question + 1, colon).trim();
+  const no = text.slice(colon + 1).trim();
+  return condition && yes && no ? `${yes} if ${condition} else ${no}` : generic;
+}
+
+function checkOtherLanguageSyntax(lines: LogicalLine[], path: string): Finding[] {
+  const out: Finding[] = [];
+  const reported = new Set<number>();
+  const report = (logical: LogicalLine, offset: number, message: string) => {
+    let line = logical.line;
+    for (const start of logical.lineStarts ?? []) {
+      if (start.offset > offset) break;
+      line = start.line;
+    }
+    if (reported.has(line)) return;
+    reported.add(line);
+    out.push(finding("api/other-language-syntax", path, line, message));
+  };
+
+  for (const { line, start, end } of statementSpans(lines)) {
+    const code = line.code.slice(start, end);
+    const postfix = POSTFIX_STEP.exec(code);
+    if (postfix) {
+      const target = line.text.slice(start, start + postfix[1]!.length);
+      const op = postfix[2]!;
+      report(line, start + code.length - op.length, `GDScript has no ${op} operator. Write: ${target} ${op[0]}= 1`);
+    }
+    const elseIf = ELSE_IF.exec(code);
+    if (elseIf) {
+      const tail = line.text.slice(start + elseIf[0].length, end).trimStart();
+      const replacement = !tail || tail.startsWith(":") ? "elif condition:" : `elif ${tail}`;
+      report(line, start, `GDScript has no "else if". Write: ${replacement}`);
+    }
+    for (const question of code.matchAll(/\?/g)) {
+      const replacement = ternarySuggestion(code, line.text.slice(start, end), question.index);
+      report(line, start + question.index, `GDScript has no "a ? b : c". Write: ${replacement}`);
+    }
+  }
+  return out;
 }
 
 /**
@@ -69,8 +122,8 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
   const script = pm.data.scripts.get(path);
   const source = pm.data.sources.get(path) ?? "";
   if (!script) return [];
-  const out: Finding[] = [];
   const lines = script.logicalLines;
+  const out = checkOtherLanguageSyntax(lines, path);
   const functions = functionsOf(pm, path);
 
   // A coroutine whose result is used without await: Godot stops with an error when it loads the script.
@@ -306,7 +359,8 @@ function afterHeader(code: string): string {
 function topLevel(code: string): string {
   let depth = 0;
   let out = "";
-  for (const c of code) {
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]!;
     if ("([{".includes(c)) depth++;
     out += depth > 0 ? " " : c;
     if (")]}".includes(c)) depth = Math.max(0, depth - 1);
