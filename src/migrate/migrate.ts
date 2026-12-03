@@ -367,6 +367,14 @@ function apiNames(api: GodotApi): ApiNames {
   return names;
 }
 
+/** True when `before` ends where a node path continues: `$A/` or `$A/B/` (a path), or a lone `%` (a unique node name). */
+function inNodePath(before: string): boolean {
+  if (before.endsWith("/")) return /(?:^|[^\w)\]"'])[$%][\w.%]*(?:\/[\w.%]*)*\/$/.test(before);
+  if (!before.endsWith("%")) return false;
+  const operand = before.slice(0, -1).trimEnd();
+  return !/(?:[\w)\]}"']$)/.test(operand) || /(?<![\w.$])(?:return|if|elif|while|and|or|not|in|await|else)$/.test(operand);
+}
+
 const COLOUR_CONSTANTS = new WeakMap<GodotApi, Map<string, string>>();
 /**
  * The named colours of Godot 3 by their Godot 4 constant, read from the bundled class reference (`Color` constants):
@@ -736,9 +744,10 @@ class Migrator {
       return this.projectsOwn(name, receiverAt(m.input, m.index, mask), this.defined, this.methods, this.ctx?.funcs, `${name}() is ${to}() in Godot 4`) ? undefined : to;
     });
     // Named colours: Godot 3 wrote them in lower case (Color.darkred), Godot 4 as constants (Color.DARK_RED). `Color.`
-    // always names the class, so no receiver check is needed.
-    line = this.sub(line, /(?<![\w.$/%])(?<!\.[ \t]*)Color[ \t]*\.[ \t]*([a-z]\w*)\b(?!\s*\()/g, "rename", (m) => {
-      if (this.classNames.has("Color")) return undefined;
+    // always names the class, so no receiver check is needed. After `/` or `%` it is still a node path ($A/Color,
+    // %Color) unless the character is a binary operator ("%s" % Color.red, c / Color.white).
+    line = this.sub(line, /(?<![\w.$])(?<!\.[ \t]*)Color[ \t]*\.[ \t]*([a-z]\w*)\b(?!\s*\()/g, "rename", (m) => {
+      if (this.classNames.has("Color") || inNodePath(m.input.slice(0, m.index))) return undefined;
       const to = colourConstants(api).get(m[1] as string);
       return to && api.member("Color", m[1] as string).length === 0 ? `Color.${to}` : undefined;
     });

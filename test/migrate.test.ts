@@ -232,6 +232,13 @@ describe("migrate a script", () => {
     }
     // A project class named Color is not the engine's.
     expect(code("class_name Color\nvar a = Color.red")).toBe("class_name Color\nvar a = Color.red");
+    // After a binary operator it is the class; after a node-path prefix it is a node name.
+    expect(code('var s = "%s"%Color.red')).toBe('var s = "%s"%Color.RED');
+    expect(code("var tint = Color(0.5, 0.5, 0.5)/Color.white")).toBe("var tint = Color(0.5, 0.5, 0.5)/Color.WHITE");
+    expect(code("var a = x/Color.red\nvar b = x % Color.red")).toBe("var a = x/Color.RED\nvar b = x % Color.RED");
+    for (const same of ["var a = $Panel/Color.red", "var b = $A/B/Color.red", "var c = %Color.red", "var d = ($Hud/Color.red)", "var e = (%Color.red)"]) {
+      expect(code(same)).toBe(same);
+    }
   });
 
   it("rewrites Godot 3 network keywords to @rpc annotations (#115)", () => {
