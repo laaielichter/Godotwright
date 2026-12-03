@@ -213,6 +213,10 @@ describe("migrate a script", () => {
     const root = makeProject({ "project.godot": PROJECT, "c.gd": migrated.code });
     expect(reviewProject(root).findings.filter((f) => f.rule === "api/unknown-member")).toEqual([]);
 
+    // GDScript skips the whitespace around the dot.
+    expect(code("var a = Color . red\nvar b = Color. darkred")).toBe("var a = Color.RED\nvar b = Color.DARK_RED");
+    expect(code("var a = other . Color.red")).toBe("var a = other . Color.red");
+
     // What a colour name is followed by does not matter; a call, a string, a comment and the Godot 4 names stay.
     expect(code("var a = Color.red.darkened(0.2)\ndraw_rect(r, Color.red)")).toBe("var a = Color.RED.darkened(0.2)\ndraw_rect(r, Color.RED)");
     for (const same of [

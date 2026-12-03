@@ -737,7 +737,7 @@ class Migrator {
     });
     // Named colours: Godot 3 wrote them in lower case (Color.darkred), Godot 4 as constants (Color.DARK_RED). `Color.`
     // always names the class, so no receiver check is needed.
-    line = this.sub(line, /(?<![\w.$/%])Color\.([a-z]\w*)\b(?!\s*\()/g, "rename", (m) => {
+    line = this.sub(line, /(?<![\w.$/%])(?<!\.[ \t]*)Color[ \t]*\.[ \t]*([a-z]\w*)\b(?!\s*\()/g, "rename", (m) => {
       if (this.classNames.has("Color")) return undefined;
       const to = colourConstants(api).get(m[1] as string);
       return to && api.member("Color", m[1] as string).length === 0 ? `Color.${to}` : undefined;
