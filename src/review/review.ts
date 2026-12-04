@@ -22,6 +22,11 @@ import { ProjectModel } from "./model.js";
 import { CATEGORIES, CATEGORY_WEIGHTS, type Category, type Finding, type Severity } from "./rules.js";
 import { applyControls, readReviewConfig, type Ignored } from "./control.js";
 import { withoutSubResource } from "../project/files.js";
+import { checkInputMap } from "./checks/inputmap.js";
+import { checkAudioBuses } from "./checks/audiobus.js";
+import { checkAnimationTracks } from "./checks/animtracks.js";
+import { checkAddons } from "./checks/addons.js";
+import { checkRpc } from "./checks/rpc.js";
 
 export interface ReviewOptions {
   /** Also review scripts under res://addons/ (third-party code). Default false. */
@@ -164,6 +169,11 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   findings.push(...checkOrphanOverrides(pm, { overrides: options.overrides, base: options.base }).filter(project));
   findings.push(...checkUnsetExports(pm).filter(project));
   findings.push(...checkVersionChanges(pm, range).filter(project));
+  findings.push(...checkInputMap(pm, { overrides: options.overrides }).filter(project));
+  findings.push(...checkAudioBuses(pm).filter(project));
+  findings.push(...checkAnimationTracks(pm).filter(project));
+  findings.push(...checkAddons(pm, { overrides: options.overrides }).filter(project));
+  findings.push(...checkRpc(pm).filter(project));
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));
