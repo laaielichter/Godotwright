@@ -239,6 +239,18 @@ describe("migrate a script", () => {
     for (const same of ["var a = $Panel/Color.red", "var b = $A/B/Color.red", "var c = %Color.red", "var d = ($Hud/Color.red)", "var e = (%Color.red)"]) {
       expect(code(same)).toBe(same);
     }
+    // `match %Color.red:` starts an expression with a unique node name, like `return %Color.red`.
+    for (const same of ["match %Color.red:", "\tmatch %Color.red:"]) {
+      expect(code(same)).toBe(same);
+    }
+    // A node path can hold any Unicode letter; after a Unicode operand the `%` is still the modulo operator.
+    expect(code("var a = $Café/Color.red\nvar b = $Ünï/B/Color.red")).toBe("var a = $Café/Color.red\nvar b = $Ünï/B/Color.red");
+    expect(code("var a = café % Color.red")).toBe("var a = café % Color.RED");
+    // A line that goes on from the one before keeps what that line ended with: a member access or a node path.
+    expect(code("var a = foo(other.\n\tColor.red)")).toBe("var a = foo(other.\n\tColor.red)");
+    expect(code("var a = foo(other .\n\tColor.red)")).toBe("var a = foo(other .\n\tColor.red)");
+    expect(code("var a = foo($Hud/\n\tColor.red)")).toBe("var a = foo($Hud/\n\tColor.red)");
+    expect(code("var a = foo(1,\n\tColor.red)")).toBe("var a = foo(1,\n\tColor.RED)");
   });
 
   it("rewrites Godot 3 network keywords to @rpc annotations (#115)", () => {

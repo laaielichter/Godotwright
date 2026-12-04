@@ -369,10 +369,11 @@ function apiNames(api: GodotApi): ApiNames {
 
 /** True when `before` ends where a node path continues: `$A/` or `$A/B/` (a path), or a lone `%` (a unique node name). */
 function inNodePath(before: string): boolean {
-  if (before.endsWith("/")) return /(?:^|[^\w)\]"'])[$%][\w.%]*(?:\/[\w.%]*)*\/$/.test(before);
+  // Identifiers can hold any Unicode letter or digit ($Café/Color.red), which `\w` does not match.
+  if (before.endsWith("/")) return /(?:^|[^\p{L}\p{N}_)\]"'])[$%][\p{L}\p{N}_.%]*(?:\/[\p{L}\p{N}_.%]*)*\/$/u.test(before);
   if (!before.endsWith("%")) return false;
   const operand = before.slice(0, -1).trimEnd();
-  return !/(?:[\w)\]}"']$)/.test(operand) || /(?<![\w.$])(?:return|if|elif|while|and|or|not|in|await|else)$/.test(operand);
+  return !/(?:[\p{L}\p{N}_)\]}"']$)/u.test(operand) || /(?<![\p{L}\p{N}_.$])(?:return|if|elif|while|and|or|not|in|await|else|match)$/u.test(operand);
 }
 
 const COLOUR_CONSTANTS = new WeakMap<GodotApi, Map<string, string>>();
@@ -747,7 +748,11 @@ class Migrator {
     // always names the class, so no receiver check is needed. After `/` or `%` it is still a node path ($A/Color,
     // %Color) unless the character is a binary operator ("%s" % Color.red, c / Color.white).
     line = this.sub(line, /(?<![\w.$])(?<!\.[ \t]*)Color[ \t]*\.[ \t]*([a-z]\w*)\b(?!\s*\()/g, "rename", (m) => {
-      if (this.classNames.has("Color") || inNodePath(m.input.slice(0, m.index))) return undefined;
+      // At the start of a line that goes on from the one before, what comes before is the end of that line:
+      // `other.` + `Color.red` is a member of `other`, `$A/` + `Color.red` a node path.
+      const head = m.input.slice(0, m.index);
+      const prefix = this.continuation && head.trim() === "" ? this.before : head;
+      if (this.classNames.has("Color") || prefix.endsWith(".") || inNodePath(prefix)) return undefined;
       const to = colourConstants(api).get(m[1] as string);
       return to && api.member("Color", m[1] as string).length === 0 ? `Color.${to}` : undefined;
     });
