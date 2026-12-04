@@ -178,6 +178,23 @@ const list: Rule[] = [
   { id: "quality/class-member-order", category: "quality", severity: "info", title: "Members out of the style guide's order", fix: "Order the script as the GDScript style guide does: signals, enums, constants, @export, public, private and @onready variables, then engine callbacks, public methods, private methods." },
   { id: "quality/comparison-with-boolean", category: "quality", severity: "info", title: "bool compared with true or false", fix: "Use the value itself: `if x:` for `x == true`, `if not x:` for `x == false`." },
   { id: "quality/expression-not-assigned", category: "quality", severity: "warning", title: "Expression whose value is thrown away", fix: "Assign the result, use it in a condition, or remove the line (write `=` when an assignment was meant)." },
+  // Project audits from the files alone: Input Map, audio buses, animation tracks, addons and GDExtension, multiplayer.
+  { id: "structure/unused-input-action", category: "structure", severity: "info", title: "Input action not used", fix: "Remove the action from Project Settings > Input Map, or read it in code." },
+  { id: "structure/duplicate-input-binding", category: "structure", severity: "info", title: "One input bound to two actions", fix: "Give one of the actions another key, button or axis, unless they are never read in the same state." },
+  { id: "structure/input-no-gamepad", category: "structure", severity: "info", title: "Action without a joypad binding", fix: "Add a joypad button or axis to the action in Project Settings > Input Map." },
+  { id: "structure/input-action-no-events", category: "structure", severity: "warning", title: "Input action without events", fix: "Bind a key, button or axis to the action, or remove it." },
+  { id: "structure/unknown-audio-bus", category: "structure", severity: "warning", title: "Audio bus not in the bus layout", fix: "Use the name of a bus in the bus layout (Audio panel), or add the bus there." },
+  { id: "structure/unused-audio-bus", category: "structure", severity: "info", title: "Audio bus not used", fix: "Set the bus on the players that belong on it, or remove it from the bus layout." },
+  { id: "structure/animation-missing-node", category: "structure", severity: "warning", title: "Animation track on a missing node", fix: "Fix the track path (relative to the AnimationPlayer's root_node), or remove the track." },
+  { id: "structure/animation-unknown-property", category: "structure", severity: "warning", title: "Animation track on a misspelled property", fix: "Use the property the node has (the message names the nearest), or remove the track." },
+  { id: "structure/plugin-missing", category: "structure", severity: "error", title: "Enabled plugin is missing", fix: "Install the addon under res://addons/, or remove it from editor_plugins/enabled (Project Settings > Plugins)." },
+  { id: "structure/plugin-cfg-invalid", category: "structure", severity: "warning", title: "Invalid plugin.cfg", fix: "Give plugin.cfg a [plugin] section with name, description, author, version and script, with the script next to it." },
+  { id: "structure/plugin-not-enabled", category: "structure", severity: "info", title: "Plugin installed but not enabled", fix: "Enable the plugin in Project Settings > Plugins, or remove the addon." },
+  { id: "structure/gdextension-library-missing", category: "structure", severity: "warning", title: "GDExtension library missing", fix: "Build or download the library to the path the .gdextension file names, or fix the path." },
+  { id: "structure/gdextension-compat", category: "structure", severity: "error", title: "GDExtension needs a newer Godot", fix: "Use a build of the extension for the project's Godot version, or upgrade the project." },
+  { id: "api/rpc-without-annotation", category: "api", severity: "error", title: "RPC to a function without @rpc", fix: "Put @rpc above the function that is called over the network." },
+  { id: "api/rpc-any-peer-unchecked", category: "api", severity: "info", title: "any_peer RPC that does not check the caller", fix: "Check multiplayer.get_remote_sender_id() or multiplayer.is_server() before acting on the call." },
+  { id: "structure/synchronizer-missing-property", category: "structure", severity: "warning", title: "MultiplayerSynchronizer property on a missing node", fix: "Fix the property path in the replication config (relative to the synchronizer's root_path), or remove it." },
 ];
 
 export const RULES: Record<string, Rule> = Object.fromEntries(list.map((r) => [r.id, r]));

@@ -30,6 +30,11 @@ import { ADVISORY_RULES } from "./advisory.js";
 import { checkDeadCode } from "./checks/deadcode.js";
 import { checkCognitiveComplexity, checkDuplicateCode } from "./checks/metrics.js";
 import { checkScriptStyle } from "./checks/style.js";
+import { checkInputMap } from "./checks/inputmap.js";
+import { checkAudioBuses } from "./checks/audiobus.js";
+import { checkAnimationTracks } from "./checks/animtracks.js";
+import { checkAddons } from "./checks/addons.js";
+import { checkRpc } from "./checks/rpc.js";
 
 export interface ReviewOptions {
   /** Also review scripts under res://addons/ (third-party code). Default false. */
@@ -183,6 +188,11 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   findings.push(...checkUi(pm).filter(project));
   findings.push(...checkExportTargets(pm).filter(project));
   findings.push(...checkDuplicateCode(pm, (file) => inScope(file) && focused(file)));
+  findings.push(...checkInputMap(pm, { overrides: options.overrides }).filter(project));
+  findings.push(...checkAudioBuses(pm).filter(project));
+  findings.push(...checkAnimationTracks(pm).filter(project));
+  findings.push(...checkAddons(pm, { overrides: options.overrides }).filter(project));
+  findings.push(...checkRpc(pm).filter(project));
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));
