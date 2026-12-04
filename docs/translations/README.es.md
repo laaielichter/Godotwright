@@ -1,7 +1,7 @@
 # Traducción del README de Godotwright
 
 Esta es una traducción al español de la parte inicial del [README.md](../../README.md) en inglés, para la versión de
-Godotwright **0.11.0**. El README en inglés sigue siendo la fuente de verdad.
+Godotwright **0.12.0**. El README en inglés sigue siendo la fuente de verdad.
 
 Los agentes de código aprendieron Godot con años de tutoriales de Godot 3. Escriben `yield`, `export var` y
 `KinematicBody2D`, inventan métodos y conectan señales a nodos que no están en la escena. Godotwright es el control entre
@@ -21,6 +21,7 @@ junto a un servidor MCP que maneja el editor.
 | renombra una señal o mueve un archivo | rompe las conexiones de la escena y los archivos `.uid` | `rename` cambia código, escenas, conexiones y archivos `.uid` juntos, primero sin aplicar los cambios |
 | movió un script con `git mv` o un IDE | deja atrás el `.uid`; Godot le da un uid nuevo al archivo y las referencias por el antiguo no cargan | `uid sync` mueve el `.uid` al archivo que se movió y corrige las rutas; `uid check` hace fallar la CI o un hook de pre-commit |
 | dice "funciona" | sin ejecutar nada | `check`, `test` y `play` lo ejecutan sin interfaz e informan `file:line` |
+| prueba la función que acaba de escribir | programa el camino que tenía en mente, así que la prueba y el código coinciden y los dos están mal | `explore` deja que un mono con semilla pulse las entradas y haga clic en los botones, y devuelve cada error, cierre inesperado, cuelgue o afirmación rota con la entrada más pequeña que lo provoca |
 | oye "falla cuando pulso F5" | ve un registro vacío, dice que no hay errores y cambia las líneas equivocadas | `logs` lee el archivo de registro del propio juego: cada error con `file:line`, su cadena de llamadas y las lecciones que lo explican |
 | escribe un shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` en un shader 2D | revisado contra las tablas de shaders de Godot 4.7 y compilado sin interfaz; `fix` renombra los nombres de Godot 3 |
 | fusiona dos ramas que cambiaron la misma escena | un conflicto, o una fusión limpia de un archivo que Godot no puede cargar | un merge driver de git fusiona los nodos por ruta y las propiedades una a una, con los ids de recursos renumerados |
@@ -32,10 +33,36 @@ junto a un servidor MCP que maneja el editor.
 | necesita un modelo 3D | necesita Blender | `model build` crea un `.glb` limpio a partir de uno de los 65 tipos y luego lo analiza |
 | abre un pull request | nadie revisa la parte de Godot | una GitHub Action publica un recibo: review, check y tests |
 
-## Novedades de la 0.11.0
+## Novedades de la 0.12.0
 
-La lista completa está en el [registro de cambios](../../CHANGELOG.md) (en inglés). Todo esto funciona desde los
-archivos, sin Godot:
+La lista completa está en el [registro de cambios](../../CHANGELOG.md) (en inglés) y la guía en
+[docs/explore.md](../explore.md) (en inglés).
+
+- **Un mono juega a tu juego y te devuelve la entrada más pequeña que lo rompe.** Una partida de prueba programada
+  comprueba el camino que alguien escribió. `godotwright explore` (`godot_explore`, la herramienta número 57) juega en
+  Godot sin interfaz con entradas aleatorias y una semilla: las acciones del Input Map que leen tus scripts y clics
+  reales en los botones visibles en pantalla, también a través de cambios de escena. Cada error de script, cierre
+  inesperado, cuelgue o afirmación rota que pasas con `--always` (`"Player.health >= 0"`, comprobada en cada frame en
+  que exista el nodo) aparece una sola vez, con su frame y su escena. Después, la depuración delta (delta debugging)
+  sobre los pasos grabados deja la línea de tiempo más corta que todavía lo provoca. Las mismas semillas dan las
+  mismas partidas.
+- **Repros que se quedan como pruebas.** `--save` guarda cada fallo en `.godotwright/explore/`; `explore --replay`
+  los vuelve a jugar y sale con 1 mientras alguno siga fallando, así que también sirve como paso de CI. `--plan`
+  muestra, sin Godot, qué pulsaría y por qué, y qué afirmaciones nombran un miembro que el nodo no tiene.
+- **Tus partidas guardadas no se tocan.** Cada ejecución del juego recibe un `user://` nuevo y vacío en la carpeta
+  temporal, así que un botón que pulse el mono no puede borrar ni cambiar las partidas ni los ajustes reales.
+- **Un paso `click` en las líneas de tiempo** de `play`, `scenario` y `explore`: `9 click /root/Menu/Start` pulsa el
+  botón izquierdo del ratón en el centro de un Control. Un destino con espacio, `;` o `"` va entre comillas dobles
+  (`5 press "move left"`).
+- **Siete prompts MCP.** El nuevo `playtest` guía al agente: planificar, explorar, arreglar el primer hallazgo, volver a
+  jugarlo y guardar el repro.
+- **Lo que todavía no hace.** Se ha probado con Godot 4.7.2 en Linux, no en Windows ni macOS. No escribe texto, no
+  arrastra, no mueve deslizadores ni apunta con el ratón, y no hace clic en lo que no es un botón. Una partida limpia
+  no demuestra que no haya fallos.
+
+## En la 0.11.0
+
+Todo esto funciona desde los archivos, sin Godot:
 
 - **Código muerto.** Una `_función` que nadie llama, un parámetro o una variable que nunca se lee y las sentencias
   después de un `return` (`quality/unused-private-function`, `quality/unused-parameter`,
@@ -55,7 +82,7 @@ archivos, sin Godot:
   puntos.
 - **Documentación de la API desde tus comentarios `##`.** `godotwright docs` (`godot_docs`) muestra una tabla con la
   cobertura de documentación, una clase completa (`--class`) o solo lo que falta (`--undocumented`). Con esta
-  herramienta el servidor MCP tiene 56; con `godot_explore` (en `main`, aún sin publicar) son 57.
+  herramienta el servidor MCP llegó a 56.
 - **Todas las reglas en una página.** La [referencia de reglas](../rules.md) (en inglés) lista las 160 reglas de la
   revisión por categoría, con su severidad por defecto y cómo corregir cada una. Gracias a @FLYING-SNUFALUF.
 - **Seis prompts MCP** (`review-and-fix`, `safe-rename`, `port-godot3` y otros), que la mayoría de los clientes

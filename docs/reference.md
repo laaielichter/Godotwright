@@ -1685,11 +1685,12 @@ godotwright explore --replay                          # play the kept repros aga
 godotwright explore --replay --input "13 click /root/Menu/Start; 67 tap dash; 121 tap dash" --frames 123 --seed 1
 ```
 
-`explore` (MCP: `godot_explore`) lets a seeded monkey play the game headless, to find what a scripted `play` run or
-scenario did not think of. At random moments it presses the input actions the scripts read (also those a scene names
-or the code builds, and keys read directly) and clicks the buttons that are on screen, through scene changes. It
-watches for script errors, crashes, hangs and the `always` claims, and reports each different failure once (here
-`explore --always "Hero.position.y < 1000" --max-runs 150 --save` on `test/fixtures/explore`, the first of two):
+`explore` (MCP: `godot_explore`, new in 0.12.0) lets a seeded monkey play the game headless, to find what a scripted
+`play` run or scenario did not think of. At random moments it presses the input actions the scripts read (also those
+a scene names or the code builds, and keys read directly) and clicks the buttons that are on screen, through scene
+changes. It watches for script errors, crashes, hangs and the `always` claims, and reports each different failure
+once (here `explore --always "Hero.position.y < 1000" --max-runs 150 --save` on `test/fixtures/explore`, the first
+of two):
 
 ```text
 explore res://menu.tscn: 4 seeds (1-4) x 600 frames, 121 Godot runs, 35.8 s: 2 problems

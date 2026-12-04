@@ -2,7 +2,8 @@
 
 Godotwright makes Claude Code better at Godot 4. It gives Claude the official Godot 4.7 class reference offline, a map
 of your project, an AAA review of GDScript with Godot 3 to 4 fixes, safe edits to scenes and project settings, a merge of scenes and resources by meaning, a GDScript formatter, checks for C# projects, headless
-checks, unit tests, play-testing with input, screenshots, and 3D models built and checked from code.
+checks, unit tests, play-testing with input, a seeded monkey that plays the game and shrinks each failure to the
+smallest input, screenshots, and 3D models built and checked from code.
 
 ## Install
 
@@ -67,7 +68,7 @@ Godot 4.7; set `GODOT` to its path if it is not found in the usual install folde
 
 ## What it runs, writes and sends
 
-- **Runs:** `npx -y godotwright@0.11.0 mcp --tier premium`. The first start downloads that exact version of the
+- **Runs:** `npx -y godotwright@0.12.0 mcp --tier premium`. The first start downloads that exact version of the
   [godotwright npm package](https://www.npmjs.com/package/godotwright) (published from this repository by GitHub
   Actions, with provenance). It needs Node.js 22.12 or newer. The `check`, `test`, `play` and `screenshot` tools run
   your Godot binary headless on your project, which runs the project's own scripts.
