@@ -253,7 +253,8 @@ node dist/cli.js --help
 - Pull requests do not edit `CHANGELOG.md`; the maintainer adds the entry, with credit to the contributor, when it is
   merged. This keeps pull requests from conflicting with each other.
 - Releases: add the version's section to `CHANGELOG.md`, run `npm version X.Y.Z` (it also writes the
-  version into `server.json`, the Claude Code plugin and the Gemini CLI extension), then push the commit
-  and the tag `vX.Y.Z`. The Publish workflow publishes to npm and the MCP Registry; the Release workflow
-  writes the notes and attaches the Claude Desktop bundle. Bump the version only in the release commit:
+  version into `server.json`, the Claude Code plugin and the Gemini CLI extension), then merge to main
+  (pushing the tag `vX.Y.Z` works too). When main holds a version that is new, the Publish workflow publishes
+  it to npm and the MCP Registry, and the Release workflow makes the tag and the release, writes the notes and
+  attaches the Claude Desktop bundle. Bump the version only in the release commit:
   the plugin and the extension start that exact npm version.
