@@ -22,7 +22,7 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
 
   for (const ll of lines) {
     // `x is T and is_instance_valid(x)`: the type test on a freed object is the error, so the guard never runs.
-    const order = /\b([A-Za-z_][\w.]*)\s+is\s+(?:not\s+)?[A-Za-z_][\w.]*\s+and\s+is_instance_valid\s*\(\s*([A-Za-z_][\w.]*)\s*\)/.exec(ll.code);
+    const order = /(?<![\w.])([A-Za-z_][\w.]*)\s+is\s+(?:not\s+)?[A-Za-z_][\w.]*\s+and\s+is_instance_valid\s*\(\s*([A-Za-z_][\w.]*)\s*\)/.exec(ll.code);
     if (order && order[1] === order[2]) {
       out.push(
         finding(

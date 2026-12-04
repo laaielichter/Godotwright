@@ -215,6 +215,14 @@ node dist/cli.js --help
   Codex CLIs (`AGENT_CLIS=1`). CI runs them. The `*csharp*` ones need `dotnet` on PATH (and NuGet for the first
   restore), some also `csharp-ls`; they are skipped where those are missing.
 - Never write to stdout in code the MCP server runs: stdout is the protocol channel.
+- Static code health, without Godot: `src/review/checks/deadcode.ts` (unused private functions, parameters, locals and
+  private members, unreachable code; `nameIndex` is the one place that decides whether a name is used anywhere),
+  `src/review/checks/style.ts` (the gdlint and style-guide rules), `src/metrics/duplicates.ts` (`findDuplicates`),
+  `src/metrics/maintainability.ts` (`scriptMetrics`: cognitive complexity and the maintainability index; the formulas
+  are at the top of the file) and `src/review/checks/metrics.ts`, the review rules on top of the two. Rules in
+  `src/review/advisory.ts` are listed but take no points. Their tests are `test/review-deadcode.test.ts`,
+  `test/review-style.test.ts`, `test/metrics-duplicates.test.ts` and `test/metrics-maintainability.test.ts`; a new
+  case there needs the look-alikes that must stay quiet.
 
 ## Conventions
 
@@ -245,7 +253,8 @@ node dist/cli.js --help
 - Pull requests do not edit `CHANGELOG.md`; the maintainer adds the entry, with credit to the contributor, when it is
   merged. This keeps pull requests from conflicting with each other.
 - Releases: add the version's section to `CHANGELOG.md`, run `npm version X.Y.Z` (it also writes the
-  version into `server.json`, the Claude Code plugin and the Gemini CLI extension), then push the commit
-  and the tag `vX.Y.Z`. The Publish workflow publishes to npm and the MCP Registry; the Release workflow
-  writes the notes and attaches the Claude Desktop bundle. Bump the version only in the release commit:
+  version into `server.json`, the Claude Code plugin and the Gemini CLI extension), then merge to main
+  (pushing the tag `vX.Y.Z` works too). When main holds a version that is new, the Publish workflow publishes
+  it to npm and the MCP Registry, and the Release workflow makes the tag and the release, writes the notes and
+  attaches the Claude Desktop bundle. Bump the version only in the release commit:
   the plugin and the extension start that exact npm version.

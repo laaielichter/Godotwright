@@ -18,10 +18,24 @@ import { checkOrphanOverrides } from "./checks/overrides.js";
 import { checkUnsetExports } from "./checks/exports.js";
 import { checkScriptVersion, checkVersionChanges, crosses, NEWEST_TARGET, RULE_SINCE, versionRange, type VersionRange } from "./checks/version.js";
 import { compareVersions } from "../api/removed.js";
+import { checkUndocumentedApi, UNDOCUMENTED_API_RULE } from "./checks/docs.js";
+import { checkExportTargets, checkScriptExportTargets } from "./checks/exporttargets.js";
+import { checkUi } from "./checks/ui.js";
 import { ProjectModel } from "./model.js";
 import { CATEGORIES, CATEGORY_WEIGHTS, type Category, type Finding, type Severity } from "./rules.js";
 import { applyControls, readReviewConfig, type Ignored } from "./control.js";
 import { withoutSubResource } from "../project/files.js";
+import { collapseLongLiterals } from "./long-lines.js";
+import { checkScriptParses } from "./checks/unparsed.js";
+import { ADVISORY_RULES } from "./advisory.js";
+import { checkDeadCode } from "./checks/deadcode.js";
+import { checkCognitiveComplexity, checkDuplicateCode } from "./checks/metrics.js";
+import { checkScriptStyle } from "./checks/style.js";
+import { checkInputMap } from "./checks/inputmap.js";
+import { checkAudioBuses } from "./checks/audiobus.js";
+import { checkAnimationTracks } from "./checks/animtracks.js";
+import { checkAddons } from "./checks/addons.js";
+import { checkRpc } from "./checks/rpc.js";
 
 export interface ReviewOptions {
   /** Also review scripts under res://addons/ (third-party code). Default false. */
@@ -115,24 +129,61 @@ const byOrder = (a: Finding, b: Finding): number =>
   (a.line ?? 0) - (b.line ?? 0);
 
 export function reviewProject(path: string, options: ReviewOptions = {}): ReviewReport {
+  const steps = reviewSteps(path, options);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Lets what waits in the event loop run (a ping, a cancel on stdin): two turns, so one I/O poll lies between. */
+export const breathe = (): Promise<void> => new Promise((done) => setImmediate(() => setImmediate(done)));
+
+/**
+ * The same review, for a server that must stay responsive: every `sliceMs` of work it lets the event loop run, and
+ * it stops with the signal's reason (or an AbortError) when the signal aborts. The report is the one `reviewProject`
+ * gives.
+ */
+export async function reviewProjectAsync(path: string, options: ReviewOptions = {}, run: { signal?: AbortSignal; sliceMs?: number } = {}): Promise<ReviewReport> {
+  const steps = reviewSteps(path, options);
+  const slice = run.sliceMs ?? 40;
+  let since = Date.now();
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (Date.now() - since < slice) continue;
+    await breathe();
+    if (run.signal?.aborted) throw new Error("cancelled: the review was stopped");
+    since = Date.now();
+  }
+}
+
+/** The review as steps: it yields between its parts (loading, each script, each project check) and returns the report. */
+function* reviewSteps(path: string, options: ReviewOptions): Generator<undefined, ReviewReport, undefined> {
   const data = loadProject(path, { overrides: options.overrides, base: options.base, baseFiles: options.baseFiles });
   // A wrong godotwright.json "review" entry stops the review before any work, with a message that names it.
   const config = readReviewConfig(data.root);
+  // A constant of 200 KB (base64, a table) is read as its name, type and an empty literal: see long-lines.ts.
+  collapseLongLiterals(data);
+  yield;
   const api = GodotApi.load();
   const range = versionRange(data.map.project.godotVersion, { from: options.from, target: options.target });
   const pm = new ProjectModel(data, api);
+  yield;
   // Base project files are context, not under review.
   const addons = reviewScope({ includeAddons: options.includeAddons, alsoInScope: options.alsoInScope });
   const inScope = (p: string) => !data.external.has(withoutSubResource(p)) && addons(p);
 
   const inputActions = new Set(data.map.inputActions.map((a) => a.name));
   for (const source of data.sources.values()) {
-    for (const m of source.matchAll(/InputMap\.add_action\s*\(\s*&?"([^"]+)"/g)) inputActions.add(m[1]!);
+    for (const m of source.matchAll(/InputMap\.add_action\s*\(\s*&?"([^"]+)"(?=\s*[,)])/g)) inputActions.add(m[1]!);
     // Actions added from a variable (a loop over a list of names): every name in that script may be one.
     if (/InputMap\.add_action\s*\(\s*(?!&?")/.test(source)) {
       for (const m of source.matchAll(/&?"([A-Za-z_][\w.]*)"/g)) inputActions.add(m[1]!);
     }
   }
+  // An action whose name is built at runtime (`InputMap.add_action("p%d_jump" % id)`): any name may exist.
+  const openActions = [...data.sources.values()].some((source) => /InputMap\.add_action\s*\(\s*&?"[^"\n]*"\s*[^\s,)]/.test(source));
   const foreignClasses = data.map.csharpScripts.length > 0 || data.files.some((f) => f.endsWith(".gdextension"));
 
   const findings: Finding[] = [];
@@ -141,7 +192,7 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   const focused = (file: string) => !focus || focus.has(withoutSubResource(file));
   for (const script of data.scripts.keys()) {
     if (!inScope(script) || !focused(script)) continue;
-    findings.push(...checkScriptApi(pm, script, { foreignClasses, inputActions, migrating: crosses(range, "4.7") }));
+    findings.push(...checkScriptApi(pm, script, { foreignClasses, inputActions, inputActionsOpen: openActions, migrating: crosses(range, "4.7") }));
     findings.push(...checkScriptVersion(pm, script));
     findings.push(...checkScriptPerformance(pm, script));
     findings.push(...checkScriptPhysics(pm, script));
@@ -153,17 +204,49 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
     findings.push(...quality.findings);
     typing.typed += quality.typing.typed;
     typing.total += quality.typing.total;
+    // Opt-in: only when godotwright.json gives the rule a level.
+    if (Object.hasOwn(config.rules, UNDOCUMENTED_API_RULE)) findings.push(...checkUndocumentedApi(pm, script));
+    findings.push(...checkScriptExportTargets(pm, script));
+    findings.push(...checkDeadCode(pm, script), ...checkCognitiveComplexity(pm, script), ...checkScriptStyle(pm, script));
+    // A script no parser gets past is an error, not a clean file (unparsed.ts).
+    findings.push(...checkScriptParses(pm, script));
+    yield;
   }
   const project = (f: Finding) => inScope(f.file) && focused(f.file);
   findings.push(...checkCSharp(pm, { inputActions, inScope: (file) => inScope(file) && focused(file) }));
+  yield;
   findings.push(...checkScenePerformance(pm).filter(project));
+  yield;
   findings.push(...checkScenePitfalls(pm).filter(project));
+  yield;
   findings.push(...checkShaders(pm).filter(project));
+  yield;
   findings.push(...checkUnusedSignals(pm).filter(project));
+  yield;
   findings.push(...checkStructure(pm, { foreignClasses, upgrade: range }).filter(project));
+  yield;
   findings.push(...checkOrphanOverrides(pm, { overrides: options.overrides, base: options.base }).filter(project));
+  yield;
   findings.push(...checkUnsetExports(pm).filter(project));
+  yield;
   findings.push(...checkVersionChanges(pm, range).filter(project));
+  yield;
+  findings.push(...checkUi(pm).filter(project));
+  yield;
+  findings.push(...checkExportTargets(pm).filter(project));
+  yield;
+  findings.push(...checkDuplicateCode(pm, (file) => inScope(file) && focused(file)));
+  yield;
+  findings.push(...checkInputMap(pm, { overrides: options.overrides }).filter(project));
+  yield;
+  findings.push(...checkAudioBuses(pm).filter(project));
+  yield;
+  findings.push(...checkAnimationTracks(pm).filter(project));
+  yield;
+  findings.push(...checkAddons(pm, { overrides: options.overrides }).filter(project));
+  yield;
+  findings.push(...checkRpc(pm).filter(project));
+  yield;
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));
@@ -204,7 +287,7 @@ function score(category: Category, findings: Finding[], typingPercent: number): 
   const mine = findings.filter((f) => f.category === category);
   const perRule = new Map<string, number>();
   for (const f of mine) {
-    if (f.rule === "quality/untyped") continue;
+    if (f.rule === "quality/untyped" || ADVISORY_RULES.has(f.rule)) continue;
     perRule.set(f.rule, Math.min(RULE_CAP, (perRule.get(f.rule) ?? 0) + PENALTY[f.severity]));
   }
   let value = 100 - [...perRule.values()].reduce((a, b) => a + b, 0);

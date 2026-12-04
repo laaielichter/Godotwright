@@ -201,7 +201,7 @@ export function checkScriptQuality(pm: ProjectModel, path: string): { findings: 
   }
 
   for (const { line, text } of commentsOf(source)) {
-    const todo = /#.*\b(TODO|FIXME|HACK|XXX)\b:?\s*(.*)$/.exec(text);
+    const todo = /^#.*\b(TODO|FIXME|HACK|XXX)\b:?\s*(.*)$/.exec(text);
     if (todo) out.push(finding("quality/todo", path, line, `${todo[1]}: ${todo[2]!.trim().slice(0, 80) || "(no text)"}`));
   }
 
@@ -217,7 +217,9 @@ export function checkUnusedSignals(pm: ProjectModel): Finding[] {
   const relays = new Set<string>();
   for (const [path, script] of pm.data.scripts) {
     const relay = /(?:^|[^.\w])emit_signal\s*(?:\.\s*(?:call_deferred|call|bind)\s*)?\(\s*(?!&?["')])\S|(?:^|[^.\w])call(?:_deferred)?\s*\(\s*&?["']emit_signal["']\s*,\s*(?!&?["'])\S/;
-    if (script.logicalLines.some((ll) => relay.test(ll.text))) relays.add(path);
+    // The same for a name built from a literal: `emit_signal("state_" + name)`, `emit_signal("p%d_died" % id)`.
+    const computed = /(?:^|[^.\w])emit_signal\s*(?:\.\s*(?:call_deferred|call|bind)\s*)?\(\s*&?"[^"\n]*"\s*[^\s,)]/;
+    if (script.logicalLines.some((ll) => relay.test(ll.text) || computed.test(ll.text))) relays.add(path);
   }
   // The classes such a script is or extends: their signals may be emitted by it.
   const relayed = new Set<ClassModel>();

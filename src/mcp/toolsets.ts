@@ -36,8 +36,8 @@ export const TOOLSETS = {
     "godot_preset",
     "godot_translations",
   ],
-  // The whole change, read from the files: what changed by meaning, what it reaches, and the physics layers.
-  verify: ["godot_diff", "godot_impact", "godot_merge", "godot_bisect", "godot_collisions", "godot_metrics"],
+  // The whole change, read from the files: what changed by meaning, what it reaches, the physics layers, and the API docs.
+  verify: ["godot_diff", "godot_impact", "godot_merge", "godot_bisect", "godot_collisions", "godot_metrics", "godot_docs"],
   run: ["godot_test", "godot_play", "godot_scenario", "godot_perf", "godot_leaks", "godot_screenshot"],
   game: ["godot_session", "godot_game", "godot_editor", "godot_logs"],
   export: ["godot_export", "godot_export_run", "godot_deps"],

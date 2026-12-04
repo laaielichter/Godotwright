@@ -1,6 +1,7 @@
 name: Publish
 
-# Runs when a version tag like v0.1.0 is pushed, or by hand from the Actions tab.
+# Runs when a version tag like v0.1.0 is pushed, when main reaches a package.json version that is not on npm
+# yet, or by hand from the Actions tab.
 # Publishes to npm with trusted publishing (no token), then lists the version in
 # the MCP Registry. One-time setup on npmjs.com: package Settings > Trusted
 # Publisher > GitHub Actions, repository laaielichter/Godotwright, workflow publish.yml.
@@ -8,6 +9,8 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -15,8 +18,31 @@ permissions:
   id-token: write # npm trusted publishing and provenance, MCP Registry login
 
 jobs:
+  gate:
+    name: Is there a version to publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.gate.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: gate
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_TYPE" = "branch" ] && [ "$GITHUB_EVENT_NAME" = "push" ] && npm view "godotwright@$version" version >/dev/null 2>&1; then
+            echo "godotwright@$version is already on npm; nothing to publish"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   publish:
     name: Publish
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     env:
       MCP_PUBLISHER_VERSION: v1.8.1

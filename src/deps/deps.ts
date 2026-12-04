@@ -168,7 +168,7 @@ export function buildGraph(path: string): DepsGraph {
     if (ref.startsWith("uid://")) return uids.get(ref);
     const rest = ref.startsWith("res://") ? ref.slice(6) : `${dirname(from).slice(6)}/${ref}`;
     const normal = posix.normalize(rest).replace(/^\/+/, "");
-    return normal.startsWith("..") ? undefined : `res://${normal}`;
+    return normal === ".." || normal.startsWith("../") ? undefined : `res://${normal}`;
   };
 
   const missing = new Map<string, Edge[]>();

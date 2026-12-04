@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { projectKey, stateDir } from "../learn/store.js";
 import { findProjectRoot } from "../project/files.js";
 import { formatFinding } from "./format.js";
 import type { ReviewReport } from "./review.js";
@@ -19,14 +20,24 @@ export interface ReviewDelta {
   first: boolean;
 }
 
-const STORE = join(".godot", "godotwright", "review-last.json");
+/** Where the memory was kept before it moved out of the project; still read when there is no newer one. */
+const LEGACY_STORE = join(".godot", "godotwright", "review-last.json");
 
 /** A finding without its line number, so an edit above it does not make it "new". */
 const keyOf = (f: Finding): string => `${f.file}|${f.rule}|${f.message}`;
 
-function storePath(path: string): string | undefined {
+/**
+ * The memory of a project's last review: a file in Godotwright's state folder (`$GODOTWRIGHT_HOME`, else the usual
+ * place per platform), named by a hash of the project folder. A review reads a project; it writes nothing into it.
+ */
+export function reviewMemoryFile(path: string): string | undefined {
   const root = findProjectRoot(path);
-  return root ? join(root, STORE) : undefined;
+  return root ? join(stateDir(), "projects", projectKey(root), "review-last.json") : undefined;
+}
+
+function legacyPath(path: string): string | undefined {
+  const root = findProjectRoot(path);
+  return root ? join(root, LEGACY_STORE) : undefined;
 }
 
 /** The file of a remembered key (keys are `file|rule|message`). */
@@ -45,14 +56,17 @@ export interface DeltaOptions {
 
 /**
  * Compares the report with the previous review of this project and remembers the report for the next time.
- * The memory lives in `.godot/godotwright/`, which Godot projects ignore in git.
+ * The memory lives in Godotwright's state folder, not in the project (see `reviewMemoryFile`).
  */
 export function reviewDelta(path: string, report: ReviewReport, options: DeltaOptions = {}): ReviewDelta {
-  const file = storePath(path);
+  const file = reviewMemoryFile(path);
+  const legacy = legacyPath(path);
+  // A memory an earlier version left in the project's .godot/godotwright/ is read once, and never written again.
+  const stored = file && existsSync(file) ? file : legacy && existsSync(legacy) ? legacy : undefined;
   let before: string[] | undefined;
-  if (file && existsSync(file)) {
+  if (stored) {
     try {
-      const data = JSON.parse(readFileSync(file, "utf8")) as { keys?: unknown };
+      const data = JSON.parse(readFileSync(stored, "utf8")) as { keys?: unknown };
       if (Array.isArray(data.keys)) before = data.keys.filter((k): k is string => typeof k === "string");
     } catch {
       before = undefined;
@@ -68,7 +82,7 @@ export function reviewDelta(path: string, report: ReviewReport, options: DeltaOp
       mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(file, `${JSON.stringify({ keys: [...kept, ...now] })}\n`);
     } catch {
-      // A read-only project is reviewed all the same; only the memory is lost.
+      // A state folder that cannot be written: the project is reviewed all the same; only the memory is lost.
     }
   }
   if (!compared) return { fresh: report.findings, open: [], fixed: 0, previous: 0, first: true };
@@ -82,8 +96,7 @@ export function reviewDelta(path: string, report: ReviewReport, options: DeltaOp
 
 /** Forgets the previous review of a project (the next delta starts over). */
 export function forgetReview(path: string): void {
-  const file = storePath(path);
-  if (file) rmSync(file, { force: true });
+  for (const file of [reviewMemoryFile(path), legacyPath(path)]) if (file) rmSync(file, { force: true });
 }
 
 export interface DeltaFormat {

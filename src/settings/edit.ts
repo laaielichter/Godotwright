@@ -55,6 +55,17 @@ const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ACTION = /^[A-Za-z_][\w.]*$/;
 const KEY = /^[A-Za-z_][\w.-]*(\/[\w.-]+)*$/;
 
+/** Whether Variant text ends inside a string literal that is still open. */
+function inString(text: string): boolean {
+  let open = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (open && ch === "\\") i++;
+    else if (ch === '"') open = !open;
+  }
+  return open;
+}
+
 function readEntries(lines: string[]): { headers: { name: string; line: number }[]; entries: Entry[] } {
   const headers: { name: string; line: number }[] = [];
   const entries: Entry[] = [];
@@ -76,7 +87,9 @@ function readEntries(lines: string[]): { headers: { name: string; line: number }
     let value = prop[2] ?? "";
     for (let j = i; j < lines.length; j++) {
       if (j > i) {
-        if (HEADER.test(lines[j] ?? "")) break;
+        // A `[section]` line ends a value that never closes, but not inside an open string: a multi-line description
+        // may hold a line that looks like a header.
+        if (HEADER.test(lines[j] ?? "") && !inString(value)) break;
         value += `\n${lines[j] ?? ""}`;
       }
       try {

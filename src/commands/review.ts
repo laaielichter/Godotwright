@@ -28,6 +28,7 @@ interface ReviewCliOptions {
   base: string[];
   baseFiles: string[];
   onlyNew?: boolean;
+  remember?: boolean;
   target?: string;
   from?: string;
   minScore?: number;
@@ -47,7 +48,8 @@ export function reviewCommand(): Command {
     .option("--include-addons", "also review scripts in res://addons/ (a file named there is always reviewed)")
     .option("--base <dir>", BASE_HELP, collect, [])
     .option("--base-files <file>", BASE_FILES_HELP, collect, [])
-    .option("--only-new", "show only findings that are new since the last review of this project, the rest as one line each (the memory is in .godot/godotwright/)")
+    .option("--only-new", "show only findings that are new since the last review of this project, the rest as one line each (the memory is in Godotwright's state folder, not in the project)")
+    .option("--no-remember", "do not keep this review as the memory --only-new compares with: the command writes no file at all with GODOTWRIGHT_LEARN=0")
     .option("--rule <id>", "show only findings of this rule, e.g. api/infer-variant (repeatable; the scores stay for the whole project)", collect, [])
     .addOption(choiceOption("--category <name>", "show only findings of this category (repeatable)", CATEGORIES))
     .addOption(choiceOption("--severity <level>", "show only findings of this severity (repeatable)", SEVERITIES))
@@ -82,13 +84,13 @@ export function reviewCommand(): Command {
       // The memory of --only-new is the whole project, whatever is shown: the next review without a filter compares
       // with all of it. A named addon file is compared and remembered by itself, so the next review without it does
       // not count its findings as fixed.
-      const whole = reviewDelta(path, full, { reviewed: reviewScope(scope) });
+      const whole = reviewDelta(path, full, { reviewed: reviewScope(scope), ...(options.remember === false ? { remember: false } : {}) });
       const keep = inView(view);
       const delta = narrowed ? { ...whole, fresh: whole.fresh.filter(keep), open: whole.open.filter(keep) } : whole;
       // SARIF paths are relative to the repository root. Running from the repository root with the project in a
       // subfolder passes that folder as the path; keep today's project-relative output when run inside the project.
       const relativeRoot = relative(process.cwd(), root);
-      const sarifPrefix = relativeRoot && !relativeRoot.startsWith("..") && !isAbsolute(relativeRoot)
+      const sarifPrefix = relativeRoot && isInside(process.cwd(), root)
         ? relativeRoot.split(sep).join("/")
         : "";
       if (options.github) {

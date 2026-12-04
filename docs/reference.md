@@ -27,8 +27,13 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [Scenarios and JUnit reports](#scenarios-and-junit-reports)
 - [Mods and patches over a game](#mods-and-patches-over-a-game)
 - [Install in your coding agent (MCP)](#install-in-your-coding-agent-mcp)
+- [API docs from doc comments](#api-docs-from-doc-comments)
+- [UI and export-target rules](#ui-and-export-target-rules)
+- [More of the project, reviewed from its files](#more-of-the-project-reviewed-from-its-files)
+- [MCP prompts](#mcp-prompts)
+- [Answer size, unknown arguments and failed writes](#answer-size-unknown-arguments-and-failed-writes)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
-- [Lean mode](#lean-mode-two-tools-instead-of-55)
+- [Lean mode](#lean-mode-two-tools-instead-of-56)
 - [Structured results](#structured-results)
 - [Progress and cancel](#progress-and-cancel)
 - [Protected paths](#protected-paths)
@@ -93,6 +98,7 @@ godotwright screenshot --scene res://hud.tscn --baseline hud   # a named baselin
 godotwright api Node2D.look_at        # offline Godot 4.7 API: classes, methods, signals
 godotwright api --search "is on floor"
 godotwright review [path]             # AAA review with a score per category
+godotwright docs --class Player       # API docs from ## doc comments: one class in full, or a table with doc coverage (--undocumented, --out docs/api)
 godotwright usages take_damage       # every place a name or res:// path is used: code, scenes, connections, groups, settings
 godotwright rename take_damage apply_damage --write   # rename everywhere (code, scenes, connections, node paths); dry run without --write
 godotwright rename res://a.tscn res://scenes/a.tscn --write   # move a file with its .uid and .import, and every reference
@@ -1186,7 +1192,9 @@ what to write instead. Shaders stored inside scenes are not rewritten.
 godotwright review --only-new
 ```
 
-Every review remembers its findings in `.godot/godotwright/review-last.json` (Godot projects ignore `.godot/` in git). With
+Every review remembers its findings in Godotwright's state folder (`$GODOTWRIGHT_HOME`, else the usual place for your
+system), in a file named by a hash of the project folder: a review writes nothing into the project. `--no-remember`
+(and a `--read-only` MCP server) skips that too. With
 `--only-new` (MCP: `only_new: true`) the next review prints the findings that are new since then in full, the ones you
 already saw as one short line each (`file:line [rule]`), and how many are fixed. A finding keeps its identity when its
 line moves. An agent fixing a long list reads the list once instead of after every edit.
@@ -1745,7 +1753,7 @@ Pick a profile with `--tier`:
 
 CI connects both Claude Code and Codex to the server on every push.
 
-### The 55 tools
+### The 56 tools
 
 | Tool | What it does |
 | --- | --- |
@@ -1804,11 +1812,149 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_model_lint` | Score a `.glb`; with `archetype` also check it is what it should be |
 | `godot_model_view` | See a `.glb` as text: front, side and top views, parts with sizes, parts that do not touch |
 | `godot_model_inspect` | What is in a `.glb`: nodes, triangles, textures, size |
+| `godot_docs` | API docs of the project's own classes from their `##` doc comments: a table of the scripts with doc coverage, or one class in full (signals, enums, constants, public variables and functions with signatures and descriptions as Markdown); `undocumented` lists the gaps |
+
+## API docs from doc comments
+
+`godotwright docs` (MCP: `godot_docs`) reads the project's GDScript files, without Godot, and gives the API of each
+script: `class_name`, `extends`, the script description, and every signal, enum (with its values), constant, public
+variable (type and default) and public function (signature, return type, `static`) with the `##` doc comment directly
+above it, or at the end of its line for variables, constants, signals and enum values. Names that start with `_` are
+private. BBCode becomes Markdown (`[param x]`, `[member y]`, `[method z]`, `[code]`, `[codeblock]`, `[b]`, `[url]`), and
+`@tutorial`, `@deprecated` and `@experimental` are kept. `res://addons/` is left out unless `--include-addons` is given
+or the path points into it. C# scripts are not covered.
+
+```sh
+godotwright docs                      # a table: every script with member counts and how much is documented
+godotwright docs --class Player       # one class in full (a class_name, a res:// path or a file name)
+godotwright docs --undocumented       # only the gaps, per script
+godotwright docs --format json        # everything as JSON
+godotwright docs --out docs/api       # one Markdown file per class and index.md (docs.json with --format json)
+godotwright docs --out API.md         # one combined document
+```
+
+Nothing is written without `--out`. Files go through the journal, so `godotwright undo` removes the ones inside the
+project, and a protected path is refused.
+
+The review rule `quality/undocumented-public-api` (info) reports a `class_name` script whose public functions have no
+doc comment, one finding per script. It is opt-in: it runs only when `godotwright.json` gives it a level,
+`{"review": {"rules": {"quality/undocumented-public-api": "info"}}}`.
+
+## UI and export-target rules
+
+Read from the scenes alone (`structure/ui-*`); a node whose type the scene does not state (an instance) is never judged:
+
+- `structure/ui-mouse-blocker` (warning): a full-rect `Control`, `ColorRect`, `TextureRect` or `Panel` that still
+  takes the mouse and is a later sibling of a branch with buttons, so it gets their clicks.
+- `structure/ui-focus-neighbor-missing` (warning): a `focus_neighbor_*`, `focus_next` or `focus_previous` path that
+  names no node.
+- `structure/ui-small-touch-target` (info): on a project with an Android or iOS preset (or a handheld orientation), a
+  button with a fixed size under 44 x 44 pixels.
+- `structure/ui-no-initial-focus` (info): a screen with two or more focusable buttons where no script calls
+  `grab_focus()`, in a project whose Input Map binds a joypad.
+- `structure/ui-low-contrast` (info): a font colour on a Label or flat Button against the flat colour of the ColorRect
+  or Panel behind it with a WCAG contrast ratio under 3, with the ratio.
+
+Read from `export_presets.cfg`; without a preset for a platform nothing about it is reported:
+
+- `structure/web-unsupported-api` (warning, a Web preset): `OS.execute`, `OS.create_process`,
+  `OS.get_executable_path`, `Thread.new()` when the preset has thread support off, `FileAccess` and `DirAccess` on a
+  literal disk path, and a GDExtension without a `web.*` library. Scripts that check the platform themselves
+  (`OS.has_feature`, `OS.get_name`) and editor scripts are left alone.
+- `structure/mobile-unsupported-api` (info, an Android or iOS preset): `OS.execute`, `OS.create_process`,
+  `DisplayServer.window_set_size` and `window_set_position`.
+- `structure/mobile-renderer` (info): `rendering/renderer/rendering_method.mobile` set to `forward_plus`. Godot's own
+  default for that override is `mobile`, so a project that does not set it is fine.
+- `structure/export-feature-tag-unknown` (info): `OS.has_feature("x")` with a literal that is neither a built-in
+  feature tag nor in a preset's `custom_features`.
+- `structure/export-filter-excludes-used` (warning): a file a script or scene loads that a preset's `exclude_filter`
+  drops, or a plain file read with `FileAccess.open("res://...")` that no `include_filter` names. Filters match as in
+  Godot: `*` also crosses `/`, patterns are separated by commas.
+
+## More of the project, reviewed from its files
+
+Since 0.11.0 the review reads more than the scripts. None of this needs Godot, and each rule is in the
+[rule reference](rules.md) with its default severity and its fix.
+
+- **Dead code**: `quality/unused-private-function` (a `_function` no script of its class or subclasses calls, no scene
+  connects to and no string names), `quality/unused-parameter` (never read in the body; the fix is the `_` prefix),
+  `quality/unused-local-variable`, `quality/unused-private-variable` and `quality/unreachable-code` (statements after
+  an unconditional `return`, `break` or `continue`; a warning). Names are resolved as `godotwright usages` does: code
+  tokens, the strings Godot looks names up in (`call("name")`, `Callable(self, "name")`, `has_method`, tween and
+  animation tracks), scene connections and C# code. Engine callbacks, overrides, signal handlers, callbacks passed as
+  a value, names built at run time (`"_on_" + state`), classes with an unknown base and `@warning_ignore` stay quiet.
+  Public functions are never reported. Every message says how sure the check is.
+- **Duplicate code**: `quality/duplicate-code` reports repeated runs of 60 tokens or more over 6 lines or more in the
+  project's own scripts (not `addons/` or tests): one finding per group at its first copy, naming the others, for the
+  20 largest groups. Copies that differ only in their strings and numbers are matched too.
+- **Cognitive complexity**: `quality/high-cognitive-complexity` is an info from 15 and a warning from 30, and names
+  the three statements that add most, with their lines. Nesting weighs more the deeper it goes; an early `return`
+  counts nothing, and a `match` counts once however many arms it has.
+- **Style**: `quality/else-after-return`, `quality/duplicated-load` (the same `res://` path in two `load()` or
+  `preload()` calls of a script), `quality/line-too-long` (over 120 columns with a tab as 4; not for a long string, a
+  URL or a load path), `quality/class-member-order` (the first member out of the style guide's order),
+  `quality/comparison-with-boolean` and `quality/expression-not-assigned` (`a == b` on its own line; a warning).
+- **Advisory rules take no points**: `quality/line-too-long`, `quality/class-member-order`, `quality/duplicate-code`,
+  `quality/high-cognitive-complexity` and the four `quality/unused-*` rules are listed as infos
+  (`review --severity info`, `--rule`, `--json`, SARIF) and do not lower the scores. `godotwright.json` can turn each
+  off.
+- **Input Map** (`project.godot` `[input]`): `structure/unused-input-action` (an action no script, scene, resource or
+  data file names), `structure/duplicate-input-binding` (one key, mouse button, joypad button or axis direction on two
+  gameplay actions; one finding per pair), `structure/input-no-gamepad` (keyboard-only actions in a project that binds
+  a joypad elsewhere) and `structure/input-action-no-events` (an action with no events that nothing binds or presses
+  at run time). Names the code builds with `+`, `%` or `format()` keep the rule quiet.
+- **Audio buses** (`default_bus_layout.tres`, or the file `audio/buses/default_bus_layout` names):
+  `structure/unknown-audio-bus` for an AudioStreamPlayer (also 2D and 3D) in a scene, `AudioServer.get_bus_index("X")`
+  or `player.bus = "X"` with a bus the layout does not have, with the nearest bus name; Godot plays such a sound on
+  Master without a word. `structure/unused-audio-bus` for a bus no player, script or other bus uses. Both stay quiet
+  when the game adds or renames buses itself.
+- **Animation tracks**: for the animations an AnimationPlayer holds in its scene, `structure/animation-missing-node`
+  (a track whose node does not resolve from the player's `root_node`; `%Unique` names, instanced and inherited scenes
+  are followed) and `structure/animation-unknown-property` (a value or bezier track on a property that reads as a typo
+  of one the node has). Godot skips such a track at run time.
+- **Addons and GDExtension**: `structure/plugin-missing` (enabled in `editor_plugins/enabled`, not in the project),
+  `structure/plugin-cfg-invalid`, `structure/plugin-not-enabled`, `structure/gdextension-library-missing` (a warning
+  when no Windows, Linux or macOS library is there, otherwise an info with the platforms that miss) and
+  `structure/gdextension-compat` (`compatibility_minimum` above the project's Godot version).
+- **Multiplayer**: `api/rpc-without-annotation` (`rpc("name")`, `rpc_id(peer, "name")`, `name.rpc()` or
+  `name.rpc_id()` on a function without `@rpc`, which Godot refuses at run time), `api/rpc-any-peer-unchecked` (an
+  `@rpc("any_peer")` function that never reads `multiplayer.get_remote_sender_id()` or checks
+  `multiplayer.is_server()`) and `structure/synchronizer-missing-property` (a MultiplayerSynchronizer whose
+  replication config names a node that does not resolve from its `root_path`).
+- **Scripts that cannot be parsed**: a binary file named `.gd`, a truncated script, one with merge markers or a
+  bracket that never closes is `structure/parse-error` (error) at the line, instead of a clean score. Everything else
+  about syntax stays with `godot_check`.
+
+A review writes nothing into the project: the memory `--only-new` compares with is in Godotwright's state folder
+(`$GODOTWRIGHT_HOME`), and `review --no-remember` or a `--read-only` MCP server keeps none.
+
+## MCP prompts
+
+The server also offers prompts (in most clients a slash command), each a short numbered workflow with two optional
+arguments (`path`, `goal`): `fix-failing-check`, `review-and-fix`, `safe-rename`, `new-feature`, `port-godot3` and
+`performance-pass`. A prompt names only tools that are enabled: with `--tools` or `--read-only` a step whose tool is
+missing is left out, and a prompt that cannot work without it is not offered.
+
+## Answer size, unknown arguments and failed writes
+
+- **Long answers are cut, and say so.** An MCP answer over 60,000 characters (`GODOTWRIGHT_MAX_ANSWER`) is cut at a
+  line. Its last line gives the lines and characters shown and in total and how to get the rest, and
+  `_meta["godotwright/truncated"]` holds the same numbers. `godot_scan` and `godot_usages` take `offset` for the next
+  part; the other tools name the argument that narrows the call.
+- **Unknown arguments are errors.** A misspelt argument is not dropped: the error names it, the nearest real argument
+  and the full list, and nothing runs.
+- **The server answers while it reviews.** `godot_review` works in slices and lets other requests in between; a
+  `notifications/cancelled` stops it.
+- **A write that fails midway is rolled back.** When the disk refuses a file of a rename, fix, format, migration or
+  merge, the journal puts every file the call wrote back as it was, removes the files and folders it made and says
+  "Nothing was changed". If a file cannot be put back either, the entry is stored so `undo` can.
+- **Writes stay inside the project.** A path that passes through a symbolic link to a place outside the project is
+  refused with the reason. A link that stays inside the project works as before.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 55 cost about 123,800 characters (about
-31,000 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
+Every tool definition goes into the agent's context on every turn. All 56 cost about 126,400 characters (about
+31,600 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
 godotwright mcp --tools core            # or GODOTWRIGHT_TOOLS=core
@@ -1821,12 +1967,12 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 | --- | --- | --- |
 | `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~24,900 characters |
 | `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~41,900 |
-| `verify` | diff, impact, merge, bisect, collisions, metrics | 6 tools, ~12,400 |
+| `verify` | diff, impact, merge, bisect, collisions, metrics, docs | 7 tools, ~14,200 |
 | `run` | test, play, scenario, perf, leaks, screenshot | 6 tools, ~16,500 |
 | `game` | session, game, editor, logs | 4 tools, ~10,400 |
 | `export` | export, export_run, deps | 3 tools, ~6,000 |
 | `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect | 8 tools, ~11,800 |
-| `all` (default) | everything | 55 tools, ~123,800 |
+| `all` (default) | everything | 56 tools, ~126,400 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -1855,7 +2001,7 @@ scripts, and Godot rewrites its cache in `.godot/`. For a project you do not tru
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
 
-## Lean mode: two tools instead of 55
+## Lean mode: two tools instead of 56
 
 ```sh
 godotwright mcp --lean                  # or GODOTWRIGHT_LEAN=1
@@ -1872,7 +2018,7 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 55 | ~123,800 characters (~31,000 tokens) |
+| full (default) | 56 | ~126,400 characters (~31,600 tokens) |
 | `--tools core` | 13 | ~24,900 (~6,200 tokens) |
 | `--lean` | 2 | ~4,100 (~1,000 tokens): 97% less |
 | `--lean --tools core` | 2 | ~2,100 |

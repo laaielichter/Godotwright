@@ -112,16 +112,20 @@ export const REMOVED_CLASSES: Record<string, { to: string; onlyNew?: boolean }> 
 /** `.instance()` is Godot 3's PackedScene call. Scripts may define their own `instance()`, so see checkScriptApi. */
 const PACKED_INSTANCE = /\.instance\(\s*\)/;
 
-const INPUT_ONE = /\b(?:is_action_pressed|is_action_just_pressed|is_action_just_released|is_action_released|get_action_strength|get_action_raw_strength|is_action|action_press|action_release)\s*\(\s*&?"([^"]+)"/g;
-const INPUT_AXIS = /\bget_axis\s*\(\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"/g;
-const INPUT_VECTOR = /\bget_vector\s*\(\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"/g;
-const SIGNAL_BY_NAME = /(^|[^.\w])(emit_signal|connect|disconnect|is_connected)\s*\(\s*&?"([^"]+)"/g;
+// A string literal is a name only when it is the whole argument: `"move_" + dir` and `"p%d_jump" % id` are computed
+// names, so the literal must be followed by `,` or `)`.
+const INPUT_ONE = /\b(?:is_action_pressed|is_action_just_pressed|is_action_just_released|is_action_released|get_action_strength|get_action_raw_strength|is_action|action_press|action_release)\s*\(\s*&?"([^"]+)"(?=\s*[,)])/g;
+const INPUT_AXIS = /\bget_axis\s*\(\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"(?=\s*[,)])/g;
+const INPUT_VECTOR = /\bget_vector\s*\(\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"\s*,\s*&?"([^"]+)"(?=\s*[,)])/g;
+const SIGNAL_BY_NAME = /(^|[^.\w])(emit_signal|connect|disconnect|is_connected)\s*\(\s*&?"([^"]+)"(?=\s*[,)])/g;
 const ADD_USER_SIGNAL = /\badd_user_signal\s*\(\s*&?"([^"]+)"/g;
 
 export interface ApiCheckOptions {
   /** Project uses C# or GDExtension, so unknown class names may be real. */
   foreignClasses: boolean;
   inputActions: Set<string>;
+  /** An action is added under a name built at runtime, so a name that is not in the Input Map may still exist. */
+  inputActionsOpen?: boolean;
   /** The project moves to Godot 4.7 from an older release: also report what only may break (see checks/version.ts). */
   migrating?: boolean;
 }
@@ -386,7 +390,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     if (PACKED_INSTANCE.test(ll.code) && !hasInstanceMethod()) {
       report("api/godot3-syntax", ll.line, "Godot 3 syntax: `PackedScene.instance()` is `instantiate()` in Godot 4.");
     }
-    for (const name of inputActions(ll.text)) {
+    for (const name of options.inputActionsOpen ? [] : inputActions(ll.text)) {
       if (!options.inputActions.has(name) && !name.startsWith("ui_")) {
         report("api/unknown-input-action", ll.line, `Input action "${name}" is not in the Input Map.${suggest(name, [...options.inputActions])}`);
       }
@@ -898,7 +902,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (pm.singletons.has(name)) return { type: native(name), exact: true };
       const cls = pm.resolveTypeName(name, model, true);
       if (cls) return { type: cls, exact: true };
-      if (api.lookup(name).entries.some((e) => e.owner === "@GlobalScope" || e.owner === "@GDScript")) return undefined;
+      if (api.globalOwners(name).length > 0) return undefined;
       // `Variant` is the namespace of the dotted global enums (`Variant.Type`, `Variant.Operator`), not a missing class.
       const enumNamespace = [...pm.globalEnums].some((e) => e.startsWith(`${name}.`));
       if (followedByDot && /^[A-Z]/.test(name) && !options.foreignClasses && !enumNamespace) {
@@ -928,7 +932,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       const renamed = api.renamedMember(name);
       if (!renamed || (renamed.kind !== "property" && renamed.kind !== "constant")) return;
       if (pm.chain(model).some((c) => c.dynamic) || unresolvedBase(model) || declaredInChain(name)) return;
-      const global = renamed.kind === "constant" && api.lookup(renamed.to).entries.some((e) => e.owner === "@GlobalScope");
+      const global = renamed.kind === "constant" && api.globalOwners(renamed.to).includes("@GlobalScope");
       if (!global && !pm.memberOf(selfType, renamed.to)) return;
       report("api/unknown-member", ll.line, `"${name}" does not exist on ${typeLabel(selfType)} in Godot 4.7.${renameHint(name, "member")}`);
     }

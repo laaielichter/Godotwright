@@ -3,15 +3,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { createServer } from "../src/mcp/server.js";
-import { forgetReview, formatDelta, reviewDelta } from "../src/review/delta.js";
+import { forgetReview, formatDelta, reviewDelta, reviewMemoryFile } from "../src/review/delta.js";
 import { reviewProject } from "../src/review/review.js";
 import { makeProject, runCli } from "./helpers.js";
 
 const PROJECT = '[application]\nconfig/name="T"\nrun/main_scene="res://main.tscn"\nconfig/features=PackedStringArray("4.7")\n';
 const SCENE = '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://a.gd" id="1"]\n\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n';
 const project = (code: string) => makeProject({ "project.godot": PROJECT, ".gitignore": ".godot/\n", "main.tscn": SCENE, "a.gd": code });
-const BAD = "extends Node\n\nfunc _ready() -> void:\n\tvar a: Array = []\n\tif a.empty():\n\t\tpass\n\tvar b := deg2rad(1.0)\n";
-const FIXED = "extends Node\n\nfunc _ready() -> void:\n\tvar a: Array = []\n\tif a.is_empty():\n\t\tpass\n\tvar b := deg2rad(1.0)\n";
+const BAD = "extends Node\n\nfunc _ready() -> void:\n\tvar a: Array = []\n\tif a.empty():\n\t\tpass\n\tvar b := deg2rad(1.0)\n\tprint(b)\n";
+const FIXED = "extends Node\n\nfunc _ready() -> void:\n\tvar a: Array = []\n\tif a.is_empty():\n\t\tpass\n\tvar b := deg2rad(1.0)\n\tprint(b)\n";
 const WORSE = `${FIXED}\nfunc _process(_d: float) -> void:\n\tvar n := get_node("X")\n\tn.queue_free()\n`;
 
 describe("review delta", () => {
@@ -20,7 +20,9 @@ describe("review delta", () => {
     const first = reviewDelta(root, reviewProject(root));
     expect(first.first).toBe(true);
     expect(first.fresh.length).toBe(2);
-    expect(existsSync(`${root}/.godot/godotwright/review-last.json`)).toBe(true);
+    // The memory is in Godotwright's state folder: a review writes nothing into the project.
+    expect(existsSync(reviewMemoryFile(root)!)).toBe(true);
+    expect(existsSync(`${root}/.godot`)).toBe(false);
 
     writeFileSync(`${root}/a.gd`, FIXED);
     const second = reviewDelta(root, reviewProject(root));
@@ -60,7 +62,8 @@ describe("review delta", () => {
     const root = project("extends Node\n");
     const d = reviewDelta(root, reviewProject(root), { remember: false });
     expect(d.first).toBe(true);
-    expect(existsSync(`${root}/.godot/godotwright/review-last.json`)).toBe(false);
+    expect(existsSync(reviewMemoryFile(root)!)).toBe(false);
+    expect(existsSync(`${root}/.godot`)).toBe(false);
     expect(formatDelta({ fresh: [], open: [], fixed: 2, previous: 2, first: false })).toContain("no findings");
   });
 

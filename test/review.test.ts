@@ -15,9 +15,13 @@ function findings(files: Record<string, string>): string[] {
 describe("review of the demo fixture", () => {
   it("scores a clean, typed project 100", () => {
     const report = reviewProject(DEMO);
-    expect(report.findings).toEqual([]);
+    // The demo's one loose end: "shoot" (a mouse button) is in the Input Map and no script reads it. Two notes, no more.
+    expect(report.findings.map((f) => `${f.file}:${f.line}: ${f.severity} [${f.rule}]`)).toEqual([
+      "res://project.godot:49: info [structure/input-no-gamepad]",
+      "res://project.godot:49: info [structure/unused-input-action]",
+    ]);
     expect(report.overall).toBe(100);
-    expect(report.categories.map((c) => c.score)).toEqual([100, 100, 100, 100]);
+    expect(report.categories.map((c) => c.score)).toEqual([100, 100, 100, 98]);
     expect(report.typing.percent).toBe(100);
   });
 });

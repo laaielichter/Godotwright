@@ -209,9 +209,29 @@ export class Receivers {
     return "rename";
   }
 
+  /**
+   * Why a member declared at `line` of `file` cannot be called `to`: the Godot class the script extends has a member
+   * of that name already (`var position` in a Node2D script, `func queue_free()` in a Node), which GDScript refuses.
+   * Undefined for a local variable, for a virtual method (`_ready`) and when the name is free.
+   */
+  engineClash(file: string, line: number, to: string): string | undefined {
+    if (to.startsWith("_")) return undefined;
+    const scope = this.pm.scopeAt(file, line);
+    if (!scope) return undefined;
+    // Inside a function and not that function's own `func` line: a local, which may shadow.
+    if (scope.fn && !(scope.fn.name === this.name && scope.fn.line === line)) return undefined;
+    // The Godot class at the top of the script's chain (a script that extends another script has it there).
+    const base = this.pm.chain(scope.model).at(-1) ?? scope.model;
+    const member = this.pm.memberOf(native(base.native), to);
+    if (!member) return undefined;
+    return `"${to}" is already a ${member.kind} of ${member.owner}, which ${file} extends; GDScript refuses a member that redefines one of its Godot class. Pick another name`;
+  }
+
   /** Whether the type has the name as its own (a project script's) member, as Godot's, or not at all. */
   private ofType(type: GType): Verdict {
     if (type.kind === "enum") return "rename";
+    // `data.speed` on a Dictionary reads the key "speed", not a member: it stays, and is listed to check by hand.
+    if (type.kind === "native" && /^Dictionary\b/.test(type.name)) return "keep";
     const member = this.pm.memberOf(type, this.name);
     if (member) return member.owner.startsWith("res://") ? "own" : "keep";
     if (type.kind === "script") return "rename";

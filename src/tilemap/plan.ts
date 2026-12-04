@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { blocksOf, contentEnd, propSpan, type Block, type Splice } from "../godot/blocks.js";
 import { parseResourceText, type ResourceFile } from "../godot/scene.js";
 import { JournalWriter } from "../journal/journal.js";
-import { fromResPath, toResPath, withLoadPaths } from "../project/files.js";
+import { fromResPath, isInside, toResPath, withLoadPaths } from "../project/files.js";
 import { reviewProject } from "../review/review.js";
 import { projectRootOf } from "../scan/scan.js";
 import { resourceType, spliceOrder } from "../scene/edit.js";
@@ -63,7 +63,7 @@ export function openDoc(path: string, options: OpenOptions, extensions: string[]
   let read = readText(full);
   if (read === "missing" && options.project && !path.startsWith("res://")) {
     const rel = relative(resolve(options.project), full);
-    const fromRoot = rel && !rel.startsWith("..") && !isAbsolute(rel) ? join(root, rel) : undefined;
+    const fromRoot = rel && isInside(resolve(options.project), full) ? join(root, rel) : undefined;
     const there = fromRoot ? readText(fromRoot) : "missing";
     if (fromRoot && there !== "missing") {
       full = fromRoot;

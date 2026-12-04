@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-120 rules used by `godotwright review`, including checks for shaders and C# scripts.
+160 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -41,6 +41,8 @@ to preview available mechanical fixes.
 | `api/parse-into-typed` | warning | Parsed data put straight into a typed variable | Parse into a Variant, check it with `is Dictionary` or `is Array`, then use it: a missing or broken input gives null and stops the function. |
 | `api/physics-change-in-callback` | warning | Physics change while Godot reports overlaps | In a body/area entered or exited handler, add physics nodes with add_child.call_deferred() and change monitoring or disabled with set_deferred(). |
 | `api/redefines-native-member` | error | Member already defined in native class | Remove the declaration to use the inherited member, or rename it. |
+| `api/rpc-any-peer-unchecked` | info | any_peer RPC that does not check the caller | Check multiplayer.get_remote_sender_id() or multiplayer.is_server() before acting on the call. |
+| `api/rpc-without-annotation` | error | RPC to a function without @rpc | Put @rpc above the function that is called over the network. |
 | `api/shader-builtin-misplaced` | error | Shader built-in not available here | Use the built-in in a shader type and processor function that has it (godot_api shader:\<type\>.\<function\> lists them); pass it to your own functions as a parameter. |
 | `api/shader-read-only-builtin` | error | Shader built-in written where it is read-only | Write the output built-in of this function instead (ALBEDO in a spatial fragment(), not COLOR), or change the value in the function where it is writable. |
 | `api/shader-removed-builtin` | error | Removed shader built-in | Declare a sampler uniform with the hint instead, e.g. `uniform sampler2D SCREEN_TEXTURE : hint_screen_texture, filter_linear_mipmap;` (godot_fix adds it). |
@@ -92,12 +94,20 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `quality/class-member-order` | info | Members out of the style guide's order | Order the script as the GDScript style guide does: signals, enums, constants, @export, public, private and @onready variables, then engine callbacks, public methods, private methods. |
+| `quality/comparison-with-boolean` | info | bool compared with true or false | Use the value itself: `if x:` for `x == true`, `if not x:` for `x == false`. |
 | `quality/deep-nesting` | info | Deep nesting | Return early or extract the inner block into a function. |
+| `quality/duplicate-code` | info | Duplicate code | Extract the repeated code into one function, or into a shared script when it is in several files. |
+| `quality/duplicated-load` | info | Same file loaded more than once | Load the file once into a constant (`const NAME := preload("res://...")`) and use the constant. |
+| `quality/else-after-return` | info | else after return | Remove the `else` and dedent its body (make an `elif` a plain `if`): the branch before it always leaves. |
+| `quality/expression-not-assigned` | warning | Expression whose value is thrown away | Assign the result, use it in a condition, or remove the line (write `=` when an assignment was meant). |
 | `quality/find-children-unowned` | warning | find_children() skips nodes made by code | Pass owned = false (the last argument) to find nodes added with add_child(), which have no owner, or keep references to them. |
 | `quality/fragile-path` | info | Fragile node path | Use an @export var, a %UniqueName or a signal instead of ../.. paths. |
+| `quality/high-cognitive-complexity` | info | Function that is hard to follow | Return early instead of nesting, and move inner blocks into functions of their own. |
 | `quality/ignore-comment` | warning | godotwright-ignore comment that ignores nothing | Name rule ids as the review prints them, `# godotwright-ignore: performance/load-per-frame` (a reason goes after `--`); the comment ignores nothing for an id it does not know. |
 | `quality/interpolation-reset-every-tick` | warning | Physics interpolation reset every tick | Call reset_physics_interpolation() only after a teleport; on every tick the node draws at its raw pose and jitters. |
 | `quality/json-parse-unchecked` | warning | JSON result used without a check | JSON.parse_string() returns null for text that is not valid JSON: keep the result as Variant and check it with `is Dictionary` (or `is Array`) before you use it. |
+| `quality/line-too-long` | info | Line longer than 120 columns | Break the line inside its brackets, after a comma or an operator. |
 | `quality/long-file` | info | Long script | Split the script by responsibility (components or child nodes). |
 | `quality/long-function` | info | Long function | Split the function into smaller named steps. |
 | `quality/mojibake` | warning | Text encoded twice | Retype the characters ("Ã©" is "é" read with the wrong encoding) and save the file as UTF-8. |
@@ -112,7 +122,13 @@ to preview available mechanical fixes.
 | `quality/time-scale-not-restored` | warning | Slow motion never undone | Set Engine.time_scale back to 1.0 when the effect ends and in _exit_tree(), so the game does not stay slow. |
 | `quality/todo` | info | TODO left in code | Do the TODO, or track it outside the code. |
 | `quality/tree-test-reads-too-early` | warning | Test reads global positions before the scene is in the tree | In a SceneTree script, await process_frame after adding the scene to the root, before reading global transforms. |
+| `quality/undocumented-public-api` | info | Public functions without a doc comment (opt-in) | Put a `## ...` doc comment directly above each public function of a class_name script. Opt-in: the rule runs only when godotwright.json gives it a level ("review": {"rules": {"quality/undocumented-public-api": "info"}}). |
+| `quality/unreachable-code` | warning | Code after return, break or continue | Remove the statements that can never run, or move the return, break or continue below them. |
 | `quality/untyped` | info | Missing static types | Add types to variables, parameters and return values (or use :=). |
+| `quality/unused-local-variable` | info | Local variable never read | Remove the variable (keep a call on its own line when it is needed for what it does), or prefix it with an underscore. |
+| `quality/unused-parameter` | info | Parameter never read | Remove the parameter and the argument its callers pass, or prefix it with an underscore (`_delta`) when the signature has to stay. |
+| `quality/unused-private-function` | info | Private function never called | Remove the function, or call it; drop the leading underscore when other scripts are meant to call it. |
+| `quality/unused-private-variable` | info | Private member never read | Remove the member and the assignments to it. |
 | `quality/unused-signal` | warning | Signal never emitted | Emit the signal where the event happens, or remove it. |
 | `quality/upgrade-note` | info | Looks or acts different after the upgrade | Check it in the new Godot and re-tune the values named in the message. |
 | `quality/visibility-margin-hysteresis` | warning | LOD margins without a fade mode | Set visibility_range_fade_mode, or leave the margins at 0 so neighbouring LOD ranges meet exactly. |
@@ -122,29 +138,53 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `structure/animation-missing-node` | warning | Animation track on a missing node | Fix the track path (relative to the AnimationPlayer's root_node), or remove the track. |
+| `structure/animation-unknown-property` | warning | Animation track on a misspelled property | Use the property the node has (the message names the nearest), or remove the track. |
 | `structure/bad-connection` | error | Broken signal connection | Fix the connection in the scene, or add the missing method or signal. |
 | `structure/broken-reference` | error | Broken reference | Fix the path or uid, or restore the missing file. |
 | `structure/connection-arguments` | error | Connected method takes the wrong number of arguments | Give the method the signal's parameters (defaults for the ones it may skip), or use binds/unbinds in the connection. |
 | `structure/deep-tree` | info | Deep node tree | Flatten the tree or move branches into sub-scenes. |
+| `structure/duplicate-input-binding` | info | One input bound to two actions | Give one of the actions another key, button or axis, unless they are never read in the same state. |
 | `structure/duplicate-resource-id` | error | Resource id used twice | Give one of the two sections a new id and point its references at it. |
 | `structure/duplicate-uid` | error | Two files share a uid | Give the copy a new uid with godot_fix (stamps a valid one and updates references to the copy); the file most references name keeps it, or, when references name the uid alone, the file Godot loads for it now. |
 | `structure/engine-version` | info | Engine version | Open and save the project in Godot 4.7. |
+| `structure/export-feature-tag-unknown` | info | Feature tag no export preset sets | Use a built-in feature tag, or add the tag to custom_features of the preset that should have it. |
+| `structure/export-filter-excludes-used` | warning | File the game loads is left out of the export | Take the file out of the preset's exclude_filter, or name it in include_filter ("*.txt" or its path) when it is a plain data file. |
 | `structure/file-naming` | info | File naming | Use snake_case for files and folders, as the Godot docs recommend. |
+| `structure/gdextension-compat` | error | GDExtension needs a newer Godot | Use a build of the extension for the project's Godot version, or upgrade the project. |
+| `structure/gdextension-library-missing` | warning | GDExtension library missing | Build or download the library to the path the .gdextension file names, or fix the path. |
+| `structure/input-action-no-events` | warning | Input action without events | Bind a key, button or axis to the action, or remove it. |
+| `structure/input-no-gamepad` | info | Action without a joypad binding | Add a joypad button or axis to the action in Project Settings \> Input Map. |
 | `structure/invalid-uid` | warning | Uid Godot cannot read | Replace it with a valid uid (uid:// plus a-y and 0-8): godot_fix stamps one. |
 | `structure/locked-instance-edit` | warning | Edit inside a non-editable instance | Add [editable path="\<instance\>"] (godot_fix, or godot_scene_edit set_editable), or make the change in the instanced scene itself. |
 | `structure/many-autoloads` | info | Many autoloads | Keep global state small; prefer scene-owned nodes and signals. |
 | `structure/missing-node` | warning | Node path not in scene | Fix the node path, or add the node to the scene. |
 | `structure/missing-resource-id` | error | ExtResource or SubResource id not defined | Add the [ext_resource] or [sub_resource] with that id above its first use, or use an id that exists. |
+| `structure/mobile-renderer` | info | Forward+ renderer on a mobile export | Set rendering/renderer/rendering_method.mobile to mobile (or gl_compatibility) in Project Settings. |
+| `structure/mobile-unsupported-api` | info | API that does nothing on Android and iOS | Guard the call with OS.has_feature("mobile"), or leave it out on mobile. |
 | `structure/no-gitignore` | info | .godot/ not ignored | Add .godot/ to .gitignore. |
 | `structure/orphan-override` | warning | Override of a node the base scene no longer has | Point the section at the node it became (its name or parent path), or remove it: Godot drops edits whose node is gone. |
 | `structure/orphan-uid` | warning | .uid file whose file is gone | Run godotwright uid sync (godot_uid) to move the .uid next to the file that moved and point the references there, or to delete it when the file was deleted; move files with godot_rename, which takes the .uid along. |
 | `structure/parse-error` | error | File does not parse | Fix the syntax error at the line shown, or re-save the file from the Godot editor. |
+| `structure/plugin-cfg-invalid` | warning | Invalid plugin.cfg | Give plugin.cfg a [plugin] section with name, description, author, version and script, with the script next to it. |
+| `structure/plugin-missing` | error | Enabled plugin is missing | Install the addon under res://addons/, or remove it from editor_plugins/enabled (Project Settings \> Plugins). |
+| `structure/plugin-not-enabled` | info | Plugin installed but not enabled | Enable the plugin in Project Settings \> Plugins, or remove the addon. |
 | `structure/root-clutter` | info | Cluttered project root | Move scenes, scripts and assets into folders. |
 | `structure/section-order` | error | Section out of order | Put every ext_resource first, then the sub_resources, then the nodes or [resource]. |
 | `structure/shader-missing-include` | error | Shader include not found | Fix the #include path (relative to the shader, or res://...), or restore the .gdshaderinc file. |
+| `structure/synchronizer-missing-property` | warning | MultiplayerSynchronizer property on a missing node | Fix the property path in the replication config (relative to the synchronizer's root_path), or remove it. |
+| `structure/ui-focus-neighbor-missing` | warning | Focus neighbour path not in scene | Point focus_neighbor_*, focus_next or focus_previous at a Control that exists (the path is relative to the node), or clear it. |
+| `structure/ui-low-contrast` | info | Text colour too close to its background | Pick a font colour with a contrast ratio of at least 3:1 against the background (4.5:1 for small text). |
+| `structure/ui-mouse-blocker` | warning | Full-rect Control drawn over buttons swallows their clicks | Set mouse_filter to Ignore (2) on the overlay, or Pass (1) when it must still see the mouse, or move it above the buttons in the tree. |
+| `structure/ui-no-initial-focus` | info | No button takes focus when the menu opens | Call grab_focus() on the first button in _ready() (or when the menu is shown), so keyboard and gamepad users can navigate. |
+| `structure/ui-small-touch-target` | info | Button smaller than a fingertip on a mobile project | Give the button a custom_minimum_size of at least 44 x 44 pixels. |
 | `structure/uid-path-mismatch` | error | ext_resource uid and path name different files | Make the uid match the path (godot_fix), or change the path if the uid's file was meant. |
+| `structure/unknown-audio-bus` | warning | Audio bus not in the bus layout | Use the name of a bus in the bus layout (Audio panel), or add the bus there. |
 | `structure/unknown-group` | warning | Group never assigned | Add nodes to the group (in the scene or with add_to_group()), or fix the name. |
 | `structure/unknown-uid` | warning | ext_resource uid no file has | Use the uid of the file the path names, or drop uid= (godot_fix does it); never invent a uid. |
 | `structure/unset-export` | warning | Exported reference never set | Assign it in the scene (the inspector, or godot_scene_edit set), give it a default, or check it before use. |
+| `structure/unused-audio-bus` | info | Audio bus not used | Set the bus on the players that belong on it, or remove it from the bus layout. |
+| `structure/unused-input-action` | info | Input action not used | Remove the action from Project Settings \> Input Map, or read it in code. |
 | `structure/unused-resource` | info | Resource section never used | Remove the unused ext_resource or sub_resource (godot_fix does it). |
 | `structure/unused-script` | info | Script not used | Attach, reference or remove the script. |
+| `structure/web-unsupported-api` | warning | API that does not work in a Web export | Guard the call with OS.has_feature("web") and give the Web build another path, or drop it. |
