@@ -209,6 +209,78 @@ describe("moved Godot 3 time functions", () => {
   });
 });
 
+describe("moved Godot 3 members (#186)", () => {
+  const unknown = (kind: string, name: string, cls: string, use: string) =>
+    `${kind} "${name}${kind === "Method" ? "()" : ""}" does not exist on ${cls} in Godot 4.7. In Godot 4 use ${use}.`;
+
+  it("names the Godot 4 form of ten more members of OS, Input and Array", () => {
+    const script = [
+      "extends Node",
+      "",
+      "var items := [3, 1, 2]",
+      "",
+      "func _ready() -> void:",
+      "\tvar secs := OS.get_system_time_secs()",
+      "\tOS.set_window_fullscreen(true)",
+      "\tvar dpi := OS.get_screen_dpi()",
+      "\tOS.set_use_vsync(true)",
+      "\tOS.window_maximized = true",
+      "\tvar text := OS.get_clipboard()",
+      "\tOS.set_clipboard(text)",
+      "\tOS.set_window_resizable(false)",
+      "\tOS.set_window_size(Vector2i(640, 480))",
+      "\tvar size := OS.get_window_size()",
+      "\tvar speed := Input.get_mouse_speed()",
+      "\titems.invert()",
+      "\tprint(secs, dpi, size, speed)",
+      "",
+    ].join("\n");
+    const lines = findings(script).filter((l) => l.includes("[api/"));
+    const expected = [
+      [6, "Method", "get_system_time_secs", "OS", "int(Time.get_unix_time_from_system())"],
+      [7, "Method", "set_window_fullscreen", "OS", "get_window().mode = Window.MODE_FULLSCREEN (Window.MODE_WINDOWED to leave it)"],
+      [8, "Method", "get_screen_dpi", "OS", "DisplayServer.screen_get_dpi()"],
+      [9, "Method", "set_use_vsync", "OS", "DisplayServer.window_set_vsync_mode()"],
+      [10, "Property", "window_maximized", "OS", "get_window().mode = Window.MODE_MAXIMIZED"],
+      [11, "Method", "get_clipboard", "OS", "DisplayServer.clipboard_get()"],
+      [12, "Method", "set_clipboard", "OS", "DisplayServer.clipboard_set()"],
+      [13, "Method", "set_window_resizable", "OS", "get_window().unresizable = not b"],
+      [14, "Method", "set_window_size", "OS", "DisplayServer.window_get_size() / window_set_size()"],
+      [15, "Method", "get_window_size", "OS", "DisplayServer.window_get_size() / window_set_size()"],
+      [16, "Method", "get_mouse_speed", "Input", "Input.get_last_mouse_velocity()"],
+      [17, "Method", "invert", "Array", "reverse() on the same array"],
+    ] as const;
+    expect(lines).toEqual(
+      expected.map(([line, kind, name, cls, use]) => `res://main.gd:${line}: error [api/unknown-member] ${kind === "Property" ? `"${name}" does not exist on ${cls} in Godot 4.7. In Godot 4 use ${use}.` : unknown(kind, name, cls, use)}`),
+    );
+    expect(lines.join("\n")).not.toMatch(/Did you mean/);
+  });
+
+  it("stays quiet on the Godot 4 forms and on members of the project's own classes", () => {
+    const own = "class_name Pasteboard\nextends RefCounted\n\nfunc get_clipboard() -> String:\n\treturn \"\"\n\nfunc get_mouse_speed() -> float:\n\treturn 0.0\n\nfunc invert() -> void:\n\tpass\n";
+    const script = [
+      "extends Node",
+      "",
+      "var items := [3, 1, 2]",
+      "var board := Pasteboard.new()",
+      "",
+      "func _ready() -> void:",
+      "\tvar secs := int(Time.get_unix_time_from_system())",
+      "\tget_window().mode = Window.MODE_FULLSCREEN",
+      "\tget_window().unresizable = true",
+      "\tvar dpi := DisplayServer.screen_get_dpi()",
+      "\tDisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)",
+      "\tDisplayServer.clipboard_set(DisplayServer.clipboard_get())",
+      "\tvar speed := Input.get_last_mouse_velocity()",
+      "\titems.reverse()",
+      "\tprint(secs, dpi, speed, board.get_clipboard(), board.get_mouse_speed())",
+      "\tboard.invert()",
+      "",
+    ].join("\n");
+    expect(findings(script, { "pasteboard.gd": own }).filter((l) => l.includes("[api/"))).toEqual([]);
+  });
+});
+
 describe("argument counts", () => {
   const twoParams = "extends Node\n\nfunc f(a, b) -> int:\n\treturn 0\n\n";
 
