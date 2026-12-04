@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
 
@@ -18,4 +18,20 @@ export function commonScriptPath(name: CommonScript): string {
 export function commonScript(name: CommonScript): string {
   const text = readFileSync(commonScriptPath(name), "utf8");
   return text.replace(/^(extends [^\n]*\n)/m, `$1${IGNORE_WARNINGS}\n`);
+}
+
+/**
+ * Writes the script to `file` and says whether this call made the file (true) or replaced one that was there (false),
+ * so a runner removes only what it made: a running session uses the same files. One write, no check before it.
+ */
+export function writeCommonScript(file: string, name: CommonScript): boolean {
+  const text = commonScript(name);
+  try {
+    writeFileSync(file, text, { flag: "wx" });
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    writeFileSync(file, text);
+    return false;
+  }
 }

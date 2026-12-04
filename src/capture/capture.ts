@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { findGodot, runGodot } from "../check/godot.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
-import { commonScript } from "../common/scripts.js";
+import { writeCommonScript } from "../common/scripts.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { resizeRgb } from "../look/metrics.js";
 import { parseTimeline } from "../play/play.js";
@@ -194,10 +194,9 @@ export async function capture(path: string, options: CaptureOptions = {}): Promi
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const ops = join(work, "game_ops.gd");
-  const hadOps = existsSync(ops);
   const script = join(work, "capture-run.gd");
   // A running session uses the same file: it stays when it was there before, written fresh either way.
-  writeFileSync(ops, commonScript("game_ops.gd"));
+  const madeOps = writeCommonScript(ops, "game_ops.gd");
   writeFileSync(script, captureScript({ scene, frames, events }));
   const bin = findGodot(options.godot);
   const timeoutMs = options.timeoutMs ?? 10 * 60_000;
@@ -209,7 +208,7 @@ export async function capture(path: string, options: CaptureOptions = {}): Promi
     result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...godotArgs], { cwd: root, timeoutMs }) : await runGodot(bin, godotArgs, { cwd: root, timeoutMs });
   } finally {
     rmSync(script, { force: true });
-    if (!hadOps) rmSync(ops, { force: true });
+    if (madeOps) rmSync(ops, { force: true });
   }
   const diagnostics = parseGodotLog(result.stderr, "capture").filter((d) => d.severity === "error" && !/V-Sync|ALSA|audio/i.test(d.message));
   const files = readdirSync(dir).filter((f) => /^frame\d{8}\.png$/.test(f)).sort();

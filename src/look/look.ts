@@ -4,7 +4,7 @@ import { chooseArchetype } from "../archetype/check.js";
 import { findGodot, runGodot } from "../check/godot.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
-import { commonScript } from "../common/scripts.js";
+import { writeCommonScript } from "../common/scripts.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { liveCall } from "../live/client.js";
 import { fromResPath } from "../project/files.js";
@@ -213,8 +213,7 @@ async function renderOnce(root: string, options: LookOptions, passOptions: Recor
   const helper = join(dir, "look.gd");
   const script = join(dir, "look-run.gd");
   // A running session uses the same helper: leave it there when it was there before.
-  const hadHelper = existsSync(helper);
-  writeFileSync(helper, commonScript("look.gd"));
+  const madeHelper = writeCommonScript(helper, "look.gd");
   writeFileSync(script, lookScript({ scene, frames: Math.max(3, options.frames ?? 10), options: passOptions }));
   const bin = findGodot(options.godot);
   const timeoutMs = options.timeoutMs ?? 3 * 60_000;
@@ -232,7 +231,7 @@ async function renderOnce(root: string, options: LookOptions, passOptions: Recor
     return { raw: JSON.parse(line[1]!) as RawLook, scene, diagnostics };
   } finally {
     rmSync(script, { force: true });
-    if (!hadHelper) rmSync(helper, { force: true });
+    if (madeHelper) rmSync(helper, { force: true });
   }
 }
 
