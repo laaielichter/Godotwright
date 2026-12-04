@@ -215,6 +215,14 @@ node dist/cli.js --help
   Codex CLIs (`AGENT_CLIS=1`). CI runs them. The `*csharp*` ones need `dotnet` on PATH (and NuGet for the first
   restore), some also `csharp-ls`; they are skipped where those are missing.
 - Never write to stdout in code the MCP server runs: stdout is the protocol channel.
+- Static code health, without Godot: `src/review/checks/deadcode.ts` (unused private functions, parameters, locals and
+  private members, unreachable code; `nameIndex` is the one place that decides whether a name is used anywhere),
+  `src/review/checks/style.ts` (the gdlint and style-guide rules), `src/metrics/duplicates.ts` (`findDuplicates`),
+  `src/metrics/maintainability.ts` (`scriptMetrics`: cognitive complexity and the maintainability index; the formulas
+  are at the top of the file) and `src/review/checks/metrics.ts`, the review rules on top of the two. Rules in
+  `src/review/advisory.ts` are listed but take no points. Their tests are `test/review-deadcode.test.ts`,
+  `test/review-style.test.ts`, `test/metrics-duplicates.test.ts` and `test/metrics-maintainability.test.ts`; a new
+  case there needs the look-alikes that must stay quiet.
 
 ## Conventions
 

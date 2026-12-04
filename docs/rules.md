@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-120 rules used by `godotwright review`, including checks for shaders and C# scripts.
+133 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -92,12 +92,20 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `quality/class-member-order` | info | Members out of the style guide's order | Order the script as the GDScript style guide does: signals, enums, constants, @export, public, private and @onready variables, then engine callbacks, public methods, private methods. |
+| `quality/comparison-with-boolean` | info | bool compared with true or false | Use the value itself: `if x:` for `x == true`, `if not x:` for `x == false`. |
 | `quality/deep-nesting` | info | Deep nesting | Return early or extract the inner block into a function. |
+| `quality/duplicate-code` | info | Duplicate code | Extract the repeated code into one function, or into a shared script when it is in several files. |
+| `quality/duplicated-load` | info | Same file loaded more than once | Load the file once into a constant (`const NAME := preload("res://...")`) and use the constant. |
+| `quality/else-after-return` | info | else after return | Remove the `else` and dedent its body (make an `elif` a plain `if`): the branch before it always leaves. |
+| `quality/expression-not-assigned` | warning | Expression whose value is thrown away | Assign the result, use it in a condition, or remove the line (write `=` when an assignment was meant). |
 | `quality/find-children-unowned` | warning | find_children() skips nodes made by code | Pass owned = false (the last argument) to find nodes added with add_child(), which have no owner, or keep references to them. |
 | `quality/fragile-path` | info | Fragile node path | Use an @export var, a %UniqueName or a signal instead of ../.. paths. |
+| `quality/high-cognitive-complexity` | info | Function that is hard to follow | Return early instead of nesting, and move inner blocks into functions of their own. |
 | `quality/ignore-comment` | warning | godotwright-ignore comment that ignores nothing | Name rule ids as the review prints them, `# godotwright-ignore: performance/load-per-frame` (a reason goes after `--`); the comment ignores nothing for an id it does not know. |
 | `quality/interpolation-reset-every-tick` | warning | Physics interpolation reset every tick | Call reset_physics_interpolation() only after a teleport; on every tick the node draws at its raw pose and jitters. |
 | `quality/json-parse-unchecked` | warning | JSON result used without a check | JSON.parse_string() returns null for text that is not valid JSON: keep the result as Variant and check it with `is Dictionary` (or `is Array`) before you use it. |
+| `quality/line-too-long` | info | Line longer than 120 columns | Break the line inside its brackets, after a comma or an operator. |
 | `quality/long-file` | info | Long script | Split the script by responsibility (components or child nodes). |
 | `quality/long-function` | info | Long function | Split the function into smaller named steps. |
 | `quality/mojibake` | warning | Text encoded twice | Retype the characters ("Ã©" is "é" read with the wrong encoding) and save the file as UTF-8. |
@@ -112,7 +120,12 @@ to preview available mechanical fixes.
 | `quality/time-scale-not-restored` | warning | Slow motion never undone | Set Engine.time_scale back to 1.0 when the effect ends and in _exit_tree(), so the game does not stay slow. |
 | `quality/todo` | info | TODO left in code | Do the TODO, or track it outside the code. |
 | `quality/tree-test-reads-too-early` | warning | Test reads global positions before the scene is in the tree | In a SceneTree script, await process_frame after adding the scene to the root, before reading global transforms. |
+| `quality/unreachable-code` | warning | Code after return, break or continue | Remove the statements that can never run, or move the return, break or continue below them. |
 | `quality/untyped` | info | Missing static types | Add types to variables, parameters and return values (or use :=). |
+| `quality/unused-local-variable` | info | Local variable never read | Remove the variable (keep a call on its own line when it is needed for what it does), or prefix it with an underscore. |
+| `quality/unused-parameter` | info | Parameter never read | Remove the parameter and the argument its callers pass, or prefix it with an underscore (`_delta`) when the signature has to stay. |
+| `quality/unused-private-function` | info | Private function never called | Remove the function, or call it; drop the leading underscore when other scripts are meant to call it. |
+| `quality/unused-private-variable` | info | Private member never read | Remove the member and the assignments to it. |
 | `quality/unused-signal` | warning | Signal never emitted | Emit the signal where the event happens, or remove it. |
 | `quality/upgrade-note` | info | Looks or acts different after the upgrade | Check it in the new Godot and re-tune the values named in the message. |
 | `quality/visibility-margin-hysteresis` | warning | LOD margins without a fade mode | Set visibility_range_fade_mode, or leave the margins at 0 so neighbouring LOD ranges meet exactly. |
