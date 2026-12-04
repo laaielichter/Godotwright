@@ -501,6 +501,7 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
   const settingsLines = open("res://project.godot")?.lines ?? [];
 
   const usages = [...report.usages];
+  let receivers: Receivers | undefined;
   let roles: Roles = { code: false, node: false, action: false, group: false, engine: false };
   let sceneNode = false;
   if (isFile) {
@@ -529,6 +530,14 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
     if (reserved) throw new RenameError(reserved);
     const taken = findUsages(root, to).usages.filter((u) => u.kind === "definition" || u.kind === "autoload" || u.kind === "input action");
     if (taken.length) throw new RenameError(`"${to}" is already defined at ${taken[0]?.file}:${taken[0]?.line}; pick another name`);
+    // A member of the Godot class its script extends (position in a Node2D, queue_free in a Node) cannot be redefined.
+    if (code) {
+      for (const u of usages) {
+        if (u.kind !== "definition" || !/\.gd$/i.test(u.file) || !inScope(u.file)) continue;
+        const clash = (receivers ??= new Receivers(data, from)).engineClash(u.file, u.line, to);
+        if (clash) throw new RenameError(clash);
+      }
+    }
     if (group !== undefined && globalGroupLine(settingsLines, to) !== undefined) throw new RenameError(`"${to}" is already a global group in project.godot; pick another name`);
   }
 
@@ -554,7 +563,6 @@ export function planRename(root: string, from: string, to: string): { plan: Rena
       nodeRenames.set(file, done.renamedAt);
     }
   }
-  let receivers: Receivers | undefined;
   /**
    * A line of a GDScript file at `holder` with its relative paths pointing where they did before the move: preload()
    * and extends paths start from the script's folder, load() paths from res://.

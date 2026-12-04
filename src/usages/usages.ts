@@ -44,7 +44,8 @@ export interface UsageOptions extends LoadOptions {
   includeAddons?: boolean;
 }
 
-const DEFINITION = (name: string) => new RegExp(`^\\s*(?:static\\s+)?(?:func|signal|var|const|enum|class_name|class)\\s+${name}\\b`);
+// Annotations on the same line come first: `@export var speed`, `@export_range(0, 10) var speed`, `@onready var x`.
+const DEFINITION = (name: string) => new RegExp(`^\\s*(?:@\\w+(?:\\([^()]*\\))?\\s+)*(?:static\\s+)?(?:func|signal|var|const|enum|class_name|class)\\s+${name}\\b`);
 const clip = (s: string): string => {
   const t = s.trim().replace(/\s+/g, " ");
   return t.length > 140 ? `${t.slice(0, 137)}...` : t;
