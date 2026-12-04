@@ -174,6 +174,9 @@ import { GODOT_TARGET, VERSION } from "../version.js";
 import { renderInstructions } from "./instructions.js";
 import { CheckOutput, DoctorOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
+import { DocsError, projectDocs } from "../docs/docs.js";
+import { formatClassMarkdown, formatIndexMarkdown, formatUndocumented, onlyUndocumented } from "../docs/format.js";
+import { registerPrompts } from "./prompts.js";
 
 export type Tier = "cheap" | "premium";
 
@@ -2868,6 +2871,46 @@ export function createServer(options: ServerOptions = {}): McpServer {
         ),
       ),
   );
+
+  tool(
+    "godot_docs",
+    {
+      title: "API docs from ## doc comments",
+      description:
+        "The API of the project's own GDScript classes, read from the scripts and their `##` doc comments, offline. Use it to learn how to call a class of this project (instead of reading the whole file), and to see what is not documented yet. Without `class`: a table of the scripts with class_name, extends, counts of signals, properties and methods, and how many public members have a doc comment. With `class` (a class_name, res:// path or file name): its full reference: description, signals, enums with values, constants, public variables with type and default, and public functions with their signatures, each with its doc comment as Markdown (BBCode converted; @deprecated, @experimental and @tutorial kept). `undocumented: true` lists only the public members without a doc comment. Names that start with _ are private and left out; res://addons/ only when `path` points into it.",
+      inputSchema: {
+        path: pathParam,
+        class: z.string().optional().describe("one class: a class_name, a res:// path or a file name"),
+        format: z.enum(["md", "json"]).optional().describe("md (default) or json"),
+        undocumented: z.boolean().optional().describe("only the public members without a doc comment"),
+        limit: z.number().int().min(1).max(500).optional().describe("how many classes to list (default 40)"),
+        offset: z.number().int().min(0).optional().describe("skip this many classes first"),
+      },
+      annotations: readOnly,
+    },
+    async ({ path, class: className, format, undocumented, limit, offset }) =>
+      guard(() => {
+        try {
+          const report = projectDocs(where(path), { ...(className ? { class: className } : {}), base: options.base, baseFiles: options.baseFiles });
+          const from = offset ?? 0;
+          const count = limit ?? 40;
+          if (format === "json") {
+            const classes = (undocumented ? report.classes.map(onlyUndocumented) : report.classes).slice(from, from + count);
+            // Without a class, the JSON is the table: the members come with `class`.
+            const rows = className ? classes : classes.map((c) => ({ name: c.name, path: c.path, extends: c.extends, signals: c.signals.length, variables: c.variables.length, functions: c.functions.length, coverage: c.coverage }));
+            return text(`${JSON.stringify({ project: report.project, coverage: report.coverage, total: report.classes.length, offset: from, classes: rows })}\n`);
+          }
+          if (undocumented) return text(formatUndocumented(report, count, from));
+          if (className) return text(report.classes.map((c) => formatClassMarkdown(c)).join("\n"));
+          return text(formatIndexMarkdown(report, { limit: count, offset: from }));
+        } catch (error) {
+          if (error instanceof DocsError || error instanceof ProjectNotFoundError) return failure(error.message);
+          throw error;
+        }
+      }),
+  );
+
+  registerPrompts(server, enabled);
 
   if (options.lean) {
     registerTool(
