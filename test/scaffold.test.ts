@@ -144,8 +144,10 @@ describe("new script", () => {
     expect(read(root, "scripts/sprite.gd")).toBe("class_name Blinker\nextends Sprite2D\n\n\nfunc _ready() -> void:\n\tpass\n");
     // The throwaway project has no main scene; everything else is clean.
     expect(problems(root).filter((p) => !p.includes("res://project.godot"))).toEqual([]);
-    // Not even an info, apart from "nothing uses this script yet", which is true of any new script.
-    expect(reviewProject(root).findings.filter((f) => /^res:\/\/(scripts|test)\//.test(f.file) && f.rule !== "structure/unused-script")).toEqual([]);
+    // Not even an info, apart from "nothing uses this script yet", which is true of any new script, and the state machine
+    // template that this test writes twice (machine2.gd above): two scripts with the same code are duplicate code.
+    const expected = (f: { rule: string; file: string }) => f.rule === "structure/unused-script" || (f.rule === "quality/duplicate-code" && f.file === "res://scripts/machine2.gd");
+    expect(reviewProject(root).findings.filter((f) => /^res:\/\/(scripts|test)\//.test(f.file) && !expected(f))).toEqual([]);
   });
 
   it("names the input actions a character reads, and which are missing", () => {

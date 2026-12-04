@@ -151,6 +151,21 @@ const list: Rule[] = [
   { id: "structure/unused-script", category: "structure", severity: "info", title: "Script not used", fix: "Attach, reference or remove the script." },
   { id: "structure/deep-tree", category: "structure", severity: "info", title: "Deep node tree", fix: "Flatten the tree or move branches into sub-scenes." },
   { id: "structure/engine-version", category: "structure", severity: "info", title: "Engine version", fix: "Open and save the project in Godot 4.7." },
+  // Dead code (checks/deadcode.ts), duplicate code and cognitive complexity (src/metrics, checks/metrics.ts) and style
+  // (checks/style.ts), all without Godot. The ones in review/advisory.ts are listed but take no points from the score.
+  { id: "quality/unused-private-function", category: "quality", severity: "info", title: "Private function never called", fix: "Remove the function, or call it; drop the leading underscore when other scripts are meant to call it." },
+  { id: "quality/unused-parameter", category: "quality", severity: "info", title: "Parameter never read", fix: "Remove the parameter and the argument its callers pass, or prefix it with an underscore (`_delta`) when the signature has to stay." },
+  { id: "quality/unused-local-variable", category: "quality", severity: "info", title: "Local variable never read", fix: "Remove the variable (keep a call on its own line when it is needed for what it does), or prefix it with an underscore." },
+  { id: "quality/unused-private-variable", category: "quality", severity: "info", title: "Private member never read", fix: "Remove the member and the assignments to it." },
+  { id: "quality/unreachable-code", category: "quality", severity: "warning", title: "Code after return, break or continue", fix: "Remove the statements that can never run, or move the return, break or continue below them." },
+  { id: "quality/duplicate-code", category: "quality", severity: "info", title: "Duplicate code", fix: "Extract the repeated code into one function, or into a shared script when it is in several files." },
+  { id: "quality/high-cognitive-complexity", category: "quality", severity: "info", title: "Function that is hard to follow", fix: "Return early instead of nesting, and move inner blocks into functions of their own." },
+  { id: "quality/else-after-return", category: "quality", severity: "info", title: "else after return", fix: "Remove the `else` and dedent its body (make an `elif` a plain `if`): the branch before it always leaves." },
+  { id: "quality/duplicated-load", category: "quality", severity: "info", title: "Same file loaded more than once", fix: "Load the file once into a constant (`const NAME := preload(\"res://...\")`) and use the constant." },
+  { id: "quality/line-too-long", category: "quality", severity: "info", title: "Line longer than 120 columns", fix: "Break the line inside its brackets, after a comma or an operator." },
+  { id: "quality/class-member-order", category: "quality", severity: "info", title: "Members out of the style guide's order", fix: "Order the script as the GDScript style guide does: signals, enums, constants, @export, public, private and @onready variables, then engine callbacks, public methods, private methods." },
+  { id: "quality/comparison-with-boolean", category: "quality", severity: "info", title: "bool compared with true or false", fix: "Use the value itself: `if x:` for `x == true`, `if not x:` for `x == false`." },
+  { id: "quality/expression-not-assigned", category: "quality", severity: "warning", title: "Expression whose value is thrown away", fix: "Assign the result, use it in a condition, or remove the line (write `=` when an assignment was meant)." },
 ];
 
 export const RULES: Record<string, Rule> = Object.fromEntries(list.map((r) => [r.id, r]));
