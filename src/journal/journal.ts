@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative } from "node:path";
 import { applyLearningUndo, saveLearning, type LearningUndo } from "../learn/store.js";
-import { fromResPath, isInside, toResPath } from "../project/files.js";
+import { fromResPath, isInside, leavesProject, toResPath } from "../project/files.js";
 import { localDataDir } from "../project/local-dir.js";
 import { assertWritable } from "../project/protect.js";
 import { projectRootOf } from "../scan/scan.js";
@@ -129,6 +129,24 @@ function entryIds(root: string): { id: number; dir: string }[] {
     .sort((a, b) => a.id - b.id);
 }
 
+/** A write the journal refused or the disk failed, after the call's earlier writes were put back. */
+export class JournalWriteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JournalWriteError";
+  }
+}
+
+/** Removes a folder and the folders in it when none of them holds a file. */
+function removeEmptyDirs(dir: string): void {
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) if (e.isDirectory()) removeEmptyDirs(join(dir, e.name));
+    rmdirSync(dir);
+  } catch {
+    // Something is in it, or it is gone: it stays.
+  }
+}
+
 /** One call's writes. Writes go through it; commit() stores the entry when anything was written. */
 export class JournalWriter {
   private readonly root: string;
@@ -146,6 +164,8 @@ export class JournalWriter {
   private learning: LearningUndo | undefined;
   /** Files outside the project this call may write and keep (the dream's files in the private state folder). */
   private readonly outside = new Set<string>();
+  /** Folders this call made for its files, first made first. */
+  private readonly madeDirs: string[] = [];
 
   /** The folder this call's entry goes into (the project's journal, or the private one). */
   private readonly entriesDir: string;
@@ -217,6 +237,7 @@ export class JournalWriter {
 
   /** Remember the file as it is now, the first time this call touches it (before a write made elsewhere). */
   remember(full: string): void {
+    this.boundary(full);
     const res = this.tracked(full);
     if (res === undefined) return;
     this.unmove(res);
@@ -234,11 +255,93 @@ export class JournalWriter {
     }
   }
 
+  /**
+   * Refuses a path that is in the project by name but not in fact: a folder or file on the way is a symbolic link that
+   * leaves the project, so the write would land outside it. What this call wrote before is put back first.
+   */
+  private boundary(full: string): void {
+    if (this.outside.has(full) || !isInside(this.root, full)) return;
+    const real = leavesProject(this.root, full);
+    if (real === undefined) return;
+    this.fail(`${toResPath(this.root, full)} is a link that leaves the project, or lies behind one (it really is ${real}); Godotwright writes only inside ${this.root}`);
+  }
+
+  /** Makes the folder of a file, and remembers the folders it had to make (a rollback removes them again). */
+  private folderFor(full: string): void {
+    const made = mkdirSync(dirname(full), { recursive: true });
+    if (made) this.madeDirs.push(made);
+  }
+
+  /**
+   * Puts every file this call touched back as it was, newest move first. Returns the res:// paths it could not put
+   * back (no copy was kept, or the disk refused again).
+   */
+  private rollback(): string[] {
+    const failed: string[] = [];
+    for (const m of [...this.moves].reverse()) {
+      const from = fromResPath(this.root, m.from);
+      try {
+        mkdirSync(dirname(from), { recursive: true });
+        renameSync(fromResPath(this.root, m.to), from);
+      } catch {
+        failed.push(m.to);
+      }
+    }
+    for (const [file, b] of this.before) {
+      const full = fromResPath(this.root, file);
+      try {
+        if (!b.existed) rmSync(full, { force: true });
+        else if (b.data) {
+          // Only a file that differs is written: one that was remembered and never reached stays untouched.
+          const now = JournalWriter.state(full);
+          if (!now.data || !now.data.equals(b.data)) {
+            mkdirSync(dirname(full), { recursive: true });
+            writeFileSync(full, b.data);
+          }
+        } else failed.push(file);
+      } catch {
+        failed.push(file);
+      }
+    }
+    for (const dir of this.madeDirs.reverse()) removeEmptyDirs(dir);
+    this.madeDirs.length = 0;
+    return failed;
+  }
+
+  /**
+   * A write of this call failed: the files written before it are put back, so the project is as it was. Only when a
+   * file cannot be put back is the entry stored instead, so `undo` can still try.
+   */
+  private fail(reason: string, touched = this.before.size + this.moves.length): never {
+    const failed = this.before.size + this.moves.length ? this.rollback() : [];
+    if (failed.length) {
+      const id = this.commit();
+      throw new JournalWriteError(`${reason}. ${failed.length} file${failed.length === 1 ? "" : "s"} written before it could not be put back (${failed.slice(0, 5).join(", ")})${id === undefined ? "" : `; journal #${id} holds what was kept: godot_undo`}`);
+    }
+    this.before.clear();
+    this.moves.length = 0;
+    throw new JournalWriteError(`${reason}. Nothing was changed${touched ? `: what was written before it (${touched} file${touched === 1 ? "" : "s"}) was put back` : ""}`);
+  }
+
+  /** Runs one disk operation of this call; when the disk refuses it, the call is rolled back (see `fail`). */
+  private disk(full: string, done: number, op: () => void): void {
+    try {
+      op();
+    } catch (error) {
+      const res = this.tracked(full) ?? full;
+      this.fail(`could not write ${res}: ${error instanceof Error ? error.message : String(error)}`, done);
+    }
+  }
+
   write(full: string, data: string | Uint8Array): void {
+    this.boundary(full);
     this.guard(full);
+    const done = this.before.size + this.moves.length;
     this.remember(full);
-    mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, data);
+    this.disk(full, done, () => {
+      this.folderFor(full);
+      writeFileSync(full, data);
+    });
   }
 
   /**
@@ -246,8 +349,11 @@ export class JournalWriter {
    * copy (undo renames it back, whatever its size); anything else keeps copies, as a write does.
    */
   move(from: string, to: string): void {
+    this.boundary(from);
+    this.boundary(to);
     this.guard(from);
     this.guard(to);
+    const done = this.before.size + this.moves.length;
     const source = this.tracked(from);
     const target = this.tracked(to);
     const involved = (res: string) => this.moves.some((m) => m.from === res || m.to === res);
@@ -256,14 +362,18 @@ export class JournalWriter {
       if (chained && chained.from === target) {
         // Back where it was before this call: nothing left to undo for it.
         this.moves.splice(this.moves.indexOf(chained), 1);
-        mkdirSync(dirname(to), { recursive: true });
-        renameSync(from, to);
+        this.disk(to, done, () => {
+          this.folderFor(to);
+          renameSync(from, to);
+        });
         return;
       }
       const free = !this.before.has(target) && !involved(target) && !existsSync(to);
       if (free && (chained || (!this.before.has(source) && isFile(from)))) {
-        mkdirSync(dirname(to), { recursive: true });
-        renameSync(from, to);
+        this.disk(to, done, () => {
+          this.folderFor(to);
+          renameSync(from, to);
+        });
         if (chained) chained.to = target;
         else this.moves.push({ from: source, to: target });
         return;
@@ -271,8 +381,10 @@ export class JournalWriter {
     }
     this.remember(from);
     this.remember(to);
-    mkdirSync(dirname(to), { recursive: true });
-    renameSync(from, to);
+    this.disk(to, done, () => {
+      this.folderFor(to);
+      renameSync(from, to);
+    });
   }
 
   /**

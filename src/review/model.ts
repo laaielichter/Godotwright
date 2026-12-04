@@ -442,10 +442,19 @@ export class ProjectModel {
     const v = model.outline.variables.find((x) => x.name === name);
     if (!v) return undefined;
     if (v.type) return this.typeFromAnnotation(v.type, model);
-    const line = this.lineAt(model.script, v.line);
-    const init = line ? /:?=\s*(.*?)(?::\s*)?$/.exec(line.text.replace(/^.*?\bvar\s+\w+\s*/, ""))?.[1] : undefined;
-    return init && v.inferred ? this.literalType(init, model) : undefined;
+    if (!v.inferred) return undefined;
+    // Read once per variable: a long function names the same member thousands of times.
+    const key = `${model.script}:${v.line}:${name}`;
+    let init = this.initializers.get(key);
+    if (init === undefined) {
+      const line = this.lineAt(model.script, v.line);
+      init = (line ? /:?=\s*(.*?)(?::\s*)?$/.exec(line.text.replace(/^.*?\bvar\s+\w+\s*/, ""))?.[1] : undefined) ?? "";
+      this.initializers.set(key, init);
+    }
+    return init ? this.literalType(init, model) : undefined;
   }
+
+  private readonly initializers = new Map<string, string>();
 
   /** The class (inner or top-level) and function that contain a line of a script. */
   scopeAt(path: string, line: number): { model: ClassModel; fn?: FunctionInfo } | undefined {

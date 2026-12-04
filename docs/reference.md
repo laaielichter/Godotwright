@@ -1190,7 +1190,9 @@ what to write instead. Shaders stored inside scenes are not rewritten.
 godotwright review --only-new
 ```
 
-Every review remembers its findings in `.godot/godotwright/review-last.json` (Godot projects ignore `.godot/` in git). With
+Every review remembers its findings in Godotwright's state folder (`$GODOTWRIGHT_HOME`, else the usual place for your
+system), in a file named by a hash of the project folder: a review writes nothing into the project. `--no-remember`
+(and a `--read-only` MCP server) skips that too. With
 `--only-new` (MCP: `only_new: true`) the next review prints the findings that are new since then in full, the ones you
 already saw as one short line each (`file:line [rule]`), and how many are fixed. A finding keeps its identity when its
 line moves. An agent fixing a long list reads the list once instead of after every edit.

@@ -480,6 +480,21 @@ export function mergeKindOf(file: string): MergeKind | undefined {
  * file. Throws a VariantParseError when one of the three is not a file Godot's text format can hold.
  */
 export function mergeText(base: string, ours: string, theirs: string, kind: MergeKind, options: MergeOptions = {}): MergeResult {
+  // The three are merged with \n line ends, and the result gets the line ends of the file it replaces: ours (the
+  // working tree's), or theirs when ours has no line at all. A side that differs only in line ends has not changed.
+  const lf = (s: string) => s.replace(/\r\n/g, "\n");
+  const result = mergeLf(lf(base), lf(ours), lf(theirs), kind, options);
+  if (result.trivial === "same" || result.trivial === "ours") return { ...result, text: ours };
+  const crlf = (s: string) => {
+    const pairs = s.split("\r\n").length - 1;
+    const all = s.split("\n").length - 1;
+    return all === 0 ? undefined : pairs * 2 >= all;
+  };
+  const windows = crlf(ours) ?? crlf(theirs) ?? false;
+  return windows ? { ...result, text: lf(result.text).replace(/\n/g, "\r\n") } : result;
+}
+
+function mergeLf(base: string, ours: string, theirs: string, kind: MergeKind, options: MergeOptions): MergeResult {
   const prefer = options.prefer ?? "ours";
   const out: MergeResult = { text: ours, kind, conflicts: [], applied: [], repaired: [] };
   const norm = (s: string) => s.replace(/\r\n/g, "\n");

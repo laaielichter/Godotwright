@@ -890,7 +890,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (pm.singletons.has(name)) return { type: native(name), exact: true };
       const cls = pm.resolveTypeName(name, model, true);
       if (cls) return { type: cls, exact: true };
-      if (api.lookup(name).entries.some((e) => e.owner === "@GlobalScope" || e.owner === "@GDScript")) return undefined;
+      if (api.globalOwners(name).length > 0) return undefined;
       // `Variant` is the namespace of the dotted global enums (`Variant.Type`, `Variant.Operator`), not a missing class.
       const enumNamespace = [...pm.globalEnums].some((e) => e.startsWith(`${name}.`));
       if (followedByDot && /^[A-Z]/.test(name) && !options.foreignClasses && !enumNamespace) {
@@ -920,7 +920,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       const renamed = api.renamedMember(name);
       if (!renamed || (renamed.kind !== "property" && renamed.kind !== "constant")) return;
       if (pm.chain(model).some((c) => c.dynamic) || unresolvedBase(model) || declaredInChain(name)) return;
-      const global = renamed.kind === "constant" && api.lookup(renamed.to).entries.some((e) => e.owner === "@GlobalScope");
+      const global = renamed.kind === "constant" && api.globalOwners(renamed.to).includes("@GlobalScope");
       if (!global && !pm.memberOf(selfType, renamed.to)) return;
       report("api/unknown-member", ll.line, `"${name}" does not exist on ${typeLabel(selfType)} in Godot 4.7.${renameHint(name, "member")}`);
     }

@@ -25,7 +25,7 @@ import { formatLookup, formatSearch } from "../api/format.js";
 import {
   checkLearning,
   lookupLearning,
-  reviewLearning,
+  reviewLearningAsync,
 } from "../learn/hooks.js";
 import { formatMigration, migrateProject, migrateProjectChecked } from "../migrate/migrate.js";
 import { formatShaderReport, shaderReport } from "../shader/shader.js";
@@ -86,7 +86,7 @@ import { formatDiagnostic } from "../check/log.js";
 import { findProjectRoot, listProjectFiles } from "../project/files.js";
 import { formatControls, formatFinding } from "../review/format.js";
 import { checkView, countsInAll, filesOnly, inView, narrowsKinds, showsInfos, viewLabel, SEVERITIES, type FindingView } from "../review/control.js";
-import { reviewScope, type ReviewReport } from "../review/review.js";
+import { breathe, reviewScope, type ReviewReport } from "../review/review.js";
 import { CATEGORIES, RULES, type Category, type Severity } from "../review/rules.js";
 import { formatProjectMap, plural, type Detail } from "../scan/format.js";
 import { ProjectNotFoundError, scanProject } from "../scan/scan.js";
@@ -174,6 +174,7 @@ import { GODOT_TARGET, VERSION } from "../version.js";
 import { renderInstructions } from "./instructions.js";
 import { CheckOutput, DoctorOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
+import { capAnswer } from "./cap.js";
 import { strictParams } from "./strict.js";
 import { DocsError, projectDocs } from "../docs/docs.js";
 import { formatClassMarkdown, formatIndexMarkdown, formatUndocumented, onlyUndocumented } from "../docs/format.js";
@@ -285,7 +286,12 @@ export function createServer(options: ServerOptions = {}): McpServer {
     const run = async (args: Record<string, unknown>, extra: Extra) => {
       const why = options.readOnly ? readOnlyRefusal(name, args ?? {}) : undefined;
       if (why) return failure(why);
-      return withRun(runContext(extra), async () => cb(args, extra));
+      const answer = await withRun(runContext(extra), async () => cb(args, extra));
+      // A tool that worked without a pause has not yet seen what arrived meanwhile: let a `notifications/cancelled`
+      // for this call in, so its answer is dropped instead of sent.
+      await breathe();
+      // No answer is bigger than a client can take: cut at a line, with the totals and how to get the rest (cap.ts).
+      return capAnswer(name, answer, { ...(typeof args?.offset === "number" ? { offset: args.offset } : {}) });
     };
     if (options.lean) {
       const c = config as { title?: string; description?: string; inputSchema?: Record<string, z.ZodType> };
@@ -309,6 +315,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     .describe(
       "project folder, or a file or folder inside it (relative to the server's folder; default: the current project)",
     );
+  const offsetParam = z.number().int().min(0).optional().describe("for an answer that was truncated: the line to go on from (the answer names it)");
   const readOnly = {
     readOnlyHint: true,
     destructiveHint: false,
@@ -329,7 +336,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
       title: "Map the Godot project",
       description:
         "Map a Godot 4 project from its files, without running Godot: scenes with node trees, scripts with class_name, signals, functions and exports, autoloads, input actions, key settings, and broken references. Call this first in a project, and again after large changes. For one name use godot_usages; for engine classes use godot_api. `detail` brief gives one line per scene and script; full adds node trees with line numbers, signal connections, input events and settings. Read-only. Returns an error when there is no project.godot at or above `path`.",
-      inputSchema: { path: pathParam, detail: detailParam },
+      inputSchema: { path: pathParam, detail: detailParam, offset: offsetParam },
       annotations: readOnly,
     },
     async ({ path, detail }) =>
@@ -403,7 +410,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "AAA review",
       description:
-        "Static AAA review, no Godot needed: API correctness (Godot 3 code, unknown classes, members and signals, argument counts, input actions), performance, code quality, structure. A 0-100 score per category, then one line per finding (`res://file.gd:12: error [rule] message`); `detail` full adds fixes. `files`, `rules`, `categories`, `severities` narrow the list, not the scores. `code` + `file`: review unsaved GDScript. `only_new` in a fix loop: new findings in full, seen ones short, the number fixed. Older 4.x projects also get the changes up to 4.7 (`from`/`target`). Never changes code (keeps the last review in .godot/godotwright/, counts rule hits locally). Keep a finding on purpose: `# godotwright-ignore: rule-id` on its line or the one above, or godotwright.json review.rules {id: off|error|warning|info}; counted in `ignored`. Engine-only errors: godot_check; all rules: godot_checklist.",
+        "Static AAA review, no Godot needed: API correctness (Godot 3 code, unknown classes, members and signals, argument counts, input actions), performance, code quality, structure. A 0-100 score per category, then one line per finding (`res://file.gd:12: error [rule] message`); `detail` full adds fixes. `files`, `rules`, `categories`, `severities` narrow the list, not the scores. `code` + `file`: review unsaved GDScript. `only_new` in a fix loop: new findings in full, seen ones short, the number fixed. Older 4.x projects also get the changes up to 4.7 (`from`/`target`). Writes nothing in the project (the last review and rule counts go to Godotwright's state folder; a read-only server does not keep the review). Keep a finding on purpose: `# godotwright-ignore: rule-id` on its line or the one above, or godotwright.json review.rules {id: off|error|warning|info}; counted in `ignored`. Engine-only errors: godot_check; all rules: godot_checklist.",
       inputSchema: {
         path: pathParam,
         files: z
@@ -442,8 +449,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
       outputSchema: ReviewOutput,
       annotations: writesLearning,
     },
-    async ({ path, files, rules, categories, severities, code, file, only_new, target: targetVersion, from, include_addons, detail }) =>
-      guard(() => {
+    async ({ path, files, rules, categories, severities, code, file, only_new, target: targetVersion, from, include_addons, detail }, extra) =>
+      guardAsync(async () => {
         if (code !== undefined && !file)
           return failure("Pass `file` (a res:// path) together with `code`.");
         const target = file ? resPath(file) : undefined;
@@ -459,20 +466,21 @@ export function createServer(options: ServerOptions = {}): McpServer {
         // Addons are left out of a project review, but a file named there is reviewed (only that one): "no errors" for
         // a file that was never looked at is a false all-clear.
         const scope = { includeAddons: include_addons === true, alsoInScope: focus.filter(inAddons) };
-        const report = reviewLearning(dir, {
+        // In slices, so a ping or another call is answered while a big project is reviewed, and a cancel stops it.
+        const report = await reviewLearningAsync(dir, {
           base: options.base,
           baseFiles: options.baseFiles,
           overrides,
           ...scope,
           ...(targetVersion ? { target: targetVersion } : {}),
           ...(from ? { from } : {}),
-        });
+        }, extra.signal);
         const missing = focus.length
           ? unknownFiles(dir, focus, overrides ?? {})
           : [];
         // Unsaved code is a what-if: it does not become the memory the next delta compares with.
         const delta = reviewDelta(dir, report, {
-          remember: code === undefined,
+          remember: code === undefined && !options.readOnly,
           reviewed: reviewScope(scope),
         });
         // Infos are left out of brief output, unless a rule or the severity info was asked for by name.
@@ -515,6 +523,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
             "what to look for, e.g. take_damage, health_changed, Player, jump, res://scenes/enemy.tscn",
           ),
         path: pathParam,
+        offset: offsetParam,
       },
       annotations: readOnly,
     },

@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 import { createServer } from "../src/mcp/server.js";
-import { forgetReview, formatDelta, reviewDelta } from "../src/review/delta.js";
+import { forgetReview, formatDelta, reviewDelta, reviewMemoryFile } from "../src/review/delta.js";
 import { reviewProject } from "../src/review/review.js";
 import { makeProject, runCli } from "./helpers.js";
 
@@ -20,7 +20,9 @@ describe("review delta", () => {
     const first = reviewDelta(root, reviewProject(root));
     expect(first.first).toBe(true);
     expect(first.fresh.length).toBe(2);
-    expect(existsSync(`${root}/.godot/godotwright/review-last.json`)).toBe(true);
+    // The memory is in Godotwright's state folder: a review writes nothing into the project.
+    expect(existsSync(reviewMemoryFile(root)!)).toBe(true);
+    expect(existsSync(`${root}/.godot`)).toBe(false);
 
     writeFileSync(`${root}/a.gd`, FIXED);
     const second = reviewDelta(root, reviewProject(root));
@@ -60,7 +62,8 @@ describe("review delta", () => {
     const root = project("extends Node\n");
     const d = reviewDelta(root, reviewProject(root), { remember: false });
     expect(d.first).toBe(true);
-    expect(existsSync(`${root}/.godot/godotwright/review-last.json`)).toBe(false);
+    expect(existsSync(reviewMemoryFile(root)!)).toBe(false);
+    expect(existsSync(`${root}/.godot`)).toBe(false);
     expect(formatDelta({ fresh: [], open: [], fixed: 2, previous: 2, first: false })).toContain("no findings");
   });
 

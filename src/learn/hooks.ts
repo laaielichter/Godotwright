@@ -1,6 +1,6 @@
 import type { GodotApi, LookupResult } from "../api/api.js";
 import { checkProject, type CheckOptions, type CheckResult } from "../check/check.js";
-import { reviewProject, type ReviewOptions, type ReviewReport } from "../review/review.js";
+import { reviewProject, reviewProjectAsync, type ReviewOptions, type ReviewReport } from "../review/review.js";
 import { bundledLearning } from "./bundled.js";
 import { emptyLearning } from "./store.js";
 import { currentLearning, learnedHints, recordApiLookup, recordCheck, recordReview } from "./learn.js";
@@ -14,6 +14,14 @@ export function reviewLearning(path: string, options: ReviewOptions = {}): Revie
   const learning = currentLearning();
   // Shared knowledge applies even with local learning off; it holds nothing personal.
   const report = reviewProject(path, { ...options, learning: learning ?? emptyLearning(), shared: bundledLearning() });
+  if (learning) recordReview(report);
+  return report;
+}
+
+/** `reviewLearning` for the MCP server: the review gives way to other requests and stops when the call is cancelled. */
+export async function reviewLearningAsync(path: string, options: ReviewOptions = {}, signal?: AbortSignal): Promise<ReviewReport> {
+  const learning = currentLearning();
+  const report = await reviewProjectAsync(path, { ...options, learning: learning ?? emptyLearning(), shared: bundledLearning() }, { ...(signal ? { signal } : {}) });
   if (learning) recordReview(report);
   return report;
 }

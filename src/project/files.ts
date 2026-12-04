@@ -1,5 +1,5 @@
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseResourceText, type ResourceFile } from "../godot/scene.js";
 
 /** Folders Godot never treats as project content: hidden ones (.godot, .git, a Python venv) and node_modules. */
@@ -111,6 +111,40 @@ export function realResPath(dir: string, resPath: string): string | undefined {
 export function isInside(dir: string, path: string): boolean {
   const rel = relative(dir, path);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * Where a write to `path` would really land when that is outside `dir`: a folder or file on the way is a symbolic link
+ * that leaves the project (`res://shared/x.gd` with `shared -> ../other`). Undefined when the write stays inside `dir`.
+ * The part of the path that does not exist yet is taken as written; a link whose target is gone counts as outside.
+ */
+export function leavesProject(dir: string, path: string): string | undefined {
+  let realDir: string;
+  try {
+    realDir = realpathSync(dir);
+  } catch {
+    return undefined;
+  }
+  const rest: string[] = [];
+  let at = path;
+  for (;;) {
+    try {
+      const real = join(realpathSync(at), ...rest);
+      return isInside(realDir, real) ? undefined : real;
+    } catch {
+      let dangling = false;
+      try {
+        dangling = lstatSync(at).isSymbolicLink();
+      } catch {
+        // Not there at all: look at its folder.
+      }
+      if (dangling) return at;
+    }
+    const parent = dirname(at);
+    if (parent === at) return undefined;
+    rest.unshift(basename(at));
+    at = parent;
+  }
 }
 
 /** Resolves a path relative to the directory of `from` (both `res://`). */
