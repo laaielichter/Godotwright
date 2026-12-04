@@ -361,7 +361,8 @@ describe("a script that does not parse is not a clean script", () => {
     expect(scriptParseProblem("extends Node\nvar a = [1, 2)\n")).toMatchObject({ line: 2, message: '")" closes the "[" opened at line 2; "]" is missing' });
     expect(scriptParseProblem("extends Node\nfunc f():\n\tpass\n)\n")).toMatchObject({ line: 4 });
     expect(scriptParseProblem("extends Node\0\u0001binary")?.message).toContain("NUL byte");
-    expect(scriptParseProblem("<<<<<<< HEAD\nvar a = [\n=======\nvar a = [1]\n>>>>>>> theirs\n")).toMatchObject({ line: 2 });
+    // The merge marker is the first thing no parser gets past, before the bracket the conflict leaves open.
+    expect(scriptParseProblem("<<<<<<< HEAD\nvar a = [\n=======\nvar a = [1]\n>>>>>>> theirs\n")).toMatchObject({ line: 1 });
   });
 
   it("stays quiet on valid GDScript that looks odd", () => {

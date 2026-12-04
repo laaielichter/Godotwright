@@ -45,6 +45,30 @@ export function catalogue(tools: ReadonlyMap<string, LeanTool>): string {
   return out.join("\n");
 }
 
+/** One line per set with only the names to pass to `godot`: short enough for a tool description. */
+export function names(tools: ReadonlyMap<string, LeanTool>): string {
+  const out: string[] = [];
+  for (const set of TOOLSET_NAMES) {
+    const here = TOOLSETS[set].filter((name) => tools.has(name));
+    if (here.length) out.push(`${set}: ${here.map(short).join(", ")}`);
+  }
+  return out.join("\n");
+}
+
+/** Some MCP clients refuse a tool description over this many characters. */
+export const MAX_DESCRIPTION = 1024;
+
+/**
+ * The description of the lean `godot` tool: how to call it and the tool names by set (the titles are in
+ * `godot_help`), held to {@link MAX_DESCRIPTION}. When even the names do not fit, it points to `godot_help`.
+ */
+export function leanDescription(tools: ReadonlyMap<string, LeanTool>): string {
+  const head = `Run one of Godotwright's Godot 4.7 tools by name: {"tool": "review", "args": {"files": ["res://player.gd"]}}.`;
+  const tail = `Read a tool's parameters first with godot_help {"tool": name}; godot_help without arguments says what each tool is for. Results are the tool's own.`;
+  const full = `${head} The tools, by set:\n${names(tools)}\n${tail}`;
+  return full.length <= MAX_DESCRIPTION ? full : `${head} ${tail}`;
+}
+
 type Json = { type?: string | string[]; enum?: unknown[]; items?: Json; anyOf?: Json[]; description?: string; properties?: Record<string, Json>; required?: string[]; minimum?: number; maximum?: number; default?: unknown };
 
 function typeText(s: Json | undefined): string {

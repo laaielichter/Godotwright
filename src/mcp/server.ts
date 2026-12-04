@@ -132,7 +132,7 @@ import { formatTranslations, translations } from "../scaffold/translations.js";
 import { editTilemap, formatTilemapPlan, formatTilemapReport, readTilemap, TilemapError, type TilemapEditArgs } from "../tilemap/tilemap.js";
 import { formatImpact, impactOf } from "../impact/impact.js";
 import { collisionMap, formatBetween, formatBits, formatCollisions } from "../collisions/collisions.js";
-import { LEAN_NOTE, catalogue, checkArgs, findTool, help, unknownTool, type LeanTool } from "./lean.js";
+import { LEAN_NOTE, checkArgs, findTool, help, leanDescription, unknownTool, type LeanTool } from "./lean.js";
 import { gameRequest, newDiagnostics, readSession, reloadScripts, startSession, stepPayload, stopSession } from "../session/session.js";
 import {
   ScenarioError,
@@ -3007,14 +3007,14 @@ export function createServer(options: ServerOptions = {}): McpServer {
       }),
   );
 
-  registerPrompts(server, enabled);
+  registerPrompts(server, enabled, options.readOnly === true);
 
   if (options.lean) {
     registerTool(
       "godot",
       {
         title: "Run a Godotwright tool",
-        description: `Run one of Godotwright's Godot 4.7 tools by name: {"tool": "review", "args": {"files": ["res://player.gd"]}}. The tools, by set, as name (what it is for):\n${catalogue(leanTools)}\nRead a tool's parameters first with godot_help {"tool": name}; a call with a wrong or missing argument answers with the parameters. Results are the tool's own.`,
+        description: leanDescription(leanTools),
         inputSchema: {
           tool: z.string().describe("the tool to run, e.g. review, check, api, scan, diff (with or without godot_)"),
           args: z.record(z.string(), z.unknown()).optional().describe("the tool's arguments, as godot_help lists them"),

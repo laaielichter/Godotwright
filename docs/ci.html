@@ -255,7 +255,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.12.0
+      - uses: laaielichter/godotwright@v0.12.1
         with: { comment: "true" }</code></pre><button class="copy" type="button">Copy</button></div>
       <p class="sub">For a review only, which needs no Godot download, add <code>review-only: "true"</code>. Without <code>comment</code>, the receipt goes to the job summary only, and the job needs just <code>contents: read</code>.</p>
     </div>
@@ -333,12 +333,12 @@ res://scripts/old_player.gd:11: <span class="e">error</span> [api/godot3-syntax]
       <h2>Findings inline, or a plain review</h2>
       <p class="sub">The action prints review findings and Godot check diagnostics as GitHub Actions annotations by default. They appear on the changed file and line without code-scanning permissions. Set <code>annotations: "false"</code> to turn them off. For the CLI, use <code>godotwright review --github</code> or <code>godotwright ci --annotations annotations.txt</code> and print the file in a workflow step.</p>
       <p class="sub">You can also upload the review as SARIF to GitHub code scanning (needs <code>security-events: write</code> and code scanning turned on):</p>
-      <div class="cmd"><pre><code>- run: npx --yes godotwright@0.12.0 review . --sarif &gt; godotwright.sarif || true
+      <div class="cmd"><pre><code>- run: npx --yes godotwright@0.12.1 review . --sarif &gt; godotwright.sarif || true
 - uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: godotwright.sarif</code></pre><button class="copy" type="button">Copy</button></div>
       <p class="sub">Or fail a build on errors or a low score, in any CI that has Node.js 22.12 or newer:</p>
-      <div class="cmd"><pre><code>npx --yes godotwright@0.12.0 review . --min-score 80</code></pre><button class="copy" type="button">Copy</button></div>
+      <div class="cmd"><pre><code>npx --yes godotwright@0.12.1 review . --min-score 80</code></pre><button class="copy" type="button">Copy</button></div>
       <p class="sub">Show only some findings with <code>--rule</code>, <code>--category</code> and <code>--severity</code>, in text, <code>--json</code>, <code>--sarif</code> and <code>--github</code> alike. The scores, the counts and the exit code stay those of the whole project, so a filter never hides a failure. A finding the team keeps on purpose is ignored with <code># godotwright-ignore: rule-id -- reason</code> on its line, or with a rule turned off in <code>godotwright.json</code>; then the review, <code>ci</code> and the action all leave it out of the exit code, and it shows as a SARIF suppression.</p>
       <div class="cmd"><pre><code>npx --yes godotwright review . --severity error --github</code></pre><button class="copy" type="button">Copy</button></div>
       <p class="sub">In <code>godotwright.json</code>, for the whole project:</p>
@@ -361,7 +361,7 @@ res://scripts/old_player.gd:11: <span class="e">error</span> [api/godot3-syntax]
     <div class="wrap">
       <h2>Keep the bugs a monkey found fixed</h2>
       <p class="sub">New in 0.12.0. <code>godotwright explore</code> lets a seeded monkey play the game headless and returns each script error, crash, hang or broken claim with the smallest input that still does it. <code>--save</code> keeps each one in <code>.godotwright/explore/</code>; commit that folder. <code>explore --replay</code> plays every kept repro again and exits with 1 while one still fails, so a fixed bug stays fixed. It runs the game, so the runner needs Godot 4.7 (set <code>GODOT</code> to its path), and it is not part of the receipt: add it as its own step.</p>
-      <div class="cmd"><pre><code>- run: npx --yes godotwright@0.12.0 explore --replay</code></pre><button class="copy" type="button">Copy</button></div>
+      <div class="cmd"><pre><code>- run: npx --yes godotwright@0.12.1 explore --replay</code></pre><button class="copy" type="button">Copy</button></div>
       <p class="sub">Every run gets a new, empty <code>user://</code>, so a replay never reads or changes saves left on the runner. How the monkey plays and what it does not do: <a href="https://github.com/laaielichter/Godotwright/blob/main/docs/explore.md">the explore guide</a>.</p>
     </div>
   </section>

@@ -59,6 +59,14 @@ export function collapseLiteral(code: string): string | undefined {
   return code.slice(0, at) + empty;
 }
 
+/** The statement as written, for each statement collapseLongLiterals emptied. */
+const before = new WeakMap<object, { text: string; code: string; line: number }>();
+
+/** The statement as the script has it, before collapseLongLiterals emptied its literal (or the statement itself). */
+export function uncollapsed<T extends { text: string; code: string }>(ll: T): T {
+  return (before.get(ll) as T | undefined) ?? ll;
+}
+
 /**
  * Empties the big literals of a project's scripts before the review reads them, so a constant of 200 KB costs what a
  * short one costs. Only the review's own copy of the project changes; the files are never touched.
@@ -78,7 +86,9 @@ export function collapseLongLiterals(data: ProjectData): void {
         physical[ll.line - 1] = indent + short;
         for (let n = ll.line; n < ll.endLine && n < physical.length; n++) physical[n] = "";
       }
-      return { ...ll, text: short, code: short };
+      const collapsed = { ...ll, text: short, code: short };
+      before.set(collapsed, ll);
+      return collapsed;
     });
     if (!changed) continue;
     data.scripts.set(path, { ...outline, logicalLines: lines });

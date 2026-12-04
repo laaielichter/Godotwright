@@ -31,8 +31,33 @@ export function tokenize(code: string): Token[] {
   return out;
 }
 
-/** Index of the token that closes the bracket at `open`, or the last index. */
+/** The closing index of every bracket of a token list, made once per list (see closeIndex). */
+const matches = new WeakMap<Token[], { length: number; close: Int32Array }>();
+
+/**
+ * Index of the token that closes the bracket at `open`, or the last index. The pairs of a token list are found once,
+ * in one pass with a stack, so a long line of nested calls costs no more than a short one per lookup.
+ */
 export function closeIndex(tokens: Token[], open: number): number {
+  const first = tokens[open]?.t;
+  if (first !== "(" && first !== "[" && first !== "{") return scanClose(tokens, open);
+  let known = matches.get(tokens);
+  if (!known || known.length !== tokens.length) {
+    const close = new Int32Array(tokens.length).fill(tokens.length - 1);
+    const stack: number[] = [];
+    for (let j = 0; j < tokens.length; j++) {
+      const t = tokens[j]!.t;
+      if (t === "(" || t === "[" || t === "{") stack.push(j);
+      else if ((t === ")" || t === "]" || t === "}") && stack.length) close[stack.pop()!] = j;
+    }
+    known = { length: tokens.length, close };
+    matches.set(tokens, known);
+  }
+  return known.close[open]!;
+}
+
+/** closeIndex from a token that is not a bracket: the plain walk. */
+function scanClose(tokens: Token[], open: number): number {
   let depth = 0;
   for (let j = open; j < tokens.length; j++) {
     const t = tokens[j]!.t;

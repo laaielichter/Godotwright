@@ -42,6 +42,12 @@ interface Branch {
 /** quality/else-after-return: the branches before an `elif` or `else` all end in return, break or continue. */
 function elseAfterReturn(path: string, body: LogicalLine[]): Finding[] {
   const out: Finding[] = [];
+  // How often each name is declared with `var` in the function, made once (not once per if-chain).
+  const declaredAll = new Map<string, number>();
+  for (const ll of body) {
+    const name = declaredName(ll);
+    if (name) declaredAll.set(name, (declaredAll.get(name) ?? 0) + 1);
+  }
   for (let i = 0; i < body.length; i++) {
     const head = body[i]!;
     if (!/^if\b/.test(head.code) || !head.code.endsWith(":")) continue;
@@ -66,10 +72,16 @@ function elseAfterReturn(path: string, body: LogicalLine[]): Finding[] {
     // A guard table: every branch is one or two lines and leaves. It reads as a table; leave it.
     if (branches.every((b) => b.body.length <= 2 && leaves(b))) continue;
     // Dedenting a branch moves its variables into the outer block: not safe when the name is declared there too.
-    const declared = (lines: LogicalLine[]): string[] => lines.flatMap((ll) => /^var\s+([A-Za-z_]\w*)/.exec(ll.code)?.[1] ?? []);
-    const inBranches = new Set(branches.slice(1).flatMap((b) => declared(b.body.filter((ll) => ll.indent === b.body[0]!.indent))));
-    const chain = new Set(branches.flatMap((b) => b.body));
-    if (declared(body.filter((ll) => !chain.has(ll))).some((name) => inBranches.has(name))) continue;
+    const inBranches = new Set(branches.slice(1).flatMap((b) => b.body.filter((ll) => ll.indent === b.body[0]!.indent).flatMap((ll) => declaredName(ll) ?? [])));
+    if (inBranches.size) {
+      // Declarations outside the chain: all of the function's, less those in the chain (counted once per function).
+      const here = new Map<string, number>();
+      for (const b of branches) for (const ll of b.body) {
+        const name = declaredName(ll);
+        if (name) here.set(name, (here.get(name) ?? 0) + 1);
+      }
+      if ([...inBranches].some((name) => (declaredAll.get(name) ?? 0) > (here.get(name) ?? 0))) continue;
+    }
     const next = branches[1]!.header;
     const word = /^\w+/.exec(next.code)![0];
     const jump = /^\w+/.exec(branches[0]!.body[branches[0]!.body.length - 1]!.code)![0];
@@ -85,6 +97,11 @@ function elseAfterReturn(path: string, body: LogicalLine[]): Finding[] {
     );
   }
   return out;
+}
+
+/** The name a `var` statement declares, or undefined. */
+function declaredName(ll: LogicalLine): string | undefined {
+  return /^var\s+([A-Za-z_]\w*)/.exec(ll.code)?.[1];
 }
 
 /** quality/duplicated-load: one res:// path in two or more load() or preload() calls of a script. */
@@ -307,20 +324,47 @@ function boolOperand(pm: ProjectModel, model: ClassModel, fn: FunctionInfo, body
   // A parameter, a local variable, a loop variable or a pattern binding of this name hides the member.
   const param = fn.params.find((p) => p.name === name) ?? (fn.rest?.name === name ? fn.rest : undefined);
   if (param) return param.type === "bool" || (param.inferred && /^(?:true|false)$/.test(param.default?.trim() ?? "")) ? text : undefined;
-  const word = new RegExp(`(?<![\\w.])${name}(?!\\w)`);
   let local: boolean | undefined;
-  for (const ll of body) {
-    const decl = new RegExp(`\\bvar\\s+${name}(?!\\w)\\s*(.*)$`).exec(ll.code);
-    if (decl) {
-      if (ll.line > body[n]!.line) return undefined;
-      const typed = /^:\s*bool\b/.test(decl[1]!) || /^:=\s*(?:true|false)\s*$/.test(decl[1]!);
-      if (!typed || local !== undefined || !/^var\b/.test(ll.code)) return undefined;
-      local = true;
-    } else if (/\bfunc\b/.test(ll.code) && word.test(ll.code)) return undefined;
-    else if (/^for\b/.test(ll.code) && word.test(ll.code.slice(0, ll.code.search(/\bin\b/) >>> 0))) return undefined;
+  for (const e of nameEvents(body, name)) {
+    if (e.kind === "hide" || e.line > body[n]!.line || !e.ok || local !== undefined) return undefined;
+    local = true;
   }
   if (local) return text;
   return isBool(name, "property") ? text : undefined;
+}
+
+type NameEvent = { kind: "decl"; line: number; ok: boolean } | { kind: "hide" };
+
+/** What the lines of a function say about a name, made once per function and name (boolOperand reads it per comparison). */
+const nameEventCache = new WeakMap<LogicalLine[], Map<string, NameEvent[]>>();
+
+/**
+ * The declarations of `name` in a function body (`ok`: a plain `var` typed or inferred as bool) and the lines that hide
+ * it (a lambda parameter, a loop variable), in order, up to the first one that decides boolOperand's answer.
+ */
+function nameEvents(body: LogicalLine[], name: string): NameEvent[] {
+  let byName = nameEventCache.get(body);
+  if (!byName) nameEventCache.set(body, (byName = new Map()));
+  const known = byName.get(name);
+  if (known) return known;
+  const events: NameEvent[] = [];
+  const word = new RegExp(`(?<![\\w.])${name}(?!\\w)`);
+  const declRe = new RegExp(`\\bvar\\s+${name}(?!\\w)\\s*(.*)$`);
+  let decls = 0;
+  for (const ll of body) {
+    const decl = declRe.exec(ll.code);
+    if (decl) {
+      const typed = /^:\s*bool\b/.test(decl[1]!) || /^:=\s*(?:true|false)\s*$/.test(decl[1]!);
+      const ok = typed && /^var\b/.test(ll.code);
+      events.push({ kind: "decl", line: ll.line, ok });
+      if (!ok || ++decls > 1) break;
+    } else if ((/\bfunc\b/.test(ll.code) && word.test(ll.code)) || (/^for\b/.test(ll.code) && word.test(ll.code.slice(0, ll.code.search(/\bin\b/) >>> 0)))) {
+      events.push({ kind: "hide" });
+      break;
+    }
+  }
+  byName.set(name, events);
+  return events;
 }
 
 const VALUE_OPERATORS = new Set(["==", "!=", "<", ">", "<=", ">=", "+", "-", "*", "/", "**"]);

@@ -24,6 +24,13 @@ import { projectTargets } from "./exporttargets.js";
 export function checkUi(pm: ProjectModel): Finding[] {
   const out: Finding[] = [];
   const { data, api } = pm;
+  // The focus_mode a button class has when the scene does not set it: FOCUS_ALL (2) for most, FOCUS_ACCESSIBILITY (3)
+  // for LinkButton and MenuButton, read from the class reference.
+  const focusDefault = (type: string): number => {
+    const item = api.member(type, "focus_mode").find((e) => e.kind === "property")?.item as { default?: string } | undefined;
+    const value = Number(item?.default);
+    return Number.isFinite(value) && item?.default !== undefined ? value : 2;
+  };
   const targets = projectTargets(pm);
   const joypad = data.map.inputActions.some((a) => a.events.some((e) => e.startsWith("JoyButton:") || e.startsWith("JoyAxis:")));
   const instanced = new Set(data.map.scenes.flatMap((s) => s.instances));
@@ -44,7 +51,7 @@ export function checkUi(pm: ProjectModel): Finding[] {
     if (!sceneCode.some((c) => /\bmouse_filter\b|\bMouseFilter\b/.test(c))) out.push(...mouseBlockers(scene, tree));
     out.push(...focusNeighbors(pm, scene, tree));
     if (targets.mobile) out.push(...smallTargets(scene, tree, targets.mobile));
-    if (joypad && !anyFocusAutoload && !instanced.has(scene.path) && !sceneCode.some((c) => focusCode.test(c))) out.push(...initialFocus(scene, tree));
+    if (joypad && !anyFocusAutoload && !instanced.has(scene.path) && !sceneCode.some((c) => focusCode.test(c))) out.push(...initialFocus(scene, tree, focusDefault));
     out.push(...lowContrast(scene, file, tree));
   }
   return out;
@@ -231,14 +238,14 @@ function smallTargets(scene: SceneInfo, tree: Tree, why: string): Finding[] {
   return out;
 }
 
-function initialFocus(scene: SceneInfo, tree: Tree): Finding[] {
+function initialFocus(scene: SceneInfo, tree: Tree, defaultFocus: (type: string) => number): Finding[] {
   const root = tree.nodes[0]!;
   if (!tree.known(root) || !tree.is(root, "Control")) return [];
   // An instance or an inherited part may bring its own focus code.
   if (tree.nodes.some((n) => !tree.known(n))) return [];
   const buttons = tree
     .subtree(root, (c) => hidden(c))
-    .filter((n) => tree.is(n, "BaseButton") && (num(n.props["focus_mode"]) ?? 2) === 2 && n.props["disabled"] !== true);
+    .filter((n) => tree.is(n, "BaseButton") && (num(n.props["focus_mode"]) ?? defaultFocus(n.type!)) === 2 && n.props["disabled"] !== true);
   if (buttons.length < 2) return [];
   return [
     finding(

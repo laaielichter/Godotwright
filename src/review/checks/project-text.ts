@@ -3,6 +3,7 @@ import { maskCSharp } from "../../godot/csharp.js";
 import { parseProjectSettings, type ProjectSettings } from "../../godot/project-settings.js";
 import { isCall, isObject, type Variant } from "../../godot/variant.js";
 import { fromResPath } from "../../project/files.js";
+import { uncollapsed } from "../long-lines.js";
 import type { ProjectModel } from "../model.js";
 
 /**
@@ -45,18 +46,17 @@ export interface CodeLiteral {
 
 const literalsOf = new WeakMap<ProjectModel, CodeLiteral[]>();
 
-/** Longest statement whose literals are read; a longer one (a data table on one line) is left out. */
-const MAX_STATEMENT = 20000;
-
 /** Every string literal of the project's GDScript and C# code (comments left out). */
 export function codeLiterals(pm: ProjectModel): CodeLiteral[] {
   let list = literalsOf.get(pm);
   if (list) return list;
   list = [];
   for (const [file, outline] of pm.data.scripts) {
-    for (const ll of outline.logicalLines) {
+    for (const statement of outline.logicalLines) {
+      // A data table the review emptied (long-lines.ts) still names things: its strings are read as written, in one pass.
+      const ll = uncollapsed(statement);
       const { code, text } = ll;
-      if (code.length !== text.length || code.length > MAX_STATEMENT) continue;
+      if (code.length !== text.length) continue;
       let i = 0;
       while (i < code.length) {
         const ch = code[i]!;
