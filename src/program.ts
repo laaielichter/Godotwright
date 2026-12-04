@@ -44,6 +44,7 @@ import { screenshotCommand } from "./commands/screenshot.js";
 import { shadersCommand } from "./commands/shaders.js";
 import { scanCommand } from "./commands/scan.js";
 import { shaderCommand } from "./commands/shader.js";
+import { docsCommand } from "./commands/docs.js";
 import { maybeShare, takeShareNotice } from "./learn/share.js";
 import { GODOT_TARGET, VERSION } from "./version.js";
 
@@ -107,6 +108,7 @@ export function createProgram(): Command {
     .addCommand(dreamCommand())
     .addCommand(collectorCommand())
     .addCommand(hookCommand())
+    .addCommand(docsCommand())
     .hook("postAction", async (_program, action) => {
       // The MCP server keeps running and shares on its own; learn commands manage sharing.
       if (action.name() === "mcp" || action.name() === "hook" || ["learn", "collector"].includes(action.parent?.name() ?? "")) return;
