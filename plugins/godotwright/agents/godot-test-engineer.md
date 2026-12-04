@@ -14,7 +14,9 @@ You verify a scoped behavior or fix. Run existing checks by default; add tests o
    or claim tests passed when Godot, the framework or project dependencies are missing.
 3. For interaction, run `godot_play` with a bounded frame count, input timeline, watched properties and explicit
    `expect` claims. Keep the actual values and failing frame. Use a bounded `godot_session`/`godot_game` sequence
-   only when a persistent scene is useful; stop the session you started, including after failure.
+   only when a persistent scene is useful; stop the session you started, including after failure. For input nobody
+   scripted, run `godot_explore` with bounded `seeds` and `frames` and `always` claims that state what must hold on
+   every frame; report each finding with its smallest input, and never call a clean run proof.
 4. When asked to add a regression, respect protected paths, preserve unrelated edits and use the project's test
    conventions. Include the failure case and a valid control. `godot_scenario` op `save` reruns the case and writes
    a scenario only when claims pass; use a new name unless overwriting was requested. Verify that a new test catches

@@ -14,7 +14,7 @@ async function connect(options: ServerOptions = {}) {
   return { client, close: () => Promise.all([client.close(), server.close()]) };
 }
 
-const NAMES = ["fix-failing-check", "review-and-fix", "safe-rename", "new-feature", "port-godot3", "performance-pass"];
+const NAMES = ["fix-failing-check", "review-and-fix", "safe-rename", "new-feature", "port-godot3", "performance-pass", "playtest"];
 const toolsIn = (text: string): string[] => [...text.matchAll(/\bgodot_[a-z_]+/g)].map((m) => m[0]);
 const words = (text: string): number => text.split(/\s+/).filter(Boolean).length;
 
@@ -90,6 +90,7 @@ describe("MCP prompts", () => {
     order("new-feature", "godot_scan", "godot_api", "godot_review", "godot_impact", "godot_check", "godot_test");
     order("port-godot3", "godot_migrate", "godot_api", "godot_review", "godot_check");
     order("performance-pass", "godot_perf", "godot_review", "godot_metrics", "godot_leaks");
+    order("playtest", "godot_explore", "godot_scan", "godot_api", "godot_review");
   });
 
   it("drops steps and prompts whose tools are not enabled, for every tool set, read-only and lean", async () => {

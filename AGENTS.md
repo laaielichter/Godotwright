@@ -41,6 +41,12 @@ node dist/cli.js --help
 - `src/logs/`: `godot_logs`, the errors of a game the user ran (F5/F6) from the log file it writes. `userdir.ts` finds
   user:// and the log as Godot does (no I/O but project.godot and override.cfg), `follow.ts` follows the log across
   runs and Godot's rotation with a cursor, `logs.ts` reads and formats the entries.
+- `src/explore/`: `godot_explore` (`godotwright explore`), a seeded monkey that plays the game. `plan.ts` reads what to
+  press from the files (the actions scripts read, buttons, `always` claims checked against scenes and scripts; no
+  Godot), `explore.ts` runs one `playScene` per seed with the monkey in the runner script (`monkey` in
+  `src/play/play.ts`), names each different failure (`failuresOf`), shrinks its recorded steps by replaying subsets
+  (`shrinkList`, delta debugging) and keeps repros in `.godotwright/explore/` through the journal; `format.ts` is the
+  text. `options.play` takes a stand-in for Godot in tests.
 - `src/uid/sync.ts`: `godot_uid` (`uid sync`, `uid check`): pairs `.uid` files left behind by moves outside the editor
   with the file that moved (git renames, references, committed content, a declared name; never a guess between two)
   and moves them back through the journal.

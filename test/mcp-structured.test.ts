@@ -18,12 +18,12 @@ async function connect(options: ServerOptions = {}) {
 type Result = { content: { type: string; text: string }[]; isError?: boolean; structuredContent?: unknown };
 
 describe("structured results", () => {
-  it("declares an output schema on review, check, doctor and test", async () => {
+  it("declares an output schema on review, check, doctor, test and explore", async () => {
     const { client, close } = await connect();
     const { tools } = await client.listTools();
     await close();
     const withSchema = tools.filter((t) => t.outputSchema).map((t) => t.name).sort();
-    expect(withSchema).toEqual(["godot_check", "godot_doctor", "godot_review", "godot_test"]);
+    expect(withSchema).toEqual(["godot_check", "godot_doctor", "godot_explore", "godot_review", "godot_test"]);
     const review = tools.find((t) => t.name === "godot_review")?.outputSchema as { required?: string[] };
     expect(review.required).toEqual(expect.arrayContaining(["ok", "errors", "warnings", "findings", "truncated", "overall"]));
   });

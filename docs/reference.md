@@ -25,6 +25,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [Review in GitHub Actions](#review-in-github-actions)
 - [Export, check and run a build](#export-check-and-run-a-build)
 - [Scenarios and JUnit reports](#scenarios-and-junit-reports)
+- [Explore: let a monkey play the game](#explore-let-a-monkey-play-the-game)
 - [Mods and patches over a game](#mods-and-patches-over-a-game)
 - [Install in your coding agent (MCP)](#install-in-your-coding-agent-mcp)
 - [API docs from doc comments](#api-docs-from-doc-comments)
@@ -33,7 +34,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [MCP prompts](#mcp-prompts)
 - [Answer size, unknown arguments and failed writes](#answer-size-unknown-arguments-and-failed-writes)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
-- [Lean mode](#lean-mode-two-tools-instead-of-56)
+- [Lean mode](#lean-mode-two-tools-instead-of-57)
 - [Structured results](#structured-results)
 - [Progress and cancel](#progress-and-cancel)
 - [Protected paths](#protected-paths)
@@ -55,6 +56,8 @@ godotwright ci --junit godotwright.xml             # the same, plus JUnit XML fo
 godotwright ci --annotations annotations.txt      # GitHub Actions annotations for review findings and Godot diagnostics
 godotwright scenario --save jump --input "10 tap jump" --expect "Hero.velocity.y == -400 @ 10"   # run once, keep it as a test when it passes
 godotwright scenario --list                        # the kept scenarios and their claims; `scenario` alone runs them all
+godotwright explore --always "Player.health >= 0"   # a seeded monkey plays the game: each error, crash, hang or broken claim with the smallest input that does it
+godotwright explore --plan                         # what it would press and check, from the files (no Godot); --replay plays kept repros again
 godotwright doctor --symptom "falls through the floor"   # what is wrong and in which order to fix it: review and Godot grouped by cause, with lessons
 godotwright fix --write               # apply the mechanical fixes for review findings (--check for the ones that need a look)
 godotwright fix --stamp-uids --write  # also give scenes, resources, scripts and shaders without a uid one, as Godot makes them
@@ -1672,6 +1675,62 @@ The GitHub Action takes `junit: godotwright.xml` and passes the path on as the o
           path: ${{ steps.godotwright.outputs.junit }}
 ```
 
+## Explore: let a monkey play the game
+
+```sh
+godotwright explore                                   # 4 seeds of 600 frames from the main scene; exit 1 when something fails
+godotwright explore --always "Player.health >= 0" --save   # a claim for every frame; keep each repro in .godotwright/explore/
+godotwright explore --plan                            # no Godot: what would be pressed and why, and what is wrong already
+godotwright explore --replay                          # play the kept repros again; exit 1 while one still fails
+godotwright explore --replay --input "13 click /root/Menu/Start; 67 tap dash; 121 tap dash" --frames 123 --seed 1
+```
+
+`explore` (MCP: `godot_explore`, new in 0.12.0) lets a seeded monkey play the game headless, to find what a scripted
+`play` run or scenario did not think of. At random moments it presses the input actions the scripts read (also those
+a scene names or the code builds, and keys read directly) and clicks the buttons that are on screen, through scene
+changes. It watches for script errors, crashes, hangs and the `always` claims, and reports each different failure
+once (here `explore --always "Hero.position.y < 1000" --max-runs 150 --save` on `test/fixtures/explore`, the first
+of two):
+
+```text
+explore res://menu.tscn: 4 seeds (1-4) x 600 frames, 121 Godot runs, 35.8 s: 2 problems
+pressed: left x40, right x44, jump x43, dash x43
+clicked: /root/Menu/Start
+scenes reached: res://menu.tscn, res://level.tscn
+
+1. error res://hero.gd:28: Cannot call method 'queue_free' on a null value.
+   called from res://hero.gd:20 _physics_process()
+   seeds 1, 2, 3, 4; first on frame 121 of seed 1 in res://level.tscn
+   smallest input that does it (3 steps, the monkey took 9): 13 click /root/Menu/Start; 67 tap dash; 121 tap dash
+   replay: godot_explore op replay, input "13 click /root/Menu/Start; 67 tap dash; 121 tap dash", frames 123, seed 1
+   kept as .godotwright/explore/error-hero-gd-28-b5ce1206.json
+```
+
+- **Repeatable.** The same seeds give the same runs: the monkey has its own seeded random numbers, Godot's are seeded
+  with the run's seed, and the frame rate is fixed as in `play`.
+- **Shrunk.** Each failure's recorded steps are played again without the monkey, then in subsets (delta debugging)
+  until no step can be left out; holds become one-frame taps where that still does it. `--max-runs` (default 80, or
+  twice the seeds when that is more) caps the Godot runs; when it ends first, the report says the input is not the smallest. A hang is played again once and
+  not shrunk.
+- **`--always`** (`always`): claims that must hold on every frame, written as `play --expect` without a frame. A
+  claim counts only on frames where its node exists and has the member.
+- **`--plan`** (op `plan`) needs no Godot: the inputs with the place that reads each, the buttons of the start scene,
+  actions the code reads that the Input Map lacks, and claims that name a member the node's class and script do not
+  have.
+- **`--save`** (`save: true`) keeps each repro in `.godotwright/explore/<name>.json`; `--replay` (op `replay`) plays
+  them again and fails while one still fails, so a fixed bug stays fixed. `--list` (op `list`) shows them.
+- A button or input that makes the game quit is left alone from then on and named in the report (unless the game
+  quits as early without it: then it quit by itself).
+- **Saves are safe.** Every run of the game gets a new, empty `user://` in the temp folder, deleted afterwards
+  (`XDG_DATA_HOME`, `APPDATA` or, on macOS, `HOME` point there for that run), so the monkey cannot delete or change
+  the game's real saves and settings.
+- A press or click target with a space, `;` or `"` is written in double quotes: `5 press "move left"`.
+- Timelines of `play`, `scenario` and `explore` take `<frame> click <NodePath>`: a left click in the middle of that
+  Control, released on the next frame.
+
+Not covered: typing, dragging, sliders, aiming with the mouse and clicks on things that are not buttons. A clean
+report is no proof. Every option, the file format and the limits: [docs/explore.md](explore.md).
+
 ## Mods and patches over a game
 
 A mod or patch often uses scripts, scenes and models that live in the game, not in
@@ -1753,7 +1812,7 @@ Pick a profile with `--tier`:
 
 CI connects both Claude Code and Codex to the server on every push.
 
-### The 56 tools
+### The 57 tools
 
 | Tool | What it does |
 | --- | --- |
@@ -1798,6 +1857,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_export` | Before an export: files the presets leave out although the game loads them, plain data files missing from `include_filter`, paths built under excluded folders; with `pck`, what an exported pack holds |
 | `godot_export_run` | Export headless (pack, release, debug or patch), check the file and the pack's contents against what the game loads, then run the build for some frames with runtime errors and call chains |
 | `godot_scenario` | Keep a passing `godot_play` run as a regression test in the project (`save` runs it once more first), `list` them, `run` one or all with every failing claim, its value and frame |
+| `godot_explore` | Find what no scripted run thought of: a seeded monkey plays the game headless (it presses the input actions the scripts read and clicks the buttons on screen, through scene changes) and reports each script error, crash, hang and broken `always` claim with the frame, the scene and the smallest input that still does it; the same seeds give the same runs; `plan` needs no Godot, `replay` plays kept repros again |
 | `godot_session` | Load a scene once and keep the game running between calls, headless and paused, until you stop it |
 | `godot_game` | Look at and drive that running game: live tree, get and set values, call, eval, step frames with input until a condition holds, 3D layout (floating, buried, scale), rays, UI issues per window size, hot reload of edited scripts (state kept), new errors with their call chain |
 | `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation. GDScript runtime errors of editor runs reach the log from Godot 4.5 on; for older Godot the answer says to look in the debugger |
@@ -1931,8 +1991,8 @@ A review writes nothing into the project: the memory `--only-new` compares with 
 ## MCP prompts
 
 The server also offers prompts (in most clients a slash command), each a short numbered workflow with two optional
-arguments (`path`, `goal`): `fix-failing-check`, `review-and-fix`, `safe-rename`, `new-feature`, `port-godot3` and
-`performance-pass`. A prompt names only tools that are enabled: with `--tools` or `--read-only` a step whose tool is
+arguments (`path`, `goal`): `fix-failing-check`, `review-and-fix`, `safe-rename`, `new-feature`, `port-godot3`,
+`performance-pass` and `playtest`. A prompt names only tools that are enabled: with `--tools` or `--read-only` a step whose tool is
 missing is left out, and a prompt that cannot work without it is not offered.
 
 ## Answer size, unknown arguments and failed writes
@@ -1953,8 +2013,8 @@ missing is left out, and a prompt that cannot work without it is not offered.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 56 cost about 126,400 characters (about
-31,600 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
+Every tool definition goes into the agent's context on every turn. All 57 cost about 123,800 characters (about
+31,000 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
 godotwright mcp --tools core            # or GODOTWRIGHT_TOOLS=core
@@ -1966,13 +2026,13 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 | Set | Tools | Size of the tool list |
 | --- | --- | --- |
 | `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~24,900 characters |
-| `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~41,900 |
-| `verify` | diff, impact, merge, bisect, collisions, metrics, docs | 7 tools, ~14,200 |
-| `run` | test, play, scenario, perf, leaks, screenshot | 6 tools, ~16,500 |
-| `game` | session, game, editor, logs | 4 tools, ~10,400 |
-| `export` | export, export_run, deps | 3 tools, ~6,000 |
-| `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect | 8 tools, ~11,800 |
-| `all` (default) | everything | 56 tools, ~126,400 |
+| `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~37,900 |
+| `verify` | diff, impact, merge, bisect, collisions, metrics, docs | 7 tools, ~13,700 |
+| `run` | test, play, scenario, explore, perf, leaks, screenshot | 7 tools, ~19,500 |
+| `game` | session, game, editor, logs | 4 tools, ~9,700 |
+| `export` | export, export_run, deps | 3 tools, ~5,900 |
+| `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect | 8 tools, ~12,100 |
+| `all` (default) | everything | 57 tools, ~123,800 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -1987,7 +2047,7 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
 - kept, but `write: true` is refused, so they show their dry run: `godot_fix`, `godot_rename`, `godot_scene_edit`,
   `godot_project_edit`, `godot_resource_edit`, `godot_migrate`, `godot_merge`, `godot_format`, `godot_uid`,
   `godot_tilemap`, `godot_animation`, `godot_preset`, `godot_translations`;
-- refused: `godot_scenario` op `save`, `godot_game` ops `set`, `call` and `eval`, `godot_dream` with `apply`,
+- refused: `godot_scenario` op `save`, `godot_explore` with `save`, `godot_game` ops `set`, `call` and `eval`, `godot_dream` with `apply`,
   `godot_screenshot` with `model`, `baseline` or `update_baseline` (they write the picture into the project),
   `godot_new` (a new project always; a script or shader unless `write: false`), and every `godot_editor` op except `status`, `selection`, `inspect`, `tree`, `is_scanning`, `errors` and `ops`.
   `godot_scenario` op `run` still runs, but reports a missing screenshot baseline as missing (as `godotwright ci`
@@ -1995,13 +2055,13 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
 - kept as they are: the review, API and lessons tools and `godot_logs` (they write only counters to the local
   learning file in your home folder, which `GODOTWRIGHT_LEARN=0` turns off), and the tools that run Godot.
 
-Read-only does not make an untrusted project safe: `godot_check`, `godot_test`, `godot_play`, `godot_perf`,
+Read-only does not make an untrusted project safe: `godot_check`, `godot_test`, `godot_play`, `godot_explore`, `godot_perf`,
 `godot_leaks`, `godot_screenshot`, `godot_session` and `godot_doctor` (when Godot is installed) run the project's own
 scripts, and Godot rewrites its cache in `.godot/`. For a project you do not trust, also leave out the sets that run
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
 
-## Lean mode: two tools instead of 56
+## Lean mode: two tools instead of 57
 
 ```sh
 godotwright mcp --lean                  # or GODOTWRIGHT_LEAN=1
@@ -2018,7 +2078,7 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 56 | ~126,400 characters (~31,600 tokens) |
+| full (default) | 57 | ~123,800 characters (~31,000 tokens) |
 | `--tools core` | 13 | ~24,900 (~6,200 tokens) |
 | `--lean` | 2 | ~4,100 (~1,000 tokens): 97% less |
 | `--lean --tools core` | 2 | ~2,100 |
@@ -2035,7 +2095,7 @@ servers. Clients that load tool definitions on demand by themselves gain less.
 
 ## Structured results
 
-`godot_review`, `godot_check`, `godot_doctor` and `godot_test` declare an `outputSchema` and return
+`godot_review`, `godot_check`, `godot_doctor`, `godot_test` and `godot_explore` declare an `outputSchema` and return
 `structuredContent` next to the same text as before (clients that read only the text see no change). One compact shape:
 
 ```json
@@ -2063,6 +2123,9 @@ many were left out. Per tool:
   one finding at its first place. It is never an error result.
 - `godot_test`: `framework`, `tests`, `passed`, `failed`, `skipped`; failing tests come first with rule `test/failure`
   or `test/error`, then what Godot printed.
+- `godot_explore`: `op`, `scene`, `inputs` (what the monkey presses); each different failure is one finding with rule
+  `explore/error`, `explore/claim`, `explore/crash` or `explore/hang`, and `repros` holds, in the same order, the
+  `input`, `frames` and `seed` that play it again, `minimal` and `saved`. op `plan` lists `problems`.
 
 An error result (`isError`) still carries `structuredContent` when the tool got that far (a check with errors, failing
 tests, a review of a file that is not in the project). MCP clients skip the schema check on error results; the schema

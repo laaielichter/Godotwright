@@ -39,6 +39,7 @@ import { projectCommand } from "./commands/project.js";
 import { resourceCommand } from "./commands/resource.js";
 import { sceneCommand } from "./commands/scene.js";
 import { testCommand } from "./commands/test.js";
+import { exploreCommand } from "./commands/explore.js";
 import { playCommand } from "./commands/play.js";
 import { screenshotCommand } from "./commands/screenshot.js";
 import { shadersCommand } from "./commands/shaders.js";
@@ -64,6 +65,7 @@ export function createProgram(): Command {
     .addCommand(shadersCommand())
     .addCommand(testCommand())
     .addCommand(playCommand())
+    .addCommand(exploreCommand())
     .addCommand(perfCommand())
     .addCommand(leaksCommand())
     .addCommand(sessionCommand())

@@ -101,6 +101,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | renames a signal or moves a file | breaks the scene connections and `.uid` files | `rename` changes code, scenes, connections and `.uid` files together, dry run first |
 | moved a script with `git mv` or an IDE | leaves the `.uid` behind; Godot gives the file a new uid and references by the old one fail to load | `uid sync` moves the `.uid` to the file that moved and fixes the paths; `uid check` fails CI or a pre-commit hook |
 | says "it works" | without running anything | `check`, `test` and `play` run it headless and report `file:line` |
+| tests the feature it just wrote | scripts the path it had in mind, so the test and the code agree and both are wrong | `explore` lets a seeded monkey press the inputs and click the buttons, and returns each error, crash, hang or broken claim with the smallest input that does it |
 | hears "it breaks when I press F5" | sees an empty log, says there are no errors and changes the wrong lines | `logs` reads the game's own log file: each error with `file:line`, its call chain and the lessons for it |
 | writes a shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` in a 2D shader | reviewed against Godot 4.7's shader tables and compiled headless; `fix` renames the Godot 3 names |
 | merges two branches that changed one scene | a conflict, or a clean merge of a file Godot cannot load | a git merge driver merges nodes by path and properties one by one, with resource ids renumbered |
@@ -118,7 +119,49 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
-### New in 0.11.0
+### New in 0.12.0
+
+See [0.12.0 in the changelog](CHANGELOG.md#0120-explore-a-seeded-monkey-plays-the-game-and-shrinks-every-failure-57-tools) for the full list.
+
+- **A monkey plays your game and hands back the smallest input that breaks it.** A scripted playtest checks the path
+  somebody wrote down. `godotwright explore` (`godot_explore`, tool number 57) plays the game in Godot headless with
+  seeded random input: the Input Map actions your scripts read, and real clicks on the buttons that are on screen,
+  through scene changes. A script error, a crash, a hang or a claim you pass with `--always` comes back once, with its
+  frame and scene, and delta debugging on the recorded steps leaves the smallest timeline that still does it. `--save`
+  keeps each one in `.godotwright/explore/` as a test that `explore --replay` runs (exit 1 while one still fails, so
+  it works as a CI step); `--plan` shows what would be pressed and checks the claims without Godot. The same seeds
+  give the same runs. The output is real, from `test/fixtures/explore` with Godot 4.7.2. [More](docs/explore.md)
+
+  ```text
+  $ godotwright explore --always "Hero.position.y < 1000" --max-runs 150 --save
+  explore res://menu.tscn: 4 seeds (1-4) x 600 frames, 121 Godot runs, 35.8 s: 2 problems
+  pressed: left x40, right x44, jump x43, dash x43
+  clicked: /root/Menu/Start
+  scenes reached: res://menu.tscn, res://level.tscn
+
+  1. error res://hero.gd:28: Cannot call method 'queue_free' on a null value.
+     called from res://hero.gd:20 _physics_process()
+     seeds 1, 2, 3, 4; first on frame 121 of seed 1 in res://level.tscn
+     smallest input that does it (3 steps, the monkey took 9): 13 click /root/Menu/Start; 67 tap dash; 121 tap dash
+     kept as .godotwright/explore/error-hero-gd-28-b5ce1206.json
+
+  2. claim Hero.position.y < 1000 broke: Hero.position.y was 1011.64075
+     seeds 1, 4; first on frame 315 of seed 1 in res://level.tscn
+     smallest input that does it (7 steps, the monkey took 26): 13 click /root/Menu/Start; 57 hold right 33; ...
+  ```
+
+- **Your saves stay yours.** Every run of the game, in `explore` and in its replays, gets a new, empty `user://` in
+  the temp folder, so a button the monkey clicks cannot delete or change the game's real saves and settings.
+- **A `click` step in every timeline.** `<frame> click <NodePath>` in `play`, `scenario` and `explore` presses the
+  left mouse button in the middle of a Control and releases it on the next frame. A target with a space, `;` or `"`
+  is written in double quotes (`5 press "move left"`); timelines without quotes read as before.
+- **Seven MCP prompts.** The new `playtest` prompt walks an agent through it: plan, explore, fix the first finding,
+  replay, keep the repro.
+- **What it does not do yet.** It was run with Godot 4.7.2 on Linux, on the fixture and on three official demo
+  projects, not on Windows or macOS. It does not type text, drag, move sliders, aim with the mouse or click things
+  that are not buttons, and a hang is not shrunk. A clean run is no proof that the game has no bugs.
+
+### In 0.11.0
 
 See [0.11.0 in the changelog](CHANGELOG.md#0110-api-docs-dead-code-input-map-audio-and-export-checks-a-responsive-server-56-tools) for the full list. The output below is
 real, from a test project with one scene and one script.
@@ -329,8 +372,8 @@ ran in an editor with a window (play, stop, screenshot). Not run yet: Windows an
 
 ### In 0.8.0
 
-- **A tool list that costs almost nothing.** Every MCP tool definition is sent to the model on every turn: 56 tools
-  are about 31,600 tokens before the agent has done anything, and some clients stop at 40 tools. `godotwright mcp --lean`
+- **A tool list that costs almost nothing.** Every MCP tool definition is sent to the model on every turn: 57 tools
+  are about 31,000 tokens before the agent has done anything, and some clients stop at 40 tools. `godotwright mcp --lean`
   offers two tools instead (`godot` runs any tool by name, `godot_help` gives its parameters): about 1,000 tokens, 97%
   less, with the same tools and results behind them.
 - **The whole change, not the one file.** `godot_diff` reads a change by meaning (nodes, properties, connections,
@@ -425,7 +468,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.11.0
+      - uses: laaielichter/godotwright@v0.12.0
         with: { comment: "true" }
 ```
 
@@ -500,7 +543,7 @@ godotwright model library furniture/dining-chair-oak-ladder --spec > my-chair.js
 `godotwright model brief <thing>` names the library assets of that thing too. Browse all of them with their Godot
 renders on the [asset library page](https://laaielichter.github.io/Godotwright/library.html); the full list is also in [LIBRARY.md](LIBRARY.md).
 
-## The 56 tools
+## The 57 tools
 
 <details>
 <summary>All MCP tools (most are also CLI commands; <code>--tools core</code> loads 13)</summary>
@@ -548,6 +591,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_export` | Before an export: files the presets leave out although the game loads them, plain data files missing from `include_filter`, paths built under excluded folders; with `pck`, what an exported pack holds |
 | `godot_export_run` | Export headless (pack, release, debug or patch), check the file and the pack's contents against what the game loads, then run the build for some frames with runtime errors and call chains |
 | `godot_scenario` | Keep a passing `godot_play` run as a regression test in the project (`save` runs it once more first), `list` them, `run` one or all with every failing claim, its value and frame |
+| `godot_explore` | Find what no scripted run thought of: a seeded monkey plays the game headless (it presses the input actions the scripts read and clicks the buttons on screen, through scene changes) and reports each script error, crash, hang and broken `always` claim with the frame, the scene and the smallest input that still does it; the same seeds give the same runs; `plan` needs no Godot, `replay` plays kept repros again |
 | `godot_session` | Load a scene once and keep the game running between calls, headless and paused, until you stop it |
 | `godot_game` | Look at and drive that running game: live tree, get and set values, call, eval, step frames with input until a condition holds, 3D layout (floating, buried, scale), rays, UI issues per window size, hot reload of edited scripts (state kept), new errors with their call chain |
 | `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation. GDScript runtime errors of editor runs reach the log from Godot 4.5 on; for older Godot the answer says to look in the debugger |
@@ -595,7 +639,8 @@ Method, raw data and a second, harder round: [bench/RESULTS.md](bench/RESULTS.md
 | Shader review and compile | yes, headless, also in CI | compile through the editor (godot-ai) | no | renames only |
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
 | Visual regression | screenshot baselines in scenarios and CI | screenshot diffs in one fork (grinry) | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~1,000 tokens for all 56), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| Random-input playtest that shrinks a failure | yes, headless (`godot_explore`): seeded input and button clicks, the smallest input that still fails, kept as a test | playtests you script or record, in some | no | no |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~1,000 tokens for all 57), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 
@@ -633,6 +678,7 @@ see [what we measured](docs/cheap-models-code.md).
 ## Docs
 
 - [Reference](docs/reference.md): every command, option, rule and tool
+- [Explore](docs/explore.md): a seeded monkey plays the game and shrinks each failure to the smallest input
 - [Install page](https://laaielichter.github.io/Godotwright/install.html): every client, with one-click links
 - [Port Godot 3 to Godot 4](https://laaielichter.github.io/Godotwright/godot-3-to-4.html)
 - [Godot 3 platformer example](examples/godot3-platformer/README.md): a tiny Godot 3 project to run `migrate` and `review` on, with the real before/after output and the lines left for you

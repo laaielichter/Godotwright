@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EXIT_LEAK, runOutput } from "../check/check.js";
 import { findGodot, runGodot } from "../check/godot.js";
@@ -62,6 +63,62 @@ export interface PlayOptions {
   cycles?: { count: number; frames: number; reload?: boolean };
   /** Run Godot with --verbose, so it lists the objects and resources still alive at exit (godot_leaks). */
   verbose?: boolean;
+  /**
+   * Let a seeded monkey play instead of (or on top of) the timeline (godot_explore): at random moments it taps or holds
+   * one of `actions`, or clicks a button that is on screen. The same seed makes the same choices; the steps it took
+   * come back as `recorded`, a timeline that plays the run again without the monkey.
+   */
+  monkey?: MonkeyOptions;
+  /** Seed Godot's global random number generator before the scene loads, so randf() and randi() repeat. */
+  rngSeed?: number;
+  /**
+   * Send an action as an InputEventAction instead of Input.action_press(): the game's _input() and _unhandled_input()
+   * see it too, as they see a real key. The monkey always does.
+   */
+  actionEvents?: boolean;
+  /**
+   * Mark every frame on stderr, so each error is known by the frame it first came on (`errorFrames`), with the scene
+   * changes (`scenes`), the frame the game quit by itself (`quitFrame`) and the last frame that started (`lastFrame`).
+   */
+  trace?: boolean;
+  /**
+   * Give the run a new, empty user:// of its own, deleted afterwards (godot_explore): the game's saves and settings
+   * on this machine are not read or touched. Godot puts user:// under its data folder, so the run gets a throwaway
+   * one: XDG_DATA_HOME on Linux and BSD, APPDATA on Windows, HOME on macOS (~/Library/Application Support).
+   */
+  isolateUserData?: boolean;
+}
+
+/**
+ * Environment that points Godot's data folder (OS::get_data_path, so user:// and the game's log) at `dir`. macOS has no
+ * variable of its own for it, so HOME moves there.
+ */
+export function userDataEnv(dir: string, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (platform === "win32") return { APPDATA: dir };
+  if (platform === "darwin") return { HOME: dir };
+  return { XDG_DATA_HOME: dir };
+}
+
+export interface MonkeyOptions {
+  seed: number;
+  /** Input actions (or events such as Key:Space) to press. */
+  actions: string[];
+  /** Also click buttons that are visible and enabled (default true). */
+  clicks?: boolean;
+  /** Node paths of buttons to leave alone (one that quits the game). */
+  avoid?: string[];
+  /** Frames between two decisions, lowest and highest (default 2 to 20). */
+  gap?: [number, number];
+  /** Frames a held input stays down, lowest and highest (default 5 to 45); half of the presses are one-frame taps. */
+  hold?: [number, number];
+}
+
+/** An error of a traced run, with the physics frame it first came on. */
+export interface ErrorFrame {
+  frame: number;
+  file?: string;
+  line?: number;
+  message: string;
 }
 
 /** One group of nodes in a snapshot: how many roots, how many nodes with their children, and where (a parent path). */
@@ -132,6 +189,18 @@ export interface PlayReport {
   snapshots?: LeakSnapshot[];
   /** What Godot listed at exit, when `verbose` was set. */
   atExit?: ExitLeaks;
+  /** The steps the monkey took, as a timeline that plays them again. */
+  recorded?: string;
+  /** Traced runs: each distinct error with the frame it first came on, in order. */
+  errorFrames?: ErrorFrame[];
+  /** Traced runs: the scene that was current, from which frame on. */
+  scenes?: { frame: number; scene: string }[];
+  /** Traced runs: the frame on which the game itself quit (get_tree().quit()), when it did. */
+  quitFrame?: number;
+  /** Traced runs: the last frame that started. */
+  lastFrame?: number;
+  /** How the Godot process ended. */
+  exit?: { code: number | null; signal?: string; timedOut: boolean };
 }
 
 const UNTIL = /^\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*$/;
@@ -308,24 +377,178 @@ func _snapshot() -> void:
 `;
 const PLAY_DIR = ".godot/godotwright";
 
-/** Reads "10 press jump; 30 release jump; 40 hold right 20; 50 tap Key:Space" (a colon after the frame is fine too). */
+/** How a timeline step that clicks a node is kept in an InputStep: "Click:" and the node path. */
+export const CLICK = "Click:";
+
+/**
+ * A press or click target as a timeline writes it: as it is, or in double quotes (JSON escapes) when it holds a space,
+ * a ';', a '"' or a backslash, so an action named "move left" or a node path with ';' in it reads back the same.
+ */
+export function timelineTarget(target: string): string {
+  return /[\s;"\\]/.test(target) ? JSON.stringify(target) : target;
+}
+
+/** The steps of a timeline: cut at ';' and line ends outside double quotes. */
+function timelineSteps(text: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+      else if (c === "\n") break;
+    } else if (c === '"') quoted = true;
+    else if (c === ";" || c === "\n") {
+      out.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (quoted) throw new PlayError(`a quote in the timeline is not closed: ${JSON.stringify(text.slice(start, start + 80))}`);
+  out.push(text.slice(start));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** A target in double quotes at the start of `rest`: its text and what follows it, or undefined when it is not quoted. */
+function quotedTarget(rest: string, raw: string): { target: string; after: string } | undefined {
+  if (!rest.startsWith('"')) return undefined;
+  const m = /^"(?:[^"\\]|\\.)*"/.exec(rest);
+  if (!m) throw new PlayError(`"${raw}": the quote is not closed`);
+  try {
+    return { target: JSON.parse(m[0]) as string, after: rest.slice(m[0].length) };
+  } catch {
+    throw new PlayError(`"${raw}": ${m[0]} is not a quoted name (JSON escapes only)`);
+  }
+}
+
+/**
+ * Reads "10 press jump; 30 release jump; 40 hold right 20; 50 tap Key:Space" (a colon after the frame is fine too). A
+ * target with spaces or ';' in it can be written in double quotes: 5 press "move left", 9 click "/root/Menu/Save;Quit".
+ */
 export function parseTimeline(text: string): InputStep[] {
   const steps: InputStep[] = [];
-  for (const raw of text.split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) {
-    const m = /^(\d+)\s*:?\s*(press|release|hold|tap)\s+(\S+)(?:\s+(\d+))?$/i.exec(raw);
-    if (!m) throw new PlayError(`"${raw}" is not a timeline step; write "<frame> press|release|tap <action>" or "<frame> hold <action> <frames>", e.g. "10 press jump"`);
-    const frame = Number(m[1]);
-    const verb = (m[2] ?? "").toLowerCase();
-    const input = m[3] ?? "";
-    if (verb === "hold" && !m[4]) throw new PlayError(`"${raw}": hold needs a number of frames, e.g. "40 hold right 20"`);
-    if (verb !== "hold" && m[4]) throw new PlayError(`"${raw}": only hold takes a number of frames`);
+  const bad = (raw: string): PlayError =>
+    new PlayError(`"${raw}" is not a timeline step; write "<frame> press|release|tap <action>", "<frame> hold <action> <frames>" or "<frame> click <NodePath>", e.g. "10 press jump"`);
+  for (const raw of timelineSteps(text)) {
+    // Each part can match one way only (no two runs of spaces next to each other), so a long line costs linear time.
+    const head = /^(\d+)\s*(?::\s*)?(click|press|release|hold|tap)\s+(\S.*)$/i.exec(raw);
+    if (!head) throw bad(raw);
+    const frame = Number(head[1]);
+    const verb = head[2]!.toLowerCase();
+    const rest = head[3]!;
+    const quoted = quotedTarget(rest, raw);
+    if (verb === "click") {
+      // A click names a node, and a node's name may hold spaces: the rest of the step is the path.
+      if (quoted?.after.trim()) throw bad(raw);
+      const input = `${CLICK}${quoted ? quoted.target : rest.trim()}`;
+      steps.push({ frame, down: true, input }, { frame: frame + 1, down: false, input });
+      continue;
+    }
+    const m = quoted ? /^()(?:\s+(\d+))?$/.exec(quoted.after) : /^(\S+)(?:\s+(\d+))?$/.exec(rest);
+    if (!m) throw bad(raw);
+    const input = quoted ? quoted.target : m[1]!;
+    const count = m[2];
+    if (!input) throw bad(raw);
+    if (verb === "hold" && !count) throw new PlayError(`"${raw}": hold needs a number of frames, e.g. "40 hold right 20"`);
+    if (verb !== "hold" && count) throw new PlayError(`"${raw}": only hold takes a number of frames`);
     if (verb === "press" || verb === "hold" || verb === "tap") steps.push({ frame, down: true, input });
     if (verb === "release") steps.push({ frame, down: false, input });
     if (verb === "tap") steps.push({ frame: frame + 1, down: false, input });
-    if (verb === "hold") steps.push({ frame: frame + Number(m[4]), down: false, input });
+    if (verb === "hold") steps.push({ frame: frame + Number(count), down: false, input });
   }
   return steps.sort((a, b) => a.frame - b.frame || Number(b.down) - Number(a.down));
 }
+
+/** Members the monkey (godot_explore) adds to the play script. */
+function monkeyVars(m: MonkeyOptions): string {
+  const gap = m.gap ?? [2, 20];
+  const hold = m.hold ?? [5, 45];
+  const inputs = m.actions.map((a) => {
+    const press = /^[A-Za-z]+:/.test(a) ? eventCode(a) : "";
+    return `[${gdString(a)}, ${press ? `func(down: bool) -> void: ${press}` : "Callable()"}]`;
+  });
+  return `# The monkey: what it may press ([name, how to send it when it is an event and not an action]), and its own
+# random numbers, so the game's use of randf() does not change what it does.
+var MONKEY: Array = [${inputs.join(", ")}]
+const MONKEY_CLICKS := ${m.clicks !== false}
+const MONKEY_AVOID: Array = [${(m.avoid ?? []).map(gdString).join(", ")}]
+const MONKEY_GAP := [${Math.max(1, gap[0])}, ${Math.max(gap[0], gap[1])}]
+const MONKEY_HOLD := [${Math.max(2, hold[0])}, ${Math.max(hold[0], hold[1])}]
+const MONKEY_SEED := ${Math.trunc(m.seed)}
+var _rng := RandomNumberGenerator.new()
+var _monkey_next := 0
+## Inputs that are down: index in MONKEY -> the frame to release it on.
+var _held := {}
+## A click that went down on the frame before: the path to release.
+var _clicked := ""
+`;
+}
+
+/** Functions of the monkey: release what is due, then now and then press an input or click a button. */
+const MONKEY_FUNCS = `
+
+func _monkey(frame: int) -> void:
+	if frame == 0:
+		_rng.seed = MONKEY_SEED
+	if _clicked != "":
+		_click(_clicked, false)
+		_clicked = ""
+	# What is released on this frame is not pressed again on it: a timeline cannot say that, and a player cannot do it.
+	var released: Array = []
+	for index: int in _held.keys():
+		if _held[index] <= frame:
+			_held.erase(index)
+			released.append(index)
+			_send(index, false)
+			print("${MARK}_STEP ", JSON.stringify([frame, "release", MONKEY[index][0]]))
+	if frame < _monkey_next:
+		return
+	_monkey_next = frame + _rng.randi_range(MONKEY_GAP[0], MONKEY_GAP[1])
+	var buttons: Array = []
+	if MONKEY_CLICKS:
+		_find_buttons(root, buttons)
+	var count := MONKEY.size() + buttons.size()
+	if count == 0:
+		return
+	var pick := _rng.randi_range(0, count - 1)
+	# The same draws whatever is picked, so one choice does not shift the next ones.
+	var tap := _rng.randf() < 0.5
+	var length := _rng.randi_range(MONKEY_HOLD[0], MONKEY_HOLD[1])
+	if pick >= MONKEY.size():
+		var button: Control = buttons[pick - MONKEY.size()]
+		var path := str(button.get_path())
+		_click(path, true)
+		_clicked = path
+		print("${MARK}_STEP ", JSON.stringify([frame, "click", path]))
+		return
+	if _held.has(pick) or released.has(pick):
+		return
+	_held[pick] = frame + (1 if tap else length)
+	_send(pick, true)
+	print("${MARK}_STEP ", JSON.stringify([frame, "press", MONKEY[pick][0]]))
+
+
+func _send(index: int, down: bool) -> void:
+	var how: Callable = MONKEY[index][1]
+	if how.is_valid():
+		how.call(down)
+	else:
+		_action(MONKEY[index][0], down)
+
+
+## Buttons a player could click now: visible, enabled, on screen, taking the mouse. In tree order, so a seed picks the same one.
+func _find_buttons(node: Node, out: Array) -> void:
+	for child in node.get_children():
+		var button := child as BaseButton
+		if button != null and button.is_visible_in_tree() and not button.disabled and button.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			var view := button.get_viewport_rect()
+			if view.has_point(button.get_global_transform_with_canvas() * (button.size / 2.0)) and not MONKEY_AVOID.has(str(button.get_path())):
+				out.append(button)
+		if child is Window and not (child as Window).visible:
+			continue
+		_find_buttons(child, out)
+`;
 
 /** GDScript that makes the event for Key:Space, Mouse:Left, JoyButton:0 or JoyAxis:1-, from the same table project input uses. */
 function eventCode(input: string): string {
@@ -347,14 +570,18 @@ function eventCode(input: string): string {
 const gdString = (s: string): string => JSON.stringify(s);
 
 /** The SceneTree script that runs the scene, plays the timeline and prints the samples. */
-export function playScript(scene: string, steps: InputStep[], watch: string[], frames: number, every: number, extra: { until?: string; signals?: string[]; perfFrom?: number; captures?: { frame: number; out: string }[]; cycles?: PlayOptions["cycles"] } = {}): string {
+export function playScript(scene: string, steps: InputStep[], watch: string[], frames: number, every: number, extra: { until?: string; signals?: string[]; perfFrom?: number; captures?: { frame: number; out: string }[]; cycles?: PlayOptions["cycles"]; monkey?: MonkeyOptions; rngSeed?: number; trace?: boolean; screen?: { width: number; height: number }; actionEvents?: boolean } = {}): string {
   const byFrame = new Map<number, string[]>();
   for (const s of steps) {
-    const call = /^[A-Za-z]+:/.test(s.input)
+    const call = s.input.startsWith(CLICK)
+      ? `_click(${gdString(s.input.slice(CLICK.length))}, ${s.down})`
+      : /^[A-Za-z]+:/.test(s.input)
       ? eventCode(s.input).replace(/\bdown\)$/, `${s.down})`)
-      : s.down
-        ? `Input.action_press(${gdString(s.input)})`
-        : `Input.action_release(${gdString(s.input)})`;
+      : extra.actionEvents
+        ? `_action(${gdString(s.input)}, ${s.down})`
+        : s.down
+          ? `Input.action_press(${gdString(s.input)})`
+          : `Input.action_release(${gdString(s.input)})`;
     byFrame.set(s.frame, [...(byFrame.get(s.frame) ?? []), call]);
   }
   const cases = [...byFrame.entries()].map(([f, calls]) => `\t\t${f}:\n${calls.map((c) => `\t\t\t${c}`).join("\n")}`).join("\n");
@@ -370,6 +597,8 @@ export function playScript(scene: string, steps: InputStep[], watch: string[], f
   });
   const inputFrames = [...byFrame.keys()];
   const cycles = extra.cycles;
+  const monkey = extra.monkey;
+  const trace = extra.trace === true;
   return `extends SceneTree
 # Written by godotwright play; removed after the run.
 # Godot compiles this script with the project's warning settings, and one set to error would stop the run.
@@ -392,10 +621,23 @@ var _t_physics := 0
 var _t_process := 0
 var _t_frame := 0
 var _perf := {"frame": [], "physics": [], "process": [], "nodes": [], "orphans": []}
-${cycles ? CYCLE_VARS : ""}
+## Where a click went down, by node path: the release goes to the same place, also when the node is gone by then.
+var _click_at := {}
+var _done := false
+var _scene_path := ""
+${cycles ? CYCLE_VARS : ""}${monkey ? monkeyVars(monkey) : ""}
 
 func _initialize() -> void:
-	var packed := load(${gdString(scene)}) as PackedScene
+${extra.rngSeed !== undefined ? `\tseed(${extra.rngSeed})\n` : ""}${
+    extra.screen
+      ? `\t# A headless window is 64x64 and cannot be resized: lay the game out at its own size, so its buttons are on screen.
+\tif DisplayServer.get_name() == "headless":
+\t\troot.content_scale_size = Vector2i(${extra.screen.width}, ${extra.screen.height})
+\t\troot.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+\t\troot.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
+`
+      : ""
+  }	var packed := load(${gdString(scene)}) as PackedScene
 	if packed == null:
 		printerr("${MARK}_FAILED could not load ${scene}")
 		quit(1)
@@ -446,12 +688,14 @@ ${cycles ? "\t_cycle_step()\n\treturn\n" : ""}	if PERF_FROM >= 0:
 		_sample()
 	if met:
 		print("${MARK}_UNTIL ", _frame)
+		_done = true
 		print("${MARK}_DONE")
 		quit()
 		return
 	if _frame >= FRAMES - 1:
 		if PERF_FROM >= 0:
 			print("${MARK}_PERF ", JSON.stringify(_perf))
+		_done = true
 		print("${MARK}_DONE")
 		quit()
 		return
@@ -471,16 +715,65 @@ func _on_post_draw() -> void:
 
 
 func _apply(frame: int) -> void:
-	match frame:
+${trace ? `\t# Errors of this frame follow this line on stderr.\n\tprinterr("${MARK}_F ", frame)\n\tvar now := current_scene.scene_file_path if current_scene != null and is_instance_valid(current_scene) else ""\n\tif now != _scene_path:\n\t\t_scene_path = now\n\t\tprint("${MARK}_SCENE ", JSON.stringify([frame, now]))\n` : ""}	match frame:
 ${cases || "\t\t_:\n\t\t\tpass"}
-${cycles ? CYCLE_FUNCS : ""}
+${monkey ? "\t_monkey(frame)\n" : ""}${cycles ? CYCLE_FUNCS : ""}${monkey ? MONKEY_FUNCS : ""}
 
-func _node(path: String) -> Node:
-	var node: Node = _scene.get_node_or_null(NodePath(path)) if path != "." else _scene
+${trace ? `## The main loop ends here: after the last frame, or when the game itself called quit().
+func _finalize() -> void:
+	if not _done:
+		print("${MARK}_QUIT ", _frame)
+
+
+` : ""}func _node(path: String) -> Node:
+	# The scene the run started with, or the one the game switched to since.
+	var base: Node = _scene if is_instance_valid(_scene) and _scene.is_inside_tree() else current_scene
+	var node: Node = null
+	if base != null and is_instance_valid(base):
+		node = base.get_node_or_null(NodePath(path)) if path != "." else base
 	# Autoloads hang under /root, next to the scene: Score.points finds /root/Score.
 	if node == null:
 		node = root.get_node_or_null(NodePath(path))
 	return node
+
+
+## An action as an event: Input.is_action_pressed() sees it, and so do _input() and _unhandled_input().
+func _action(name: String, down: bool) -> void:
+	if not InputMap.has_action(name):
+		return
+	var ev := InputEventAction.new()
+	ev.action = name
+	ev.pressed = down
+	Input.parse_input_event(ev)
+
+
+## A click with the left mouse button in the middle of a Control (a button): down on one frame, up on the next.
+func _click(path: String, down: bool) -> void:
+	var at: Vector2
+	var viewport: Viewport = root
+	if down:
+		var control := _node(path) as Control
+		if control == null or not control.is_visible_in_tree():
+			print("${MARK}_NOCLICK ", JSON.stringify([_frame, path]))
+			return
+		at = control.get_global_transform_with_canvas() * (control.size / 2.0)
+		viewport = control.get_viewport()
+		_click_at[path] = [at, viewport.get_instance_id()]
+	elif _click_at.has(path):
+		at = _click_at[path][0]
+		viewport = instance_from_id(_click_at[path][1]) as Viewport
+		_click_at.erase(path)
+		if viewport == null:
+			return
+	else:
+		return
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	ev.pressed = down
+	ev.position = at
+	ev.global_position = at
+	viewport.push_input(ev, true)
 
 
 func _value(path: String, prop: String) -> Variant:
@@ -497,9 +790,17 @@ func _value(path: String, prop: String) -> Variant:
 func _sample() -> void:
 	var values := {}
 	for w: Array in WATCH:
-		values[w[2]] = "<no node>" if _node(w[0]) == null else var_to_str(_value(w[0], w[1]))
+		var node := _node(w[0])
+		values[w[2]] = "<no node>" if node == null else ${trace ? '"<no member>" if not _has_member(node, w[1]) else ' : ""}var_to_str(_value(w[0], w[1]))
 	print("${MARK} ", JSON.stringify([_frame, values]))
+${trace ? `
 
+## Whether a node has what a watch reads (the first part of "velocity:y", or a method): after a scene change the same
+## path can name a node of another kind, and a member it lacks reads as null without an error.
+func _has_member(node: Node, prop: String) -> bool:
+	var member := prop.trim_suffix("()").get_slice(":", 0)
+	return member in node or node.has_method(member)
+` : ""}
 
 ## The until condition: as numbers when both sides are numbers, else as text: a String or StringName as its own text
 ## (var_to_str() puts it in quotes, the condition does not), anything else as var_to_str() writes it. UNTIL[4], when
@@ -591,7 +892,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
 
   // Catch the usual mistakes before Godot runs: an action that is not in the input map, a node that is not in the scene.
   const actions = new Set(settings.inputActions.map((a) => a.name));
-  for (const input of new Set(steps.map((s) => s.input))) {
+  for (const input of new Set([...steps.map((s) => s.input), ...(options.monkey?.actions ?? [])])) {
     if (/^[A-Za-z]+:/.test(input)) continue;
     if (!actions.has(input) && !input.startsWith("ui_")) warnings.push(`"${input}" is not an input action in project.godot, so pressing it does nothing (add it with godotwright project input add)`);
   }
@@ -627,12 +928,23 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ...(options.perfFrom !== undefined ? { perfFrom: options.perfFrom } : {}),
       ...(captures.length ? { captures } : {}),
       ...(options.cycles ? { cycles: options.cycles } : {}),
+      ...(options.monkey ? { monkey: options.monkey } : {}),
+      ...(options.rngSeed !== undefined ? { rngSeed: options.rngSeed } : {}),
+      ...(options.trace ? { trace: true } : {}),
+      ...(options.actionEvents ? { actionEvents: true } : {}),
+      // Clicks need the game laid out at its own size; a run without them stays as it always was.
+      ...(options.monkey || options.trace || steps.some((s) => s.input.startsWith(CLICK))
+        ? { screen: { width: Number(settings.values["display/window/size/viewport_width"] ?? 1152) || 1152, height: Number(settings.values["display/window/size/viewport_height"] ?? 648) || 648 } }
+        : {}),
     }),
   );
   for (const c of captures) {
     mkdirSync(dirname(c.out), { recursive: true });
     rmSync(c.out, { force: true });
   }
+  // The import above keeps the real environment: it is the editor's work, not the game's.
+  const userData = options.isolateUserData ? mkdtempSync(join(tmpdir(), "godotwright-user-")) : undefined;
+  const env = userData ? userDataEnv(userData) : undefined;
   try {
     // A fixed frame rate makes every run the same: one physics step per frame, whatever the machine.
     // Captures need a picture, so that run draws (Compatibility renderer, a window of the given size) instead of --headless.
@@ -640,7 +952,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ? ["--path", root, "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", `${width}x${height}`, "--audio-driver", "Dummy"]
       : base;
     const args = [...run, ...(options.verbose ? ["--verbose"] : []), "--fixed-fps", String(fps), "-s", `res://${PLAY_DIR}/play.gd`];
-    const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs }) : await runGodot(bin, args, { cwd: root, timeoutMs });
+    const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, ...(env ? { env } : {}) });
     // Godot's own clean-up at exit comes after the exit mark: with --verbose it lists what was still alive.
     const exitAt = result.stderr.indexOf(`${MARK}_EXIT`);
     const runErr = exitAt < 0 ? result.stderr : result.stderr.slice(0, exitAt);
@@ -651,6 +963,9 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
     let timings: PlayTimings | undefined;
     let machine: { godot?: string; adapter?: string } = {};
     const captured = new Set<number>();
+    const recorded: string[] = [];
+    const scenes: { frame: number; scene: string }[] = [];
+    let quitFrame: number | undefined;
     const rest: string[] = [];
     for (const line of result.stdout.split(/\r?\n/)) {
       if (line.startsWith(`${MARK} `)) {
@@ -671,6 +986,17 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
         // --verbose engine lines (loading, exit lists) are not the game's output.
       } else if (line.startsWith(`${MARK}_UNTIL `)) {
         untilFrame = Number(line.slice(MARK.length + 7));
+      } else if (line.startsWith(`${MARK}_STEP `)) {
+        const [frame, verb, target] = JSON.parse(line.slice(MARK.length + 6)) as [number, string, string];
+        recorded.push(`${frame} ${verb} ${timelineTarget(target)}`);
+      } else if (line.startsWith(`${MARK}_SCENE `)) {
+        const [frame, name] = JSON.parse(line.slice(MARK.length + 7)) as [number, string];
+        scenes.push({ frame, scene: name });
+      } else if (line.startsWith(`${MARK}_QUIT `)) {
+        quitFrame = Number(line.slice(MARK.length + 6));
+      } else if (line.startsWith(`${MARK}_NOCLICK `)) {
+        const [frame, target] = JSON.parse(line.slice(MARK.length + 9)) as [number, string];
+        warnings.push(`frame ${frame}: nothing to click at ${target} (no such Control, or it is hidden)`);
       } else if (!line.startsWith(`${MARK}_DONE`) && !line.startsWith(`${MARK}_PROGRESS `)) rest.push(line);
     }
     for (const m of result.stderr.matchAll(new RegExp(`${MARK}_NOSIGNAL (\\S+)`, "g"))) warnings.push(`${m[1]} is not a signal of a node in the scene, so it was not recorded`);
@@ -699,10 +1025,39 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ...(machine.adapter ? { adapter: machine.adapter } : {}),
       ...(options.cycles ? { snapshots } : {}),
       ...(options.verbose ? { atExit: parseExitLeaks(`${result.stdout}\n${result.stderr}`) } : {}),
+      ...(options.monkey ? { recorded: recorded.join("; ") } : {}),
+      ...(options.trace ? { ...traceOf(runErr, diagnostics), scenes, ...(quitFrame !== undefined ? { quitFrame } : {}) } : {}),
+      exit: { code: result.code, ...(result.signal ? { signal: result.signal } : {}), timedOut: result.timedOut },
     };
   } finally {
     rmSync(file, { force: true });
+    if (userData) rmSync(userData, { recursive: true, force: true });
   }
+}
+
+/**
+ * What the frame marks of a traced run say: stderr is cut at each mark, so the errors between two marks are those of
+ * one frame. Only errors the run reports (`kept`) count, each at the first frame it came on.
+ */
+function traceOf(stderr: string, kept: Diagnostic[]): { errorFrames: ErrorFrame[]; lastFrame?: number } {
+  const id = (d: Diagnostic): string => `${d.file ?? ""}|${d.line ?? ""}|${d.message.replace(/^at exit: /, "")}`;
+  const wanted = new Set(kept.filter((d) => d.severity === "error").map(id));
+  const errorFrames: ErrorFrame[] = [];
+  const seen = new Set<string>();
+  let lastFrame: number | undefined;
+  const parts = stderr.split(new RegExp(`^${MARK}_F (\\d+)\\r?$`, "m"));
+  // parts: the text before the first mark, then a frame number and the text after its mark, in turns. The text before
+  // the first mark is the scene loading (its _ready), which counts as frame 0 but does not start a frame.
+  for (let i = -1; i + 1 < parts.length; i += 2) {
+    const frame = i < 0 ? 0 : Number(parts[i]);
+    if (i >= 0) lastFrame = frame;
+    for (const d of parseGodotLog(parts[i + 1]!, "play")) {
+      if (d.severity !== "error" || !wanted.has(id(d)) || seen.has(id(d))) continue;
+      seen.add(id(d));
+      errorFrames.push({ frame, ...(d.file ? { file: d.file } : {}), ...(d.line ? { line: d.line } : {}), message: d.message });
+    }
+  }
+  return { errorFrames, ...(lastFrame !== undefined ? { lastFrame } : {}) };
 }
 
 /** Lines --verbose adds to stdout that say nothing about the game. */
@@ -758,7 +1113,11 @@ export function summarizePlay(r: PlayReport): string[] {
 
 /** The samples as a table (one row per sampled frame, one column per watched value), then errors and prints. */
 export function formatPlay(r: PlayReport, options: { summary?: boolean } = {}): string {
-  const input = r.steps.map((s) => `${s.frame} ${s.down ? "press" : "release"} ${s.input}`).join(", ");
+  // A click is one step for the reader: its release on the next frame is not listed.
+  const input = r.steps
+    .filter((s) => s.down || !s.input.startsWith(CLICK))
+    .map((s) => (s.input.startsWith(CLICK) ? `${s.frame} click ${timelineTarget(s.input.slice(CLICK.length))}` : `${s.frame} ${s.down ? "press" : "release"} ${timelineTarget(s.input)}`))
+    .join(", ");
   const stopped = r.until?.frame !== undefined ? `; stopped at frame ${r.until.frame}: ${r.until.condition}` : r.until ? `; ${r.until.condition} never held in ${r.frames} frames` : "";
   const out = [`play ${r.scene}: ${r.frames} physics frames at ${r.fps}/s${input ? `; input: ${input}` : ""}${stopped}${r.finished ? "" : "; the run did NOT reach the last frame"}`];
   for (const w of r.warnings) out.push(`warning: ${w}`);

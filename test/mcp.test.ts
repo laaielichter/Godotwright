@@ -41,6 +41,7 @@ describe("MCP server (cheap profile)", () => {
       "godot_doctor",
       "godot_dream",
       "godot_editor",
+      "godot_explore",
       "godot_export",
       "godot_export_run",
       "godot_feedback",

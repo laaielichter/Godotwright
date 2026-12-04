@@ -8,6 +8,9 @@ import type { Diagnostic } from "../check/log.js";
 import type { CheckResult } from "../check/check.js";
 import type { CompareResult } from "../check/compare.js";
 import type { DoctorReport } from "../doctor/doctor.js";
+import type { ExploreReport, ReplayResult, SavedRepro } from "../explore/explore.js";
+import { MAX_ANSWER_CHARS } from "./cap.js";
+import type { ExplorePlan } from "../explore/plan.js";
 import type { Finding } from "../review/rules.js";
 import type { ReviewReport } from "../review/review.js";
 import type { TestReport } from "../test/run.js";
@@ -66,7 +69,33 @@ export const TestOutput = {
   skipped: z.number(),
 };
 
+/** godot_explore: `findings` are the different failures (rule "explore/<kind>"), each with the input that does it in `repros`. */
+export const ExploreOutput = {
+  ...common,
+  op: z.enum(["run", "plan", "replay", "list"]),
+  scene: z.string().optional(),
+  /** Inputs the monkey presses (run, plan). */
+  inputs: z.array(z.string()).optional(),
+  /** One per finding, in the same order (run), or per repro played or kept (replay, list): the timeline and how to play it again. */
+  repros: z
+    .array(
+      z.object({
+        name: z.string().optional(),
+        input: z.string(),
+        frames: z.number(),
+        seed: z.number(),
+        /** False when the input is not the smallest (the run budget ended, a hang) or did not fail again. */
+        minimal: z.boolean().optional(),
+        saved: z.string().optional(),
+      }),
+    )
+    .optional(),
+  /** What is wrong before Godot runs (plan). */
+  problems: z.array(z.string()).optional(),
+};
+
 export const schemas = {
+  explore: z.object(ExploreOutput),
   review: z.object(ReviewOutput),
   check: z.object(CheckOutput),
   doctor: z.object(DoctorOutput),
@@ -178,4 +207,62 @@ export function testData(report: TestReport, passed: boolean, cap: number): z.in
     failed: report.failed + report.errors,
     skipped: report.skipped,
   };
+}
+
+/** Each different failure as one item, with its repro next to it. */
+export function exploreData(report: ExploreReport, cap: number): z.infer<typeof schemas.explore> {
+  const shown = report.findings.slice(0, cap);
+  const items = shown.map((f): Item => strip({ file: f.file, line: f.line, severity: "error" as const, rule: `explore/${f.kind}`, message: f.message, source: "explore", count: f.seeds.length > 1 ? f.seeds.length : undefined }));
+  const total = report.findings.length + report.moreFindings;
+  return {
+    ok: report.ok,
+    errors: total,
+    warnings: 0,
+    findings: items,
+    truncated: total - items.length,
+    op: "run",
+    scene: report.scene,
+    inputs: report.inputs,
+    repros: shown.map((f) => strip({ input: f.repro.input, frames: f.repro.frames, seed: f.repro.seed, minimal: f.repro.reproduced && f.repro.minimal, saved: f.saved })),
+  };
+}
+
+/** The plan: `problems` and `inputs` capped like the findings (the text shows 20 and 40); `errors` counts them all. */
+export function explorePlanData(plan: ExplorePlan, cap: number): z.infer<typeof schemas.explore> {
+  const problems = [...plan.problems, ...plan.unmapped.map((u) => `${u.file}:${u.line} reads the action "${u.action}", which is not in the Input Map`)];
+  const inputs = plan.inputs.map((i) => i.input).slice(0, Math.max(cap, 40));
+  const shown = problems.slice(0, cap);
+  return { ok: problems.length === 0, errors: problems.length, warnings: 0, findings: [], truncated: problems.length - shown.length + plan.inputs.length - inputs.length, op: "plan", scene: plan.scene, inputs, problems: shown };
+}
+
+/** Repros up to `cap` of them, and while their timelines fit in one answer; a timeline is never cut. */
+function reprosShown<T extends { input: string }>(repros: T[], cap: number): T[] {
+  let chars = 0;
+  const out: T[] = [];
+  for (const r of repros.slice(0, cap)) {
+    chars += r.input.length;
+    if (out.length && chars > MAX_ANSWER_CHARS) break;
+    out.push(r);
+  }
+  return out;
+}
+
+/** Replayed repros: one item per failure a repro still has, and the repros that were played (capped). */
+export function exploreReplayData(results: ReplayResult[], cap: number): z.infer<typeof schemas.explore> {
+  const items = results.flatMap((r) => r.failures.map((f): Item => strip({ file: f.file, line: f.line, severity: "error" as const, rule: `explore/${f.kind}`, message: `${r.name}: ${f.message}`, source: "explore" })));
+  const counts = capped(items, cap);
+  const repros = reprosShown(results, cap);
+  return {
+    ok: results.every((r) => r.ok),
+    ...counts,
+    truncated: counts.truncated + results.length - repros.length,
+    op: "replay",
+    repros: repros.map((r) => ({ name: r.name, input: r.input, frames: r.frames, seed: r.seed })),
+  };
+}
+
+/** The kept repros (op list), capped like a replay. */
+export function exploreListData(repros: SavedRepro[], cap: number): z.infer<typeof schemas.explore> {
+  const shown = reprosShown(repros, cap);
+  return { ok: true, errors: 0, warnings: 0, findings: [], truncated: repros.length - shown.length, op: "list", repros: shown.map((r) => ({ name: r.name, input: r.input, frames: r.frames, seed: r.seed })) };
 }

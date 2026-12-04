@@ -61,6 +61,10 @@ too complex and signals nobody emits or hears.
 - When `godot_play` with `expect` proves a fix, keep it: `godot_scenario` op `save` with the same arguments runs it
   once more and writes it to `.godotwright/scenarios/`, where `godotwright ci` runs it on every change. op `run`
   runs the kept scenarios.
+- `godot_explore` finds what you did not script: a seeded monkey presses the actions the scripts read and clicks the
+  buttons on screen, and each error, crash, hang or broken `always` claim comes back with the smallest input that
+  does it. Run op `plan` first (no Godot), fix the first finding, play its `input` again with op `replay`, and pass
+  `save` to keep the repro as a test. A clean run is no proof.
 - `godot_session` loads a scene once and keeps it running; `godot_game` then shows the live tree, reads and sets
   values and steps frames with input until a condition holds; `reload` puts the scripts you edited into the running
   game with every node's values kept. Use it when a world loads slowly or a state is hard to reach; stop it when done.

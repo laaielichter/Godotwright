@@ -2,7 +2,8 @@
 
 Godotwright makes Claude Code better at Godot 4. It gives Claude the official Godot 4.7 class reference offline, a map
 of your project, an AAA review of GDScript with Godot 3 to 4 fixes, safe edits to scenes and project settings, a merge of scenes and resources by meaning, a GDScript formatter, checks for C# projects, headless
-checks, unit tests, play-testing with input, screenshots, and 3D models built and checked from code.
+checks, unit tests, play-testing with input, a seeded monkey that plays the game and shrinks each failure to the
+smallest input, screenshots, and 3D models built and checked from code.
 
 ## Install
 
@@ -22,7 +23,7 @@ On Claude Code older than 2.1.275, add the marketplace first:
 ## What you get
 
 - **The MCP server** with all its tools (`godot_doctor`, `godot_scan`, `godot_api`, `godot_review`, `godot_fix`,
-  `godot_check`, `godot_play`, `godot_session`, `godot_game`, `godot_perf`, `godot_scene_edit`, `godot_merge`, `godot_bisect`, `godot_format`, `godot_uid`, `godot_logs`, `godot_docs`, `godot_model_build`, `godot_lessons` and more: 56 in all). See the [full list](https://github.com/laaielichter/Godotwright#the-56-tools).
+  `godot_check`, `godot_play`, `godot_explore`, `godot_session`, `godot_game`, `godot_perf`, `godot_scene_edit`, `godot_merge`, `godot_bisect`, `godot_format`, `godot_uid`, `godot_logs`, `godot_docs`, `godot_model_build`, `godot_lessons` and more: 57 in all). See the [full list](https://github.com/laaielichter/Godotwright#the-57-tools).
 - **Hooks that put Godotwright in Claude's loop,** so it does not have to remember a tool:
   - before Claude writes or edits a file (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) inside a path a
     `godotwright.json` `"protect"` list or the "Protected paths" setting keeps byte-identical, the edit is denied with
@@ -67,7 +68,7 @@ Godot 4.7; set `GODOT` to its path if it is not found in the usual install folde
 
 ## What it runs, writes and sends
 
-- **Runs:** `npx -y godotwright@0.11.0 mcp --tier premium`. The first start downloads that exact version of the
+- **Runs:** `npx -y godotwright@0.12.0 mcp --tier premium`. The first start downloads that exact version of the
   [godotwright npm package](https://www.npmjs.com/package/godotwright) (published from this repository by GitHub
   Actions, with provenance). It needs Node.js 22.12 or newer. The `check`, `test`, `play` and `screenshot` tools run
   your Godot binary headless on your project, which runs the project's own scripts.
