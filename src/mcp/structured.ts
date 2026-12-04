@@ -8,6 +8,8 @@ import type { Diagnostic } from "../check/log.js";
 import type { CheckResult } from "../check/check.js";
 import type { CompareResult } from "../check/compare.js";
 import type { DoctorReport } from "../doctor/doctor.js";
+import type { ExploreReport, ReplayResult } from "../explore/explore.js";
+import type { ExplorePlan } from "../explore/plan.js";
 import type { Finding } from "../review/rules.js";
 import type { ReviewReport } from "../review/review.js";
 import type { TestReport } from "../test/run.js";
@@ -66,7 +68,40 @@ export const TestOutput = {
   skipped: z.number(),
 };
 
+/** godot_explore: `findings` are the different failures (rule "explore/<kind>"), each with the input that does it in `repros`. */
+export const ExploreOutput = {
+  ...common,
+  op: z.enum(["run", "plan", "replay", "list"]),
+  scene: z.string().optional(),
+  /** Inputs the monkey presses (run, plan). */
+  inputs: z.array(z.string()).optional(),
+  seeds: z.array(z.number()).optional(),
+  frames: z.number().optional(),
+  godotRuns: z.number().optional(),
+  scenesReached: z.array(z.string()).optional(),
+  /** One per finding, in the same order: the timeline that makes it happen and how to play it again. */
+  repros: z
+    .array(
+      z.object({
+        name: z.string().optional(),
+        scene: z.string(),
+        input: z.string(),
+        frames: z.number(),
+        seed: z.number(),
+        frame: z.number().optional(),
+        steps: z.number().optional(),
+        reproduced: z.boolean().optional(),
+        minimal: z.boolean().optional(),
+        saved: z.string().optional(),
+      }),
+    )
+    .optional(),
+  /** What is wrong before Godot runs (plan). */
+  problems: z.array(z.string()).optional(),
+};
+
 export const schemas = {
+  explore: z.object(ExploreOutput),
   review: z.object(ReviewOutput),
   check: z.object(CheckOutput),
   doctor: z.object(DoctorOutput),
@@ -177,5 +212,43 @@ export function testData(report: TestReport, passed: boolean, cap: number): z.in
     passed: report.passed,
     failed: report.failed + report.errors,
     skipped: report.skipped,
+  };
+}
+
+/** Each different failure as one item, with its repro next to it. */
+export function exploreData(report: ExploreReport, cap: number): z.infer<typeof schemas.explore> {
+  const shown = report.findings.slice(0, cap);
+  const items = shown.map((f): Item => strip({ file: f.file, line: f.line, severity: "error" as const, rule: `explore/${f.kind}`, message: f.message, source: "explore", count: f.seeds.length > 1 ? f.seeds.length : undefined }));
+  const total = report.findings.length + report.moreFindings;
+  return {
+    ok: report.ok,
+    errors: total,
+    warnings: 0,
+    findings: items,
+    truncated: total - items.length,
+    op: "run",
+    scene: report.scene,
+    inputs: report.inputs,
+    seeds: report.seeds,
+    frames: report.frames,
+    godotRuns: report.godotRuns,
+    scenesReached: report.coverage.scenes,
+    repros: shown.map((f) => strip({ scene: f.repro.scene, input: f.repro.input, frames: f.repro.frames, seed: f.repro.seed, frame: f.frame, steps: f.repro.steps, reproduced: f.repro.reproduced, minimal: f.repro.minimal, saved: f.saved })),
+  };
+}
+
+export function explorePlanData(plan: ExplorePlan): z.infer<typeof schemas.explore> {
+  const problems = [...plan.problems, ...plan.unmapped.map((u) => `${u.file}:${u.line} reads the action "${u.action}", which is not in the Input Map`)];
+  return { ok: problems.length === 0, errors: problems.length, warnings: 0, findings: [], truncated: 0, op: "plan", scene: plan.scene, inputs: plan.inputs.map((i) => i.input), problems };
+}
+
+/** Replayed repros: one item per failure a repro still has, and every repro that was played. */
+export function exploreReplayData(results: ReplayResult[], cap: number): z.infer<typeof schemas.explore> {
+  const items = results.flatMap((r) => r.failures.map((f): Item => strip({ file: f.file, line: f.line, severity: "error" as const, rule: `explore/${f.kind}`, message: `${r.name}: ${f.message}`, source: "explore" })));
+  return {
+    ok: results.every((r) => r.ok),
+    ...capped(items, cap),
+    op: "replay",
+    repros: results.map((r) => ({ name: r.name, scene: r.scene, input: r.input, frames: r.frames, seed: r.seed, reproduced: !r.ok })),
   };
 }

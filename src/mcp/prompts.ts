@@ -126,6 +126,23 @@ export const PROMPTS: PromptSpec[] = [
     ],
     closing: "Report the numbers before and after for each change you kept, and what you tried that did not help.",
   },
+  {
+    name: "playtest",
+    title: "Let a monkey play it, fix what breaks",
+    description: "Explore the running game with seeded random input, fix each failure from its smallest repro, and keep the repros as tests.",
+    args: { path: "the scene to start in (res://...), or the project folder for its main scene", goal: "what must always be true while playing, e.g. the player's health never goes below 0" },
+    intro: (a) => `Find what breaks the game when somebody really plays it${at(a["path"])}.${a["goal"] ? ` It must always hold: ${a["goal"]}.` : ""} Your own test runs only cover what you thought of; seeded random input finds the rest.`,
+    steps: [
+      { text: "Call godot_explore with op plan (no Godot needed): the inputs it would press, and actions the code reads that the Input Map lacks. Fix those first." },
+      { text: "Call godot_scan for the nodes and their properties, and write what must always be true as `always` claims (\"Player.health >= 0\").", optional: true },
+      { text: "Call godot_explore with those claims and save: true. Each different error, crash, hang or broken claim comes back once, with the frame, the scene and the smallest input that does it." },
+      { text: "Take the first finding. Read the code at its file and line and along its call chain; look up any engine call you change with godot_api.", optional: true },
+      { text: "Fix the cause: a null check that hides a node freed too early is not a fix. Then call godot_explore with op replay and the finding's input, frames and seed until it runs clean." },
+      { text: "Call godot_review on the files you changed and fix every error.", optional: true },
+      { text: "Repeat for the next finding. Then call godot_explore with op replay (no input) to run every kept repro, and op run with new seeds (seed: 100) to look further." },
+    ],
+    closing: "Report each failure with its smallest input and the fix, which seeds ran clean in the end, and what random input cannot reach (typing, dragging, aiming).",
+  },
 ];
 
 const TOOL = /\bgodot_[a-z_]+/g;

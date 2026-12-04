@@ -8,7 +8,7 @@ import { CancelledError, currentRun, throwIfCancelled } from "../check/progress.
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { isObject, parseVariant } from "../godot/variant.js";
-import { parseCondition, parseTimeline, PlayError } from "../play/play.js";
+import { CLICK, parseCondition, parseTimeline, PlayError } from "../play/play.js";
 import { fromResPath, listProjectFiles } from "../project/files.js";
 import { resolveScenePath } from "../project/scene-path.js";
 import { projectRootOf } from "../scan/scan.js";
@@ -331,6 +331,8 @@ export async function reloadScripts(path: string, files?: string[]): Promise<{ r
 
 /** What a timeline input becomes for the session script: an action, or the fields of a key, mouse or joypad event. */
 export function inputDescriptor(input: string): Record<string, unknown> {
+  // A session keeps the headless window as Godot makes it (64x64), so a button is not where a click would look for it.
+  if (input.startsWith(CLICK)) throw new PlayError(`"click ${input.slice(CLICK.length)}" is a step for godot_play, godot_scenario and godot_explore; in a session, emit the button's pressed signal with godot_game op call (method emit_signal)`);
   if (!/^[A-Za-z]+:/.test(input)) return { kind: "action", name: input };
   const value = parseVariant(inputEventText(input));
   if (!isObject(value)) throw new PlayError(`"${input}" is not an input event`);

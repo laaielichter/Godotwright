@@ -98,6 +98,9 @@ import {
   type View,
 } from "../screenshot/screenshot.js";
 import { PlayError, formatPlay, playScene } from "../play/play.js";
+import { explore, loadRepros, replayRepros } from "../explore/explore.js";
+import { formatExplore, formatReplay, formatRepros } from "../explore/format.js";
+import { ExploreError, formatPlan, planExplore } from "../explore/plan.js";
 import { formatLeaks, leakScene } from "../perf/leaks.js";
 import { formatPerf, perfScene } from "../perf/perf.js";
 import { formatGame, formatStart } from "../session/format.js";
@@ -172,7 +175,7 @@ import {
 } from "../settings/edit.js";
 import { GODOT_TARGET, VERSION } from "../version.js";
 import { renderInstructions } from "./instructions.js";
-import { CheckOutput, DoctorOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, reviewData, testData } from "./structured.js";
+import { CheckOutput, DoctorOutput, ExploreOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, exploreData, explorePlanData, exploreReplayData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
 import { capAnswer } from "./cap.js";
 import { strictParams } from "./strict.js";
@@ -2320,6 +2323,85 @@ export function createServer(options: ServerOptions = {}): McpServer {
       } catch (error) {
         if (error instanceof GodotNotFoundError) return failure(`${error.message}\nUse godot_review for checks without Godot.`);
         if (error instanceof PlayError || error instanceof ProjectNotFoundError || error instanceof ScenarioError) return failure(error.message);
+        throw error;
+      }
+    },
+  );
+
+  tool(
+    "godot_explore",
+    {
+      title: "Let a monkey play the game",
+      description:
+        "Find what no scripted test thought of: a seeded monkey plays the game in Godot 4.7 headless, pressing the input actions the scripts read and clicking the buttons on screen at random moments, through scene changes. It reports each different script error (with call chain), crash, hang and broken `always` claim once, with the frame, the scene and the smallest input that still does it (shrunk by playing subsets again). The same seeds give the same runs. op `run` (default) explores: `seeds` runs of `frames` frames; `always` claims (\"Player.health >= 0\") must hold on every frame; `allow` names known errors; `save` keeps each repro in .godotwright/explore/. op `plan` needs no Godot: what would be pressed and why, actions the code reads that the Input Map lacks, claims that name a missing node or member. op `replay` plays the kept repros again (or `input` with `frames` and `seed`): clean means fixed. op `list` shows them. An error result when something fails. For a run you script yourself use godot_play.",
+      inputSchema: {
+        path: pathParam,
+        op: z.enum(["run", "plan", "replay", "list"]).optional().describe("run (default), plan, replay or list"),
+        scene: z.string().optional().describe("the res:// scene to start in (default: the main scene)"),
+        seeds: z.number().int().min(1).max(200).optional().describe("run: how many runs, each with its own seed (default 4)"),
+        seed: z.number().int().min(0).max(2_000_000_000).optional().describe("run: the first seed (default 1); replay with input: the seed of the random numbers"),
+        frames: z.number().int().min(1).max(100_000).optional().describe("physics frames per run (default 600)"),
+        actions: z.array(z.string()).optional().describe("run, plan: press exactly these actions or events (Key:Space) instead of what the scripts read"),
+        exclude: z.array(z.string()).optional().describe("run, plan: never press these actions"),
+        always: z.array(z.string()).optional().describe('claims that must hold on every frame: "Player.health >= 0", "Player.position.y < 2000"'),
+        allow: z.array(z.string()).optional().describe("run, replay: an error whose message holds one of these texts does not count"),
+        clicks: z.boolean().optional().describe("run: click the buttons on screen (default true)"),
+        shrink: z.boolean().optional().describe("run: shrink each failure to the smallest input (default true)"),
+        max_findings: z.number().int().min(0).max(20).optional().describe("run: how many different failures to shrink (default 3)"),
+        max_runs: z.number().int().min(1).max(2000).optional().describe("run: the most Godot runs in all (default 80)"),
+        save: z.boolean().optional().describe("run: keep each repro in .godotwright/explore/<name>.json (undo with godot_undo)"),
+        name: z.string().optional().describe("replay: which kept repros (default all)"),
+        input: z.string().optional().describe('replay: play this timeline instead of a kept repro, "13 click /root/Menu/Start; 67 tap dash"'),
+        timeout_seconds: z.number().int().min(5).max(3600).optional().describe("timeout of one run (default 120)"),
+      },
+      outputSchema: ExploreOutput,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ path, op, scene, seeds, seed, frames, actions, exclude, always, allow, clicks, shrink, max_findings, max_runs, save, name, input, timeout_seconds }) => {
+      const planOptions = {
+        ...(scene ? { scene } : {}),
+        ...(actions?.length ? { actions } : {}),
+        ...(exclude?.length ? { exclude } : {}),
+        ...(always?.length ? { always } : {}),
+        ...(clicks === false ? { clicks: false } : {}),
+      };
+      const run = { godot: options.godot, ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}), ...(allow?.length ? { allow } : {}) };
+      try {
+        if (op === "list") {
+          const { repros } = loadRepros(where(path));
+          return result(formatRepros(repros), { ok: true, errors: 0, warnings: 0, findings: [], truncated: 0, op: "list" as const, repros: repros.map((r) => ({ name: r.name, scene: r.scene, input: r.input, frames: r.frames, seed: r.seed })) });
+        }
+        if (op === "plan") {
+          const plan = planExplore(where(path), planOptions);
+          return result(formatPlan(plan), explorePlanData(plan));
+        }
+        if (op === "replay") {
+          const results = await replayRepros(where(path), {
+            ...run,
+            ...(scene ? { scene } : {}),
+            ...(always?.length ? { always } : {}),
+            ...(name ? { name } : {}),
+            ...(input !== undefined ? { input } : {}),
+            ...(frames ? { frames } : {}),
+            ...(seed !== undefined ? { seed } : {}),
+          });
+          return result(formatReplay(results), exploreReplayData(results, profile.findings));
+        }
+        const report = await explore(where(path), {
+          ...run,
+          ...planOptions,
+          ...(seeds ? { seeds } : {}),
+          ...(seed !== undefined ? { seed } : {}),
+          ...(frames ? { frames } : {}),
+          ...(shrink === false ? { shrink: false } : {}),
+          ...(max_findings !== undefined ? { maxFindings: max_findings } : {}),
+          ...(max_runs ? { maxRuns: max_runs } : {}),
+          ...(save ? { save: true } : {}),
+        });
+        return result(formatExplore(report), exploreData(report, profile.findings));
+      } catch (error) {
+        if (error instanceof GodotNotFoundError) return failure(`${error.message}\ngodot_explore op plan works without Godot: it shows what would be pressed and checks the claims against the project.`);
+        if (error instanceof ExploreError || error instanceof PlayError || error instanceof ProjectNotFoundError || error instanceof ScenarioError || error instanceof SettingsError) return failure(error.message);
         throw error;
       }
     },
