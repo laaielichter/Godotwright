@@ -83,6 +83,7 @@ const PREMIUM: string[] = [
   "- godot_model_build makes a clean .glb from a kind or a spec (UVs, tangents, a node per part, deterministic) and lints it.",
   "- godot_model_view draws a .glb as text: front, side and top views made of letters (one letter per part), a table of the parts with sizes, and the parts that do not touch the rest (a ladder away from its tree, a wheel without an axle). You cannot see a picture, so use it after every build to check shape, proportions and that everything is attached.",
   "- godot_model_lint scores a .glb (geometry, materials, performance, rig), and with `archetype` also checks it is what it should be: parts, pivots, wheel axes, size, direction.| godot_model_inspect shows what is in a .glb.",
+  "- godot_docs gives the API of the project's own classes from their ## doc comments: a table of the scripts with doc coverage, or with `class` one class in full (signals, enums, constants, public variables and functions with signatures and descriptions). Use it to learn how to call a project class without reading its file.",
   "Work in reviewed steps: plan, look up the API, write, review, then check with Godot before you finish.|{godot_model_identify godot_model_build godot_model_lint} For models: identify, spec, build, view, lint with the archetype, fix, repeat.| When a fix was hard, keep the lesson (godot_lesson_add) so the next session starts smarter."
 ];
 

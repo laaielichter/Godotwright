@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-120 rules used by `godotwright review`, including checks for shaders and C# scripts.
+131 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -112,6 +112,7 @@ to preview available mechanical fixes.
 | `quality/time-scale-not-restored` | warning | Slow motion never undone | Set Engine.time_scale back to 1.0 when the effect ends and in _exit_tree(), so the game does not stay slow. |
 | `quality/todo` | info | TODO left in code | Do the TODO, or track it outside the code. |
 | `quality/tree-test-reads-too-early` | warning | Test reads global positions before the scene is in the tree | In a SceneTree script, await process_frame after adding the scene to the root, before reading global transforms. |
+| `quality/undocumented-public-api` | info | Public functions without a doc comment (opt-in) | Put a `## ...` doc comment directly above each public function of a class_name script. Opt-in: the rule runs only when godotwright.json gives it a level ("review": {"rules": {"quality/undocumented-public-api": "info"}}). |
 | `quality/untyped` | info | Missing static types | Add types to variables, parameters and return values (or use :=). |
 | `quality/unused-signal` | warning | Signal never emitted | Emit the signal where the event happens, or remove it. |
 | `quality/upgrade-note` | info | Looks or acts different after the upgrade | Check it in the new Godot and re-tune the values named in the message. |
@@ -129,12 +130,16 @@ to preview available mechanical fixes.
 | `structure/duplicate-resource-id` | error | Resource id used twice | Give one of the two sections a new id and point its references at it. |
 | `structure/duplicate-uid` | error | Two files share a uid | Give the copy a new uid with godot_fix (stamps a valid one and updates references to the copy); the file most references name keeps it, or, when references name the uid alone, the file Godot loads for it now. |
 | `structure/engine-version` | info | Engine version | Open and save the project in Godot 4.7. |
+| `structure/export-feature-tag-unknown` | info | Feature tag no export preset sets | Use a built-in feature tag, or add the tag to custom_features of the preset that should have it. |
+| `structure/export-filter-excludes-used` | warning | File the game loads is left out of the export | Take the file out of the preset's exclude_filter, or name it in include_filter ("*.txt" or its path) when it is a plain data file. |
 | `structure/file-naming` | info | File naming | Use snake_case for files and folders, as the Godot docs recommend. |
 | `structure/invalid-uid` | warning | Uid Godot cannot read | Replace it with a valid uid (uid:// plus a-y and 0-8): godot_fix stamps one. |
 | `structure/locked-instance-edit` | warning | Edit inside a non-editable instance | Add [editable path="\<instance\>"] (godot_fix, or godot_scene_edit set_editable), or make the change in the instanced scene itself. |
 | `structure/many-autoloads` | info | Many autoloads | Keep global state small; prefer scene-owned nodes and signals. |
 | `structure/missing-node` | warning | Node path not in scene | Fix the node path, or add the node to the scene. |
 | `structure/missing-resource-id` | error | ExtResource or SubResource id not defined | Add the [ext_resource] or [sub_resource] with that id above its first use, or use an id that exists. |
+| `structure/mobile-renderer` | info | Forward+ renderer on a mobile export | Set rendering/renderer/rendering_method.mobile to mobile (or gl_compatibility) in Project Settings. |
+| `structure/mobile-unsupported-api` | info | API that does nothing on Android and iOS | Guard the call with OS.has_feature("mobile"), or leave it out on mobile. |
 | `structure/no-gitignore` | info | .godot/ not ignored | Add .godot/ to .gitignore. |
 | `structure/orphan-override` | warning | Override of a node the base scene no longer has | Point the section at the node it became (its name or parent path), or remove it: Godot drops edits whose node is gone. |
 | `structure/orphan-uid` | warning | .uid file whose file is gone | Run godotwright uid sync (godot_uid) to move the .uid next to the file that moved and point the references there, or to delete it when the file was deleted; move files with godot_rename, which takes the .uid along. |
@@ -142,9 +147,15 @@ to preview available mechanical fixes.
 | `structure/root-clutter` | info | Cluttered project root | Move scenes, scripts and assets into folders. |
 | `structure/section-order` | error | Section out of order | Put every ext_resource first, then the sub_resources, then the nodes or [resource]. |
 | `structure/shader-missing-include` | error | Shader include not found | Fix the #include path (relative to the shader, or res://...), or restore the .gdshaderinc file. |
+| `structure/ui-focus-neighbor-missing` | warning | Focus neighbour path not in scene | Point focus_neighbor_*, focus_next or focus_previous at a Control that exists (the path is relative to the node), or clear it. |
+| `structure/ui-low-contrast` | info | Text colour too close to its background | Pick a font colour with a contrast ratio of at least 3:1 against the background (4.5:1 for small text). |
+| `structure/ui-mouse-blocker` | warning | Full-rect Control drawn over buttons swallows their clicks | Set mouse_filter to Ignore (2) on the overlay, or Pass (1) when it must still see the mouse, or move it above the buttons in the tree. |
+| `structure/ui-no-initial-focus` | info | No button takes focus when the menu opens | Call grab_focus() on the first button in _ready() (or when the menu is shown), so keyboard and gamepad users can navigate. |
+| `structure/ui-small-touch-target` | info | Button smaller than a fingertip on a mobile project | Give the button a custom_minimum_size of at least 44 x 44 pixels. |
 | `structure/uid-path-mismatch` | error | ext_resource uid and path name different files | Make the uid match the path (godot_fix), or change the path if the uid's file was meant. |
 | `structure/unknown-group` | warning | Group never assigned | Add nodes to the group (in the scene or with add_to_group()), or fix the name. |
 | `structure/unknown-uid` | warning | ext_resource uid no file has | Use the uid of the file the path names, or drop uid= (godot_fix does it); never invent a uid. |
 | `structure/unset-export` | warning | Exported reference never set | Assign it in the scene (the inspector, or godot_scene_edit set), give it a default, or check it before use. |
 | `structure/unused-resource` | info | Resource section never used | Remove the unused ext_resource or sub_resource (godot_fix does it). |
 | `structure/unused-script` | info | Script not used | Attach, reference or remove the script. |
+| `structure/web-unsupported-api` | warning | API that does not work in a Web export | Guard the call with OS.has_feature("web") and give the Web build another path, or drop it. |
