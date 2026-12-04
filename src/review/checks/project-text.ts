@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { maskCSharp } from "../../godot/csharp.js";
 import { parseProjectSettings, type ProjectSettings } from "../../godot/project-settings.js";
 import { isCall, isObject, type Variant } from "../../godot/variant.js";
@@ -163,8 +163,13 @@ export function dataFilesText(pm: ProjectModel): string {
   for (const file of pm.data.files) {
     if (!DATA_FILE.test(file) || file === PROJECT_FILE || pm.data.external.has(file)) continue;
     try {
-      const full = fromResPath(pm.data.root, file);
-      if (statSync(full).size <= MAX_DATA_FILE) parts.push(readFileSync(full, "utf8"));
+      // One open file for the size check and the read, so the two cannot see different files.
+      const fd = openSync(fromResPath(pm.data.root, file), "r");
+      try {
+        if (fstatSync(fd).size <= MAX_DATA_FILE) parts.push(readFileSync(fd, "utf8"));
+      } finally {
+        closeSync(fd);
+      }
     } catch {
       // Not readable: it names nothing.
     }
