@@ -26,6 +26,7 @@ import { CATEGORIES, CATEGORY_WEIGHTS, type Category, type Finding, type Severit
 import { applyControls, readReviewConfig, type Ignored } from "./control.js";
 import { withoutSubResource } from "../project/files.js";
 import { collapseLongLiterals } from "./long-lines.js";
+import { checkScriptParses } from "./checks/unparsed.js";
 import { ADVISORY_RULES } from "./advisory.js";
 import { checkDeadCode } from "./checks/deadcode.js";
 import { checkCognitiveComplexity, checkDuplicateCode } from "./checks/metrics.js";
@@ -128,14 +129,47 @@ const byOrder = (a: Finding, b: Finding): number =>
   (a.line ?? 0) - (b.line ?? 0);
 
 export function reviewProject(path: string, options: ReviewOptions = {}): ReviewReport {
+  const steps = reviewSteps(path, options);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Lets what waits in the event loop run (a ping, a cancel on stdin): two turns, so one I/O poll lies between. */
+export const breathe = (): Promise<void> => new Promise((done) => setImmediate(() => setImmediate(done)));
+
+/**
+ * The same review, for a server that must stay responsive: every `sliceMs` of work it lets the event loop run, and
+ * it stops with the signal's reason (or an AbortError) when the signal aborts. The report is the one `reviewProject`
+ * gives.
+ */
+export async function reviewProjectAsync(path: string, options: ReviewOptions = {}, run: { signal?: AbortSignal; sliceMs?: number } = {}): Promise<ReviewReport> {
+  const steps = reviewSteps(path, options);
+  const slice = run.sliceMs ?? 40;
+  let since = Date.now();
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (Date.now() - since < slice) continue;
+    await breathe();
+    if (run.signal?.aborted) throw new Error("cancelled: the review was stopped");
+    since = Date.now();
+  }
+}
+
+/** The review as steps: it yields between its parts (loading, each script, each project check) and returns the report. */
+function* reviewSteps(path: string, options: ReviewOptions): Generator<undefined, ReviewReport, undefined> {
   const data = loadProject(path, { overrides: options.overrides, base: options.base, baseFiles: options.baseFiles });
   // A wrong godotwright.json "review" entry stops the review before any work, with a message that names it.
   const config = readReviewConfig(data.root);
   // A constant of 200 KB (base64, a table) is read as its name, type and an empty literal: see long-lines.ts.
   collapseLongLiterals(data);
+  yield;
   const api = GodotApi.load();
   const range = versionRange(data.map.project.godotVersion, { from: options.from, target: options.target });
   const pm = new ProjectModel(data, api);
+  yield;
   // Base project files are context, not under review.
   const addons = reviewScope({ includeAddons: options.includeAddons, alsoInScope: options.alsoInScope });
   const inScope = (p: string) => !data.external.has(withoutSubResource(p)) && addons(p);
@@ -174,25 +208,45 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
     if (Object.hasOwn(config.rules, UNDOCUMENTED_API_RULE)) findings.push(...checkUndocumentedApi(pm, script));
     findings.push(...checkScriptExportTargets(pm, script));
     findings.push(...checkDeadCode(pm, script), ...checkCognitiveComplexity(pm, script), ...checkScriptStyle(pm, script));
+    // A script no parser gets past is an error, not a clean file (unparsed.ts).
+    findings.push(...checkScriptParses(pm, script));
+    yield;
   }
   const project = (f: Finding) => inScope(f.file) && focused(f.file);
   findings.push(...checkCSharp(pm, { inputActions, inScope: (file) => inScope(file) && focused(file) }));
+  yield;
   findings.push(...checkScenePerformance(pm).filter(project));
+  yield;
   findings.push(...checkScenePitfalls(pm).filter(project));
+  yield;
   findings.push(...checkShaders(pm).filter(project));
+  yield;
   findings.push(...checkUnusedSignals(pm).filter(project));
+  yield;
   findings.push(...checkStructure(pm, { foreignClasses, upgrade: range }).filter(project));
+  yield;
   findings.push(...checkOrphanOverrides(pm, { overrides: options.overrides, base: options.base }).filter(project));
+  yield;
   findings.push(...checkUnsetExports(pm).filter(project));
+  yield;
   findings.push(...checkVersionChanges(pm, range).filter(project));
+  yield;
   findings.push(...checkUi(pm).filter(project));
+  yield;
   findings.push(...checkExportTargets(pm).filter(project));
+  yield;
   findings.push(...checkDuplicateCode(pm, (file) => inScope(file) && focused(file)));
+  yield;
   findings.push(...checkInputMap(pm, { overrides: options.overrides }).filter(project));
+  yield;
   findings.push(...checkAudioBuses(pm).filter(project));
+  yield;
   findings.push(...checkAnimationTracks(pm).filter(project));
+  yield;
   findings.push(...checkAddons(pm, { overrides: options.overrides }).filter(project));
+  yield;
   findings.push(...checkRpc(pm).filter(project));
+  yield;
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));

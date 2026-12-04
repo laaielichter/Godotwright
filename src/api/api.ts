@@ -204,6 +204,21 @@ export class GodotApi {
     });
   }
 
+  private readonly globalOwnerCache = new Map<string, readonly string[]>();
+
+  /**
+   * Which of `@GlobalScope` and `@GDScript` a bare name resolves to (`lookup(name)`, kept per name: a review asks for
+   * the same names thousands of times and each lookup walks every class).
+   */
+  globalOwners(name: string): readonly string[] {
+    let owners = this.globalOwnerCache.get(name);
+    if (!owners) {
+      owners = [...new Set(this.lookup(name).entries.map((e) => e.owner).filter((o) => GLOBAL_SCOPES.includes(o)))];
+      this.globalOwnerCache.set(name, owners);
+    }
+    return owners;
+  }
+
   /** Every class that defines a method with this name. */
   classesWithMethod(name: string): string[] {
     return [...this.classes.values()].filter((c) => c.methods?.some((m) => m.name === name)).map((c) => c.name);
