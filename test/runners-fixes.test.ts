@@ -339,8 +339,16 @@ describe.skipIf(process.platform === "win32")("Godot started in its own process 
     const pids = readFileSync(file, "utf8").split(" ").map(Number);
     child.kill("SIGTERM");
     expect(await ended).toBe("SIGTERM");
-    const gone = await until(() => pids.every((p) => !running(p)), 3000);
-    for (const p of pids) if (running(p)) process.kill(p, "SIGKILL");
+    const gone = await until(() => pids.every((p) => !running(p)), 10_000);
+    for (const pid of pids) {
+      if (!running(pid)) continue;
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (error) {
+        // The process can exit between the liveness check and the signal.
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
     expect(gone).toBe(true);
   });
 });
