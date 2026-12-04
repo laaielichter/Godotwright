@@ -26,6 +26,10 @@ import { CATEGORIES, CATEGORY_WEIGHTS, type Category, type Finding, type Severit
 import { applyControls, readReviewConfig, type Ignored } from "./control.js";
 import { withoutSubResource } from "../project/files.js";
 import { collapseLongLiterals } from "./long-lines.js";
+import { ADVISORY_RULES } from "./advisory.js";
+import { checkDeadCode } from "./checks/deadcode.js";
+import { checkCognitiveComplexity, checkDuplicateCode } from "./checks/metrics.js";
+import { checkScriptStyle } from "./checks/style.js";
 
 export interface ReviewOptions {
   /** Also review scripts under res://addons/ (third-party code). Default false. */
@@ -164,6 +168,7 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
     // Opt-in: only when godotwright.json gives the rule a level.
     if (Object.hasOwn(config.rules, UNDOCUMENTED_API_RULE)) findings.push(...checkUndocumentedApi(pm, script));
     findings.push(...checkScriptExportTargets(pm, script));
+    findings.push(...checkDeadCode(pm, script), ...checkCognitiveComplexity(pm, script), ...checkScriptStyle(pm, script));
   }
   const project = (f: Finding) => inScope(f.file) && focused(f.file);
   findings.push(...checkCSharp(pm, { inputActions, inScope: (file) => inScope(file) && focused(file) }));
@@ -177,6 +182,7 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   findings.push(...checkVersionChanges(pm, range).filter(project));
   findings.push(...checkUi(pm).filter(project));
   findings.push(...checkExportTargets(pm).filter(project));
+  findings.push(...checkDuplicateCode(pm, (file) => inScope(file) && focused(file)));
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));
@@ -217,7 +223,7 @@ function score(category: Category, findings: Finding[], typingPercent: number): 
   const mine = findings.filter((f) => f.category === category);
   const perRule = new Map<string, number>();
   for (const f of mine) {
-    if (f.rule === "quality/untyped") continue;
+    if (f.rule === "quality/untyped" || ADVISORY_RULES.has(f.rule)) continue;
     perRule.set(f.rule, Math.min(RULE_CAP, (perRule.get(f.rule) ?? 0) + PENALTY[f.severity]));
   }
   let value = 100 - [...perRule.values()].reduce((a, b) => a + b, 0);
