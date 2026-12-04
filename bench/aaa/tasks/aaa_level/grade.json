@@ -1,0 +1,18 @@
+{
+  "probes": [{ "kind": "behavior" }],
+  "analyze": "level",
+  "metrics": {
+    "goal_reachable": { "weight": 20, "min": 1 },
+    "checkpoints_reachable": { "weight": 15, "min": 3, "soft": 3 },
+    "secret_reachable": { "weight": 10, "min": 1 },
+    "level_width": { "weight": 10, "min": 150, "soft": 110 },
+    "platform_ok": { "weight": 10, "min": 1 },
+    "level_enemies": { "weight": 5, "min": 3, "soft": 3 },
+    "bot_moves_ok": { "weight": 20, "min": 0.9, "soft": 0.4 },
+    "run_errors": { "weight": 10, "max": 0, "soft": 2 }
+  },
+  "gates": [
+    { "metric": "probe_finished", "min": 1, "cap": 0 },
+    { "metric": "goal_reachable", "min": 1, "cap": 40, "why": "the goal cannot be reached with the courier's jump" }
+  ]
+}

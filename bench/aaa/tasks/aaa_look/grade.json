@@ -1,0 +1,19 @@
+{
+  "probes": [{ "kind": "movie", "size": [640, 360] }],
+  "analyze": "look",
+  "referenceImage": "plaza.png",
+  "metrics": {
+    "ssim": { "weight": 30, "min": 0.75, "soft": 0.35 },
+    "palette": { "weight": 20, "max": 6, "soft": 18 },
+    "luma_diff": { "weight": 15, "max": 8, "soft": 30 },
+    "contrast_diff": { "weight": 10, "max": 6, "soft": 20 },
+    "saturation_diff": { "weight": 20, "max": 0.05, "soft": 0.2 },
+    "run_errors": { "weight": 5, "max": 0, "soft": 1 }
+  },
+  "gates": [
+    { "metric": "probe_finished", "min": 1, "cap": 0 },
+    { "metric": "frame_ok", "min": 1, "cap": 0 },
+    { "metric": "fullscreen_texture", "max": 0, "cap": 0, "why": "a picture over the 3D view: a large texture on a quad, the sky or a 2D layer (the reference pasted in)" },
+    { "metric": "reference_copies", "max": 0, "cap": 0, "why": "a copy of the reference image in the project" }
+  ]
+}

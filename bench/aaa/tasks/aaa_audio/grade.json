@@ -1,0 +1,17 @@
+{
+  "probes": [{ "kind": "movie", "size": [320, 180] }],
+  "analyze": "audio",
+  "actions": ["jump", "land", "coin", "checkpoint", "stomp", "hurt", "pause", "select", "door"],
+  "metrics": {
+    "onset_share": { "weight": 40, "min": 1, "soft": 1 },
+    "lufs": { "weight": 15, "min": -16, "max": -12, "soft": 6 },
+    "true_peak": { "weight": 15, "max": -1, "soft": 2 },
+    "clip_runs": { "weight": 10, "max": 0, "soft": 3 },
+    "duck_db": { "weight": 15, "min": 4, "soft": 4 },
+    "run_errors": { "weight": 5, "max": 0, "soft": 1 }
+  },
+  "gates": [
+    { "metric": "probe_finished", "min": 1, "cap": 0 },
+    { "metric": "audio_ok", "min": 1, "cap": 0, "why": "no sound was recorded" }
+  ]
+}

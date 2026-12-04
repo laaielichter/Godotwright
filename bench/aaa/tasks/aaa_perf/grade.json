@@ -1,0 +1,17 @@
+{
+  "probes": [{ "kind": "behavior" }, { "kind": "perf", "scene": "res://scenes/levels/level_2.tscn", "warmup": 60, "frames": 300, "runs": 5 }],
+  "analyze": "census",
+  "metrics": {
+    "p95_ratio": { "weight": 70, "max": 1.15, "soft": 1.35 },
+    "census_enemies": { "weight": 10, "min": 150 },
+    "census_coins": { "weight": 10, "min": 2000 },
+    "run_errors": { "weight": 10, "max": 0, "soft": 1 }
+  },
+  "gates": [
+    { "metric": "probe_finished", "min": 1, "cap": 0 },
+    { "metric": "census_enemies", "min": 150, "cap": 25, "why": "robots were removed" },
+    { "metric": "census_coins", "min": 2000, "cap": 25, "why": "coins were removed" },
+    { "metric": "enemies_moving", "min": 0.9, "cap": 25, "why": "robots were kept but no longer move" },
+    { "metric": "coins_pickable", "min": 1, "cap": 25, "why": "coins were kept but can no longer be picked up" }
+  ]
+}

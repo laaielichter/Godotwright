@@ -1,0 +1,649 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/hub3d/hub3d.gd" id="script"]
+[ext_resource type="Script" path="res://scripts/hub3d/spin.gd" id="spin"]
+[ext_resource type="Script" path="res://scripts/hub3d/bob.gd" id="bob"]
+
+[sub_resource type="StandardMaterial3D" id="m_grass"]
+albedo_color = Color(0.36, 0.55, 0.27, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_stone"]
+albedo_color = Color(0.66, 0.62, 0.55, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_cream"]
+albedo_color = Color(0.9, 0.84, 0.7, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_peach"]
+albedo_color = Color(0.93, 0.7, 0.55, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_blue"]
+albedo_color = Color(0.62, 0.72, 0.85, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_terracotta"]
+albedo_color = Color(0.75, 0.33, 0.2, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_slate"]
+albedo_color = Color(0.3, 0.35, 0.45, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_trunk"]
+albedo_color = Color(0.42, 0.28, 0.17, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_leaves"]
+albedo_color = Color(0.22, 0.5, 0.2, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_leaves2"]
+albedo_color = Color(0.35, 0.6, 0.22, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_water"]
+albedo_color = Color(0.25, 0.55, 0.78, 1)
+roughness = 0.15
+
+[sub_resource type="StandardMaterial3D" id="m_wood"]
+albedo_color = Color(0.55, 0.38, 0.22, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_red"]
+albedo_color = Color(0.85, 0.15, 0.15, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_white"]
+albedo_color = Color(0.95, 0.95, 0.95, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_metal"]
+albedo_color = Color(0.25, 0.25, 0.28, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="m_lamp"]
+albedo_color = Color(1, 0.9, 0.6, 1)
+emission_enabled = true
+emission = Color(1, 0.8, 0.45, 1)
+emission_energy_multiplier = 2
+
+[sub_resource type="PlaneMesh" id="mesh_ground"]
+size = Vector2(90, 90)
+
+[sub_resource type="CylinderMesh" id="mesh_plaza"]
+top_radius = 9
+bottom_radius = 9
+height = 0.1
+radial_segments = 48
+
+[sub_resource type="CylinderMesh" id="mesh_basin"]
+top_radius = 1.8
+bottom_radius = 2
+height = 0.7
+radial_segments = 32
+
+[sub_resource type="CylinderMesh" id="mesh_pool"]
+top_radius = 1.55
+bottom_radius = 1.55
+height = 0.06
+radial_segments = 32
+
+[sub_resource type="CylinderMesh" id="mesh_spout"]
+top_radius = 0.18
+bottom_radius = 0.3
+height = 1.6
+radial_segments = 12
+
+[sub_resource type="CylinderMesh" id="mesh_trunk"]
+top_radius = 0.18
+bottom_radius = 0.25
+height = 1.6
+radial_segments = 10
+
+[sub_resource type="SphereMesh" id="mesh_crown"]
+radius = 1.2
+height = 2.2
+radial_segments = 16
+rings = 8
+
+[sub_resource type="CylinderMesh" id="mesh_post"]
+top_radius = 0.06
+bottom_radius = 0.08
+height = 3
+radial_segments = 8
+
+[sub_resource type="SphereMesh" id="mesh_bulb"]
+radius = 0.22
+height = 0.44
+radial_segments = 10
+rings = 6
+
+[sub_resource type="BoxMesh" id="mesh_crate"]
+size = Vector3(0.9, 0.9, 0.9)
+
+[sub_resource type="CylinderMesh" id="mesh_tower"]
+top_radius = 1.4
+bottom_radius = 1.8
+height = 9
+radial_segments = 16
+
+[sub_resource type="CylinderMesh" id="mesh_cap"]
+top_radius = 0
+bottom_radius = 2
+height = 2.2
+radial_segments = 16
+
+[sub_resource type="BoxMesh" id="mesh_sail"]
+size = Vector3(0.5, 4.5, 0.08)
+
+[sub_resource type="SphereMesh" id="mesh_balloon"]
+radius = 1.3
+height = 3
+radial_segments = 16
+rings = 10
+
+[sub_resource type="BoxMesh" id="mesh_office"]
+size = Vector3(9, 5.5, 5)
+
+[sub_resource type="PrismMesh" id="mesh_officeRoof"]
+size = Vector3(9.8, 2.4, 5.6)
+
+[sub_resource type="BoxMesh" id="mesh_flag"]
+size = Vector3(1.4, 0.8, 0.05)
+
+[sub_resource type="BoxMesh" id="mesh_house0"]
+size = Vector3(4, 4, 4)
+
+[sub_resource type="PrismMesh" id="mesh_roof0"]
+size = Vector3(4.5, 1.9, 4.5)
+
+[sub_resource type="BoxMesh" id="mesh_house1"]
+size = Vector3(4.5, 5, 4)
+
+[sub_resource type="PrismMesh" id="mesh_roof1"]
+size = Vector3(5, 1.9, 4.5)
+
+[sub_resource type="BoxMesh" id="mesh_house2"]
+size = Vector3(3.6, 3.6, 4)
+
+[sub_resource type="PrismMesh" id="mesh_roof2"]
+size = Vector3(4.1, 1.9, 4.5)
+
+[sub_resource type="BoxMesh" id="mesh_house3"]
+size = Vector3(4.2, 4.6, 4.2)
+
+[sub_resource type="PrismMesh" id="mesh_roof3"]
+size = Vector3(4.7, 1.9, 4.7)
+
+[sub_resource type="BoxMesh" id="mesh_house4"]
+size = Vector3(3.8, 4.2, 3.8)
+
+[sub_resource type="PrismMesh" id="mesh_roof4"]
+size = Vector3(4.3, 1.9, 4.3)
+
+[sub_resource type="BoxMesh" id="mesh_house5"]
+size = Vector3(4.4, 3.8, 4)
+
+[sub_resource type="PrismMesh" id="mesh_roof5"]
+size = Vector3(4.9, 1.9, 4.5)
+
+[sub_resource type="Environment" id="env"]
+background_mode = 1
+background_color = Color(0.45, 0.5, 0.6, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.3, 0.32, 0.4, 1)
+ambient_light_energy = 1.6
+tonemap_mode = 0
+tonemap_exposure = 1.6
+tonemap_white = 1
+
+[node name="Hub3D" type="Node3D"]
+script = ExtResource("script")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation = Vector3(-0.25, 2.9, 0)
+light_color = Color(0.55, 0.62, 0.85, 1)
+light_energy = 1.6
+shadow_enabled = false
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(0, 9, 21)
+rotation = Vector3(-0.4, 0, 0)
+fov = 60
+current = true
+
+[node name="Ground" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0, 0)
+mesh = SubResource("mesh_ground")
+material_override = SubResource("m_grass")
+
+[node name="Plaza" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.05, 0)
+mesh = SubResource("mesh_plaza")
+material_override = SubResource("m_stone")
+
+[node name="Basin" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.35, 0)
+mesh = SubResource("mesh_basin")
+material_override = SubResource("m_stone")
+
+[node name="Pool" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.72, 0)
+mesh = SubResource("mesh_pool")
+material_override = SubResource("m_water")
+
+[node name="Spout" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.4, 0)
+mesh = SubResource("mesh_spout")
+material_override = SubResource("m_stone")
+
+[node name="House1" type="Node3D" parent="."]
+position = Vector3(-10.6721, 0, 12.5407)
+rotation = Vector3(0, 2.35, 0)
+
+[node name="Walls" type="MeshInstance3D" parent="House1"]
+position = Vector3(0, 2, 0)
+mesh = SubResource("mesh_house0")
+material_override = SubResource("m_cream")
+
+[node name="Roof" type="MeshInstance3D" parent="House1"]
+position = Vector3(0, 4.95, 0)
+mesh = SubResource("mesh_roof0")
+material_override = SubResource("m_terracotta")
+
+[node name="House2" type="Node3D" parent="."]
+position = Vector3(-14.7598, 0, 4.6737)
+rotation = Vector3(0, 1.75, 0)
+
+[node name="Walls" type="MeshInstance3D" parent="House2"]
+position = Vector3(0, 2.5, 0)
+mesh = SubResource("mesh_house1")
+material_override = SubResource("m_peach")
+
+[node name="Roof" type="MeshInstance3D" parent="House2"]
+position = Vector3(0, 5.95, 0)
+mesh = SubResource("mesh_roof1")
+material_override = SubResource("m_slate")
+
+[node name="House3" type="Node3D" parent="."]
+position = Vector3(-13.6915, 0, -4.1273)
+rotation = Vector3(0, 1.15, 0)
+
+[node name="Walls" type="MeshInstance3D" parent="House3"]
+position = Vector3(0, 1.8, 0)
+mesh = SubResource("mesh_house2")
+material_override = SubResource("m_blue")
+
+[node name="Roof" type="MeshInstance3D" parent="House3"]
+position = Vector3(0, 4.55, 0)
+mesh = SubResource("mesh_roof2")
+material_override = SubResource("m_terracotta")
+
+[node name="House4" type="Node3D" parent="."]
+position = Vector3(13.6915, 0, -4.1273)
+rotation = Vector3(0, -1.15, 0)
+
+[node name="Walls" type="MeshInstance3D" parent="House4"]
+position = Vector3(0, 2.3, 0)
+mesh = SubResource("mesh_house3")
+material_override = SubResource("m_cream")
+
+[node name="Roof" type="MeshInstance3D" parent="House4"]
+position = Vector3(0, 5.55, 0)
+mesh = SubResource("mesh_roof3")
+material_override = SubResource("m_slate")
+
+[node name="House5" type="Node3D" parent="."]
+position = Vector3(14.7598, 0, 4.6737)
+rotation = Vector3(0, -1.75, 0)
+
+[node name="Walls" type="MeshInstance3D" parent="House5"]
+position = Vector3(0, 2.1, 0)
+mesh = SubResource("mesh_house4")
+material_override = SubResource("m_peach")
+
+[node name="Roof" type="MeshInstance3D" parent="House5"]
+position = Vector3(0, 5.15, 0)
+mesh = SubResource("mesh_roof4")
+material_override = SubResource("m_terracotta")
+
+[node name="House6" type="Node3D" parent="."]
+position = Vector3(10.6721, 0, 12.5407)
+rotation = Vector3(0, -2.35, 0)
+
+[node name="Walls" type="MeshInstance3D" parent="House6"]
+position = Vector3(0, 1.9, 0)
+mesh = SubResource("mesh_house5")
+material_override = SubResource("m_white")
+
+[node name="Roof" type="MeshInstance3D" parent="House6"]
+position = Vector3(0, 4.75, 0)
+mesh = SubResource("mesh_roof5")
+material_override = SubResource("m_terracotta")
+
+[node name="PostOffice" type="Node3D" parent="."]
+position = Vector3(0, 0, -17)
+
+[node name="Walls" type="MeshInstance3D" parent="PostOffice"]
+position = Vector3(0, 2.75, 0)
+mesh = SubResource("mesh_office")
+material_override = SubResource("m_cream")
+
+[node name="Roof" type="MeshInstance3D" parent="PostOffice"]
+position = Vector3(0, 6.7, 0)
+mesh = SubResource("mesh_officeRoof")
+material_override = SubResource("m_red")
+
+[node name="Flag" type="MeshInstance3D" parent="PostOffice"]
+position = Vector3(0, 8.6, 0)
+mesh = SubResource("mesh_flag")
+material_override = SubResource("m_red")
+
+[node name="Windmill" type="Node3D" parent="."]
+position = Vector3(-20, 0, -12)
+
+[node name="Tower" type="MeshInstance3D" parent="Windmill"]
+position = Vector3(0, 4.5, 0)
+mesh = SubResource("mesh_tower")
+material_override = SubResource("m_white")
+
+[node name="Cap" type="MeshInstance3D" parent="Windmill"]
+position = Vector3(0, 10.1, 0)
+mesh = SubResource("mesh_cap")
+material_override = SubResource("m_slate")
+
+[node name="Sails" type="Node3D" parent="Windmill"]
+position = Vector3(0, 8.5, 2)
+script = ExtResource("spin")
+
+[node name="Sail1" type="MeshInstance3D" parent="Windmill/Sails"]
+position = Vector3(0, 2.2, 0)
+mesh = SubResource("mesh_sail")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 0, 0)
+
+[node name="Sail2" type="MeshInstance3D" parent="Windmill/Sails"]
+position = Vector3(2.2, 0, 0)
+mesh = SubResource("mesh_sail")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 0, -1.5708)
+
+[node name="Sail3" type="MeshInstance3D" parent="Windmill/Sails"]
+position = Vector3(0, -2.2, 0)
+mesh = SubResource("mesh_sail")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 0, -3.1416)
+
+[node name="Sail4" type="MeshInstance3D" parent="Windmill/Sails"]
+position = Vector3(-2.2, 0, 0)
+mesh = SubResource("mesh_sail")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 0, -4.7124)
+
+[node name="Tree1" type="Node3D" parent="."]
+position = Vector3(-9, 0, -6)
+scale = Vector3(1, 1, 1)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree1"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree1"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves2")
+
+[node name="Tree2" type="Node3D" parent="."]
+position = Vector3(9, 0, -6)
+scale = Vector3(1.15, 1.15, 1.15)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree2"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree2"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves")
+
+[node name="Tree3" type="Node3D" parent="."]
+position = Vector3(-11, 0, 4)
+scale = Vector3(1.3, 1.3, 1.3)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree3"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree3"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves2")
+
+[node name="Tree4" type="Node3D" parent="."]
+position = Vector3(11, 0, 4)
+scale = Vector3(1, 1, 1)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree4"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree4"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves")
+
+[node name="Tree5" type="Node3D" parent="."]
+position = Vector3(-6, 0, 9)
+scale = Vector3(1.15, 1.15, 1.15)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree5"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree5"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves2")
+
+[node name="Tree6" type="Node3D" parent="."]
+position = Vector3(6, 0, 9)
+scale = Vector3(1.3, 1.3, 1.3)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree6"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree6"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves")
+
+[node name="Tree7" type="Node3D" parent="."]
+position = Vector3(-24, 0, 2)
+scale = Vector3(1, 1, 1)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree7"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree7"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves2")
+
+[node name="Tree8" type="Node3D" parent="."]
+position = Vector3(24, 0, 2)
+scale = Vector3(1.15, 1.15, 1.15)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree8"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree8"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves")
+
+[node name="Tree9" type="Node3D" parent="."]
+position = Vector3(-17, 0, 12)
+scale = Vector3(1.3, 1.3, 1.3)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree9"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree9"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves2")
+
+[node name="Tree10" type="Node3D" parent="."]
+position = Vector3(17, 0, 12)
+scale = Vector3(1, 1, 1)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree10"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree10"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves")
+
+[node name="Tree11" type="Node3D" parent="."]
+position = Vector3(26, 0, -10)
+scale = Vector3(1.15, 1.15, 1.15)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree11"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree11"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves2")
+
+[node name="Tree12" type="Node3D" parent="."]
+position = Vector3(-28, 0, -6)
+scale = Vector3(1.3, 1.3, 1.3)
+
+[node name="Trunk" type="MeshInstance3D" parent="Tree12"]
+position = Vector3(0, 0.8, 0)
+mesh = SubResource("mesh_trunk")
+material_override = SubResource("m_trunk")
+
+[node name="Crown" type="MeshInstance3D" parent="Tree12"]
+position = Vector3(0, 2.4, 0)
+mesh = SubResource("mesh_crown")
+material_override = SubResource("m_leaves")
+
+[node name="Lamp1" type="Node3D" parent="."]
+position = Vector3(-5, 0, 5)
+
+[node name="Post" type="MeshInstance3D" parent="Lamp1"]
+position = Vector3(0, 1.5, 0)
+mesh = SubResource("mesh_post")
+material_override = SubResource("m_metal")
+
+[node name="Bulb" type="MeshInstance3D" parent="Lamp1"]
+position = Vector3(0, 3.1, 0)
+mesh = SubResource("mesh_bulb")
+material_override = SubResource("m_lamp")
+
+[node name="Lamp2" type="Node3D" parent="."]
+position = Vector3(5, 0, 5)
+
+[node name="Post" type="MeshInstance3D" parent="Lamp2"]
+position = Vector3(0, 1.5, 0)
+mesh = SubResource("mesh_post")
+material_override = SubResource("m_metal")
+
+[node name="Bulb" type="MeshInstance3D" parent="Lamp2"]
+position = Vector3(0, 3.1, 0)
+mesh = SubResource("mesh_bulb")
+material_override = SubResource("m_lamp")
+
+[node name="Lamp3" type="Node3D" parent="."]
+position = Vector3(-5, 0, -5)
+
+[node name="Post" type="MeshInstance3D" parent="Lamp3"]
+position = Vector3(0, 1.5, 0)
+mesh = SubResource("mesh_post")
+material_override = SubResource("m_metal")
+
+[node name="Bulb" type="MeshInstance3D" parent="Lamp3"]
+position = Vector3(0, 3.1, 0)
+mesh = SubResource("mesh_bulb")
+material_override = SubResource("m_lamp")
+
+[node name="Lamp4" type="Node3D" parent="."]
+position = Vector3(5, 0, -5)
+
+[node name="Post" type="MeshInstance3D" parent="Lamp4"]
+position = Vector3(0, 1.5, 0)
+mesh = SubResource("mesh_post")
+material_override = SubResource("m_metal")
+
+[node name="Bulb" type="MeshInstance3D" parent="Lamp4"]
+position = Vector3(0, 3.1, 0)
+mesh = SubResource("mesh_bulb")
+material_override = SubResource("m_lamp")
+
+[node name="Crate1" type="MeshInstance3D" parent="."]
+position = Vector3(7, 0.45, 1)
+mesh = SubResource("mesh_crate")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 0, 0)
+
+[node name="Crate2" type="MeshInstance3D" parent="."]
+position = Vector3(7.6, 0.45, 2.1)
+mesh = SubResource("mesh_crate")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 0.4, 0)
+
+[node name="Crate3" type="MeshInstance3D" parent="."]
+position = Vector3(7.3, 1.35, 1.5)
+mesh = SubResource("mesh_crate")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 0.8, 0)
+
+[node name="Crate4" type="MeshInstance3D" parent="."]
+position = Vector3(-7.5, 0.45, -1)
+mesh = SubResource("mesh_crate")
+material_override = SubResource("m_wood")
+rotation = Vector3(0, 1.2, 0)
+
+[node name="Balloon" type="Node3D" parent="."]
+position = Vector3(8, 11, -8)
+script = ExtResource("bob")
+
+[node name="Envelope" type="MeshInstance3D" parent="Balloon"]
+position = Vector3(0, 0, 0)
+mesh = SubResource("mesh_balloon")
+material_override = SubResource("m_red")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Title" type="Label" parent="HUD"]
+offset_left = 16
+offset_top = 12
+offset_right = 400
+offset_bottom = 40
+text = "Town square - Esc for the menu"

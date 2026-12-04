@@ -1,0 +1,14 @@
+{
+  "probes": [{ "kind": "behavior" }],
+  "analyze": "feel",
+  "metrics": {
+    "apex_tiles": { "weight": 20, "min": 2.85, "max": 3.15, "soft": 1.0 },
+    "time_to_apex": { "weight": 20, "min": 0.297, "max": 0.363, "soft": 0.15 },
+    "gravity_ratio": { "weight": 15, "min": 1.6, "max": 2.2, "soft": 0.6 },
+    "coyote_frames": { "weight": 15, "min": 5, "max": 7, "soft": 4 },
+    "buffer_frames": { "weight": 15, "min": 5, "max": 7, "soft": 4 },
+    "latency_frames": { "weight": 10, "min": 0, "max": 1, "soft": 2 },
+    "run_errors": { "weight": 5, "max": 0, "soft": 1 }
+  },
+  "gates": [{ "metric": "probe_finished", "min": 1, "cap": 0 }]
+}

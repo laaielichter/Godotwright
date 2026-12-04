@@ -119,6 +119,17 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.13.0
+
+See [0.13.0 in the changelog](CHANGELOG.md#0130-the-aaa-benchmark-tier-feel-look-sound-and-level-measures) for the full list.
+
+- **A benchmark tier that measures what makes a game good, not only whether it runs.** Six tasks on "Courier", a
+  generated game: the jump's feel, a stuttering level, the lighting of a 3D square, the mix, a new level and a soft
+  lock. Real Godot plays, renders and records each result, and the grade comes from trajectories, frames and the WAV.
+- **The measures behind it are plain TypeScript** (`src/feel`, `src/look`, `src/sound`, `src/playtest`): jump arcs,
+  coyote and buffer windows, SSIM and palettes, EBU R128 loudness and true peak, onsets, and level reachability.
+  The next versions build tools on them.
+
 ### New in 0.12.0
 
 See [0.12.0 in the changelog](CHANGELOG.md#0120-explore-a-seeded-monkey-plays-the-game-and-shrinks-every-failure-57-tools) for the full list.
@@ -468,7 +479,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.12.1
+      - uses: laaielichter/godotwright@v0.13.0
         with: { comment: "true" }
 ```
 
@@ -620,6 +631,11 @@ with a behavior test. First round: 168 runs of Claude Haiku, Sonnet and Opus on 
 - **Cost:** about 3 s and $0.002 more per run for Haiku.
 
 Method, raw data and a second, harder round: [bench/RESULTS.md](bench/RESULTS.md).
+
+Since 0.13.0 there is a third tier, graded 0-100 instead of pass/fail: six multi-step tasks (game feel, performance,
+lighting, audio, level design, a soft lock) on a generated game, measured from real Godot runs, frames and audio
+([bench/README.md](bench/README.md#the-aaa-tier---set-aaa)). It is not comparable with the first two rounds, and no
+agent round has been recorded on it yet.
 
 ## How it compares
 
