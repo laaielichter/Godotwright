@@ -18,6 +18,9 @@ import { checkOrphanOverrides } from "./checks/overrides.js";
 import { checkUnsetExports } from "./checks/exports.js";
 import { checkScriptVersion, checkVersionChanges, crosses, NEWEST_TARGET, RULE_SINCE, versionRange, type VersionRange } from "./checks/version.js";
 import { compareVersions } from "../api/removed.js";
+import { checkUndocumentedApi, UNDOCUMENTED_API_RULE } from "./checks/docs.js";
+import { checkExportTargets, checkScriptExportTargets } from "./checks/exporttargets.js";
+import { checkUi } from "./checks/ui.js";
 import { ProjectModel } from "./model.js";
 import { CATEGORIES, CATEGORY_WEIGHTS, type Category, type Finding, type Severity } from "./rules.js";
 import { applyControls, readReviewConfig, type Ignored } from "./control.js";
@@ -153,6 +156,9 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
     findings.push(...quality.findings);
     typing.typed += quality.typing.typed;
     typing.total += quality.typing.total;
+    // Opt-in: only when godotwright.json gives the rule a level.
+    if (Object.hasOwn(config.rules, UNDOCUMENTED_API_RULE)) findings.push(...checkUndocumentedApi(pm, script));
+    findings.push(...checkScriptExportTargets(pm, script));
   }
   const project = (f: Finding) => inScope(f.file) && focused(f.file);
   findings.push(...checkCSharp(pm, { inputActions, inScope: (file) => inScope(file) && focused(file) }));
@@ -164,6 +170,8 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   findings.push(...checkOrphanOverrides(pm, { overrides: options.overrides, base: options.base }).filter(project));
   findings.push(...checkUnsetExports(pm).filter(project));
   findings.push(...checkVersionChanges(pm, range).filter(project));
+  findings.push(...checkUi(pm).filter(project));
+  findings.push(...checkExportTargets(pm).filter(project));
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));

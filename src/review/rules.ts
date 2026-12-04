@@ -151,6 +151,18 @@ const list: Rule[] = [
   { id: "structure/unused-script", category: "structure", severity: "info", title: "Script not used", fix: "Attach, reference or remove the script." },
   { id: "structure/deep-tree", category: "structure", severity: "info", title: "Deep node tree", fix: "Flatten the tree or move branches into sub-scenes." },
   { id: "structure/engine-version", category: "structure", severity: "info", title: "Engine version", fix: "Open and save the project in Godot 4.7." },
+  // API docs, UI and accessibility, and export targets.
+  { id: "quality/undocumented-public-api", category: "quality", severity: "info", title: "Public functions without a doc comment (opt-in)", fix: "Put a `## ...` doc comment directly above each public function of a class_name script. Opt-in: the rule runs only when godotwright.json gives it a level (\"review\": {\"rules\": {\"quality/undocumented-public-api\": \"info\"}})." },
+  { id: "structure/ui-mouse-blocker", category: "structure", severity: "warning", title: "Full-rect Control drawn over buttons swallows their clicks", fix: "Set mouse_filter to Ignore (2) on the overlay, or Pass (1) when it must still see the mouse, or move it above the buttons in the tree." },
+  { id: "structure/ui-focus-neighbor-missing", category: "structure", severity: "warning", title: "Focus neighbour path not in scene", fix: "Point focus_neighbor_*, focus_next or focus_previous at a Control that exists (the path is relative to the node), or clear it." },
+  { id: "structure/ui-small-touch-target", category: "structure", severity: "info", title: "Button smaller than a fingertip on a mobile project", fix: "Give the button a custom_minimum_size of at least 44 x 44 pixels." },
+  { id: "structure/ui-no-initial-focus", category: "structure", severity: "info", title: "No button takes focus when the menu opens", fix: "Call grab_focus() on the first button in _ready() (or when the menu is shown), so keyboard and gamepad users can navigate." },
+  { id: "structure/ui-low-contrast", category: "structure", severity: "info", title: "Text colour too close to its background", fix: "Pick a font colour with a contrast ratio of at least 3:1 against the background (4.5:1 for small text)." },
+  { id: "structure/web-unsupported-api", category: "structure", severity: "warning", title: "API that does not work in a Web export", fix: "Guard the call with OS.has_feature(\"web\") and give the Web build another path, or drop it." },
+  { id: "structure/mobile-renderer", category: "structure", severity: "info", title: "Forward+ renderer on a mobile export", fix: "Set rendering/renderer/rendering_method.mobile to mobile (or gl_compatibility) in Project Settings." },
+  { id: "structure/mobile-unsupported-api", category: "structure", severity: "info", title: "API that does nothing on Android and iOS", fix: "Guard the call with OS.has_feature(\"mobile\"), or leave it out on mobile." },
+  { id: "structure/export-feature-tag-unknown", category: "structure", severity: "info", title: "Feature tag no export preset sets", fix: "Use a built-in feature tag, or add the tag to custom_features of the preset that should have it." },
+  { id: "structure/export-filter-excludes-used", category: "structure", severity: "warning", title: "File the game loads is left out of the export", fix: "Take the file out of the preset's exclude_filter, or name it in include_filter (\"*.txt\" or its path) when it is a plain data file." },
 ];
 
 export const RULES: Record<string, Rule> = Object.fromEntries(list.map((r) => [r.id, r]));
