@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,15 +34,20 @@ export function gradeSpec(task) {
 function run(cmd, args, cwd, timeout) {
   const logDir = mkdtempSync(join(tmpdir(), "aaa-log-"));
   const logFile = join(logDir, "out.txt");
-  const fd = openSync(logFile, "w");
+  // Read back through the same descriptor, from the start, so the file read is the one the child wrote.
+  const fd = openSync(logFile, "w+");
   let r;
+  let out;
   try {
     r = spawnSync(cmd, args, { cwd, timeout, stdio: ["ignore", fd, fd] });
+    const chunks = [];
+    const buf = Buffer.alloc(1 << 16);
+    for (let pos = 0, n; (n = readSync(fd, buf, 0, buf.length, pos)) > 0; pos += n) chunks.push(Buffer.from(buf.subarray(0, n)));
+    out = Buffer.concat(chunks).toString("utf8");
   } finally {
     closeSync(fd);
+    rmSync(logDir, { recursive: true, force: true });
   }
-  const out = readFileSync(logFile, "utf8");
-  rmSync(logDir, { recursive: true, force: true });
   return { code: r.status, out, timedOut: r.error?.code === "ETIMEDOUT" };
 }
 
@@ -112,7 +117,7 @@ const median = (xs) => {
 
 /** Jump arc, coyote, buffer and latency from the trajectories of the feel probe. */
 function analyzeFeel(out) {
-  const traj = (name) => parseSamples((out.traj[name] ?? []).map((l) => l.replace(/^/, "")));
+  const traj = (name) => parseSamples(out.traj[name] ?? []);
   const m = {};
   const arc = jumpArc(traj("jump"));
   if (arc) {

@@ -12,7 +12,13 @@ describe("AAA tier tasks", () => {
   it("has the six M1 tasks, each complete", () => {
     expect(tasks).toEqual(["aaa_audio", "aaa_feel", "aaa_level", "aaa_look", "aaa_perf", "aaa_softlock"]);
     for (const t of tasks) {
-      for (const f of ["task.md", "grade.json", "probe.gd", "solution", "naive", "reference"]) expect(existsSync(join(TASKS, t, f)), `${t}/${f}`).toBe(true);
+      for (const f of ["task.md", "grade.json", "probe.gd", "solution", "naive"]) expect(existsSync(join(TASKS, t, f)), `${t}/${f}`).toBe(true);
+      // reference/ holds the material a task points the agent to (a spec, a design, an image); audio and perf have none.
+      // Git does not keep empty folders, so check for files, not the folder.
+      const ref = join(TASKS, t, "reference");
+      const refFiles = existsSync(ref) ? readdirSync(ref, { recursive: true }).length : 0;
+      if (t === "aaa_audio" || t === "aaa_perf") expect(refFiles, `${t}/reference`).toBe(0);
+      else expect(refFiles, `${t}/reference`).toBeGreaterThan(0);
       expect(readdirSync(join(TASKS, t, "solution"), { recursive: true }).length, `${t}/solution`).toBeGreaterThan(0);
       expect(readdirSync(join(TASKS, t, "naive"), { recursive: true }).length, `${t}/naive`).toBeGreaterThan(0);
     }
