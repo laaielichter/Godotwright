@@ -145,13 +145,41 @@ export interface EditorCallOptions {
   userDir?: string;
 }
 
+/** Who answers a line request, for the messages: the editor bridge, or the live link in a running game. */
+export interface LinePeer {
+  /** "the editor" or "the game". */
+  who: string;
+  /** The file the port and token come from. */
+  file: string;
+  /** What to do when the token is refused. */
+  refused: string;
+  /** What the peer is, in "did not answer as ...". */
+  what: string;
+}
+
+const EDITOR_PEER: LinePeer = {
+  who: "the editor",
+  file: BRIDGE_FILE,
+  refused: "Disable and enable the Godotwright Bridge plugin, or restart the editor",
+  what: "the Godotwright bridge",
+};
+
 /** One request to a bridge: connects to 127.0.0.1, sends one line, reads one line. */
 export function editorRequest(info: BridgeInfo, op: string, args: Record<string, unknown> = {}, options: EditorCallOptions = {}): Promise<unknown> {
   const timeoutMs = options.timeoutMs ?? (isEditorOp(op) ? (EDITOR_OPS[op] as EditorOp).timeoutMs : undefined) ?? 15_000;
+  return lineRequest(info, op, args, { timeoutMs }, EDITOR_PEER);
+}
+
+/**
+ * One request over the line protocol the editor bridge and the live link share: connect to 127.0.0.1, send
+ * {id, token, op, args} as one line, read {id, ok, result | error} as one line. Messages are at most 1 MiB.
+ */
+export function lineRequest(info: { port: number; token: string }, op: string, args: Record<string, unknown>, options: { timeoutMs: number }, peer: LinePeer): Promise<unknown> {
+  const timeoutMs = options.timeoutMs;
   const id = randomBytes(6).toString("hex");
   const line = Buffer.from(`${JSON.stringify({ id, token: info.token, op, args })}\n`, "utf8");
   if (line.length > MAX_MESSAGE_BYTES) {
-    return Promise.reject(new EditorBridgeError("too_large", `the request for "${op}" is ${line.length} bytes; the bridge takes at most 1 MiB per message`));
+    return Promise.reject(new EditorBridgeError("too_large", `the request for "${op}" is ${line.length} bytes; ${peer.who} takes at most 1 MiB per message`));
   }
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host: "127.0.0.1", port: info.port });
@@ -173,8 +201,8 @@ export function editorRequest(info: BridgeInfo, op: string, args: Record<string,
           new EditorBridgeError(
             "timeout",
             connected
-              ? `the editor did not answer "${op}" within ${Math.round(timeoutMs / 1000)} s (it may be busy importing, showing a dialog, or stuck)`
-              : `no connection to the editor on 127.0.0.1:${info.port} within ${Math.round(timeoutMs / 1000)} s`,
+              ? `${peer.who} did not answer "${op}" within ${Math.round(timeoutMs / 1000)} s (it may be busy importing, showing a dialog, stopped in the debugger, or stuck)`
+              : `no connection to ${peer.who} on 127.0.0.1:${info.port} within ${Math.round(timeoutMs / 1000)} s`,
           ),
         ),
       timeoutMs,
@@ -183,7 +211,7 @@ export function editorRequest(info: BridgeInfo, op: string, args: Record<string,
       finish(
         new EditorBridgeError(
           "unauthorized",
-          `the editor closed the connection without an answer: the token in ${BRIDGE_FILE} was not accepted (the file is from another editor run, or something else listens on port ${info.port}). Disable and enable the Godotwright Bridge plugin, or restart the editor`,
+          `${peer.who} closed the connection without an answer: the token in ${peer.file} was not accepted (the file is from another run, or something else listens on port ${info.port}). ${peer.refused}`,
         ),
       );
     socket.on("connect", () => {
@@ -195,31 +223,31 @@ export function editorRequest(info: BridgeInfo, op: string, args: Record<string,
       size += chunk.length;
       const newline = chunk.indexOf(10);
       if (newline < 0) {
-        if (size > MAX_MESSAGE_BYTES) finish(new EditorBridgeError("too_large", `the editor's answer to "${op}" is larger than 1 MiB; ask for less (a lower depth or limit)`));
+        if (size > MAX_MESSAGE_BYTES) finish(new EditorBridgeError("too_large", `${peer.who}'s answer to "${op}" is larger than 1 MiB; ask for less (a lower depth or limit)`));
         return;
       }
       const all = Buffer.concat(chunks);
       const end = size - chunk.length + newline;
-      if (end + 1 > MAX_MESSAGE_BYTES) return finish(new EditorBridgeError("too_large", `the editor's answer to "${op}" is larger than 1 MiB; ask for less (a lower depth or limit)`));
+      if (end + 1 > MAX_MESSAGE_BYTES) return finish(new EditorBridgeError("too_large", `${peer.who}'s answer to "${op}" is larger than 1 MiB; ask for less (a lower depth or limit)`));
       let reply: unknown;
       try {
         reply = JSON.parse(all.subarray(0, end).toString("utf8"));
       } catch {
-        return finish(new EditorBridgeError("bad_reply", `port ${info.port} did not answer as the Godotwright bridge (not JSON); is ${BRIDGE_FILE} from this editor?`));
+        return finish(new EditorBridgeError("bad_reply", `port ${info.port} did not answer as ${peer.what} (not JSON); is ${peer.file} current?`));
       }
       const r = reply as { id?: unknown; ok?: unknown; result?: unknown; error?: unknown } | null;
       if (!r || typeof r !== "object" || r.id !== id || typeof r.ok !== "boolean") {
-        return finish(new EditorBridgeError("bad_reply", `port ${info.port} did not answer as the Godotwright bridge (wrong id or shape); is ${BRIDGE_FILE} from this editor?`));
+        return finish(new EditorBridgeError("bad_reply", `port ${info.port} did not answer as ${peer.what} (wrong id or shape); is ${peer.file} current?`));
       }
-      if (!r.ok) return finish(new EditorBridgeError("op_failed", typeof r.error === "string" && r.error ? r.error : `the editor refused "${op}"`));
+      if (!r.ok) return finish(new EditorBridgeError("op_failed", typeof r.error === "string" && r.error ? r.error : `${peer.who} refused "${op}"`));
       finish(undefined, r.result);
     });
     socket.on("end", closedEarly);
     socket.on("close", closedEarly);
     socket.on("error", (error: NodeJS.ErrnoException) => {
-      if (!connected && (error.code === "ECONNREFUSED" || error.code === "EADDRNOTAVAIL" || error.code === "ETIMEDOUT")) return finish(stale(`nothing listens on port ${info.port}`));
+      if (!connected && (error.code === "ECONNREFUSED" || error.code === "EADDRNOTAVAIL" || error.code === "ETIMEDOUT")) return finish(peer === EDITOR_PEER ? stale(`nothing listens on port ${info.port}`) : new EditorBridgeError("stale", `${peer.file} is left over: nothing listens on port ${info.port}`));
       if (connected && (error.code === "ECONNRESET" || error.code === "EPIPE")) return closedEarly();
-      finish(new EditorBridgeError("bad_reply", `the connection to the editor on port ${info.port} failed: ${error.message}`));
+      finish(new EditorBridgeError("bad_reply", `the connection to ${peer.who} on port ${info.port} failed: ${error.message}`));
     });
   });
 }

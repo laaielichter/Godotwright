@@ -2,6 +2,36 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## 0.14.0 (eyes and the live game: look, tune, capture and live: 61 tools)
+
+### New
+
+- **`godot_look` and `godotwright look`: judge how a frame looks.** Godot renders the scene, then an ID pass (each object in a colour of its own), silhouettes (each object alone) and a render without shadows. From these the tool knows which pixel is which object, and judges the frame (dark, washed out, a sun without shadows, effects the renderer does not draw) and each object: hidden behind something (and by what), blending into its surroundings, floating above or sunk into what is under it, without a contact shadow, far from the size its name says (a `Tree` of 10 cm), far off the scene's texture detail, or changed colour against the palette baseline. A 0-100 score, an annotated PNG (returned as an image over MCP) and `expect` claims (`"Crate grounded"`, `"Gem visible >= 5%"`, `"score >= 70"`) that fail the call when they do not hold. `target` renders the scene once (`scene`), looks at a session started with `render` (`session`), or at the game run with F5 (`live`). `renderer: compat` (default) works on a software GPU; `renderer: project` uses the project's own renderer. In the `look` set, with `godot_tune` and `godot_capture`. See [docs/look-and-live.md](docs/look-and-live.md).
+- **`godot_tune`: try a value in the running game, see what it does, keep it.** `op set` changes a property of a node, or of `camera`, `environment` or `sun` (`environment:tonemap_exposure`, `surface_material_override/0:albedo_color`), and answers the old and new value, where a save would write it, and how the frame changed (luma, contrast, saturation, changed pixels). `op save` writes the values you keep into the scene or resource they come from: a dry run unless `write: true`, one journal entry per file, so `godot_undo` takes it back. Values an animation keys, a script assigns at run time, objects made in code, resources imported from a model and binary `.res` files are refused with the reason. `op list` and `op reset` too. Works on a session (`target: session`) and the live game (`target: live`).
+- **`godot_capture` and `godotwright capture`: record a scene.** Movie Maker at a fixed frame rate with an input timeline: a contact sheet (returned as an image), motion per frame, pops (a frame where most of the picture changes at once), the sound's loudness (LUFS), true peak, clipping and silence, and an mp4 with sound when ffmpeg is installed (otherwise the command).
+- **`godot_live` and `godotwright live`: the game the user runs with F5.** An optional addon (`godotwright live install`, or `godot_live` op `install`) adds an autoload that starts a small server in games run from the editor with the debugger, or in debug builds started with `--godotwright-live`. Ops: `status`, `inspect` (tree, get, layout, ray, monitors), `perf` (frame, process, physics and GPU times and draw calls over the last seconds, with spikes and their cause), `screenshot` (the real frame from the real GPU) and `input` (a timeline, then a screenshot or perf). It listens on 127.0.0.1 with a random token in a file only the user can read, has no `eval`, runs `call` only for the methods listed in `godotwright/live/callable`, never starts in a release export, and stays off with `GODOTWRIGHT_LIVE=0`. In the new `live` set.
+- **`godot_session` and `godotwright session start` take `render`** (and `renderer`): the session draws (a real window; `xvfb-run` on Linux without a display), so `godot_look` and `godot_tune` see its pixels.
+
+### Changed
+
+- The ops the session and the live link share (tree, get, set, call, layout, ray, reload, tune, monitors, input) moved to `data/common/game_ops.gd`, copied next to the session script and into the live addon. A session answers as before.
+- The editor bridge and the live link use one line-protocol client (`lineRequest` in `src/editor/bridge.ts`); the addon installer takes an addon spec, so `godotwright editor install` works as before.
+- The tool-list sizes in the reference are measured again: all 61 tools are about 134,000 characters; every description stays under 1,024.
+
+### Maintainer actions
+
+Tested with Godot 4.7.2 on Linux, Compatibility renderer on Mesa llvmpipe under xvfb (CI and locally). Not yet checked by hand:
+
+- Install the live addon in a real project, enable the plugin, press F5 in the editor (Forward+ on a real GPU), and run `godotwright live status`: the scene, `forward_plus` and the GPU's name should show.
+- `godotwright live shot` while the game runs: the picture should match the game window, also with HDR output on, and with the window resized.
+- `godotwright live perf --seconds 5` next to the editor's Debugger > Monitors: frame time and draw calls should agree.
+- `godotwright look --renderer project` on a 3D scene with SSAO and SDFGI on a real GPU: the frame should show both, and the score should be close to the compat run.
+- `godot_tune` with `target: live`: set a light's energy, save with `write: true`, check the scene in the editor, then `godotwright undo`.
+- `godotwright capture` with ffmpeg installed on a scene with sound: the mp4 should play with its sound in sync.
+- Export a release build of a project with the addon and run it with `-- --godotwright-live`: no port file may appear under `.godot/godotwright/live/` or `user://godotwright_live/`.
+- Run two instances of a game from the editor (Debug > Run Multiple Instances) and pick each with `--instance <pid>`.
+- Windows and macOS: the port file's permissions and `live install` have not been run there.
+
 ## 0.13.0 (the AAA benchmark tier: feel, look, sound and level measures)
 
 ### New

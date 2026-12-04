@@ -14,6 +14,12 @@ Only the latest release is supported.
   project's own scripts: treat projects from people you do not trust like any other code you run.
 - The MCP tools only write inside the project. `rename`, `scene`, `project` and `migrate` show the change first and
   write only with `write: true`; `model build` writes the `.glb` you name.
+- The optional addons listen on 127.0.0.1 only, with a random token that changes every start: the editor bridge in
+  the editor, and the live link (`godotwright live install`) in a game run from the editor or a debug build started
+  with `--godotwright-live`. The live link's token is in `.godot/godotwright/live/<pid>.json`, readable by your user
+  only (on Windows the file has the folder's permissions). Anyone who runs code as your user can read it and drive the
+  game, as they could anyway. The link has no `eval`, `call` runs only the methods listed in the project setting
+  `godotwright/live/callable`, and a release export never starts it. Set `GODOTWRIGHT_LIVE=0` to keep it off.
 - Nothing leaves your machine unless you turn on opt-in sharing; see [PRIVACY.md](PRIVACY.md).
 
 ## How releases are made

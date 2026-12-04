@@ -72,6 +72,13 @@ too complex and signals nobody emits or hears.
 - `godot_leaks` loads, runs and frees a scene in cycles and names what grows per cycle (orphan nodes by class and
   script with where they were made and removed, nodes left behind, objects that are not nodes); 0 per cycle proves a fix.
 - `godot_screenshot` renders a scene or a model to a PNG.
+- `godot_look` judges how a frame looks (exposure, contrast, hidden, floating or blending objects, contact shadows,
+  believable sizes) with a 0-100 score and an annotated picture; prove a visual change with `expect` claims such as
+  `"Crate grounded"` or `"score >= 70"`. `godot_tune` tries a value in a session started with `render: true` (or the
+  live game) and saves the ones you keep (dry run first). `godot_capture` records a scene with input: a contact sheet,
+  pops, loudness and clipping.
+- `godot_live` reaches the game the user runs with F5 (op `install` once): status, tree and values, frame and GPU
+  times with spikes, the real frame, input.
 - When the user ran the game from the editor (F5/F6), `godot_logs` reads the errors of that run from the log file the
   game writes, with `file:line` and the call chain; its `since` cursor gives only what is new on the next call.
 

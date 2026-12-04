@@ -119,7 +119,11 @@ import { diffProject, formatDiff } from "../diff/diff.js";
 import { formatMergeReport, mergeProject } from "../merge/project.js";
 import { formatFormatReport, formatProjectAll } from "../format/project.js";
 import { formatUidSync, syncUids } from "../uid/sync.js";
-import { addonState, editorCall, EditorBridgeError, EditorInstallError, EDITOR_OP_NAMES, formatAddonState, formatEditorOps, formatEditorResult, formatInstall, formatUninstall, installAddon, uninstallAddon } from "../editor/index.js";
+import { addonState, editorCall, EditorBridgeError, EditorInstallError, EDITOR_OP_NAMES, formatAddonState, formatEditorOps, formatEditorResult, formatInstall, formatUninstall, installAddon, LIVE_ADDON, uninstallAddon } from "../editor/index.js";
+import { capture, formatCapture } from "../capture/capture.js";
+import { formatLive, live } from "../live/live.js";
+import { formatLook, look } from "../look/look.js";
+import { formatTune, tune } from "../tune/tune.js";
 import { AnimationError, editAnimation, formatAnimationPlan, formatAnimationReport, readAnimations, type AnimationEditArgs } from "../animation/animation.js";
 import { complexityReport, formatComplexity } from "../metrics/complexity.js";
 import { formatSignals, formatSignalsMermaid, signalFlow } from "../metrics/signals.js";
@@ -1612,10 +1616,12 @@ export function createServer(options: ServerOptions = {}): McpServer {
         restart: z.boolean().optional().describe("stop a running session and load the scene again"),
         idle_minutes: z.number().int().min(1).max(240).optional().describe("quit after this many minutes without a request (default 15)"),
         timeout_seconds: z.number().int().min(10).max(3600).optional().describe("how long the scene may take to load (default 300)"),
+        render: z.boolean().optional().describe("start: draw the game (a real window, xvfb-run without a display), so godot_look and godot_tune see pixels"),
+        renderer: z.enum(["compat", "project"]).optional().describe("start with render: compat (default) or project (the project's own renderer)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ path, op, scene, restart, idle_minutes, timeout_seconds }) => {
+    async ({ path, op, scene, restart, idle_minutes, timeout_seconds, render, renderer }) => {
       try {
         const dir = where(path);
         if (op === "stop") return text((await stopSession(dir)) ? "session stopped\n" : "no session was running\n");
@@ -1630,6 +1636,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
           restart: restart === true,
           ...(idle_minutes ? { idleMinutes: idle_minutes } : {}),
           timeoutMs: (timeout_seconds ?? 300) * 1000,
+          ...(render ? { render: true } : {}),
+          ...(renderer ? { renderer } : {}),
         });
         return text(formatStart(started));
       } catch (error) {
@@ -1712,6 +1720,185 @@ export function createServer(options: ServerOptions = {}): McpServer {
         return reply["ok"] ? text(body) : failure(body);
       } catch (error) {
         if (error instanceof PlayError || error instanceof ProjectNotFoundError) return failure(error.message);
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  /** A PNG as MCP image content. */
+  const pngContent = (file: string) => ({ type: "image" as const, data: readFileSync(file).toString("base64"), mimeType: "image/png" });
+
+  tool(
+    "godot_look",
+    {
+      title: "Judge how a scene looks",
+      description:
+        "Render a scene (or look at the godot_session started with render, or the game run with F5: target live) and judge the frame like an art director: exposure, contrast, palette drift against a baseline, and per object whether it is hidden behind something, blends in, floats above or sinks into what is below, has a contact shadow, has a believable size, and has enough texture detail. Uses an ID pass, silhouettes and a render without shadows, so it knows which pixel is which object. Returns verdicts, a 0-100 score and an annotated PNG. expect checks claims such as \"score >= 70\", \"frame not dark\", \"Crate grounded\", \"Crate has contact shadow\", \"Gem visible >= 5%\". renderer compat (default; works with a software GPU) or project (the project's own renderer, for SSAO, SDFGI and the real tonemap).",
+      inputSchema: {
+        path: pathParam,
+        target: z.enum(["scene", "session", "live"]).optional().describe("scene (default): render it once; session: the running godot_session (start it with render: true); live: the game run with F5"),
+        scene: z.string().optional().describe("target scene: the res:// scene (default the main scene)"),
+        nodes: z.array(z.string()).optional().describe('only objects whose name or path matches these globs, e.g. ["Crate", "Props/*"] (default: the biggest on screen)'),
+        max_nodes: z.number().int().min(1).max(24).optional().describe("objects to judge (default 12)"),
+        expect: z.array(z.string()).optional().describe('claims to check, e.g. ["frame not dark", "Crate grounded", "score >= 70"]'),
+        width: z.number().int().min(64).max(3840).optional().describe("target scene: frame width (default the project's)"),
+        height: z.number().int().min(64).max(2160).optional().describe("target scene: frame height"),
+        renderer: z.enum(["compat", "project"]).optional().describe("target scene: compat (default) or project"),
+        shadows: z.boolean().optional().describe("false skips the render without shadows (no contact-shadow check)"),
+        update_baseline: z.boolean().optional().describe("write this frame's palette as the baseline (.godotwright/look/)"),
+        instance: z.number().int().optional().describe("live: which game, by process id, when several run"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        const r = await look(where(a.path), {
+          godot: options.godot,
+          ...(a.target ? { target: a.target } : {}),
+          ...(a.scene ? { scene: a.scene } : {}),
+          ...(a.nodes?.length ? { nodes: a.nodes } : {}),
+          ...(a.max_nodes ? { maxNodes: a.max_nodes } : {}),
+          ...(a.expect?.length ? { expect: a.expect } : {}),
+          ...(a.width ? { width: a.width } : {}),
+          ...(a.height ? { height: a.height } : {}),
+          ...(a.renderer ? { renderer: a.renderer } : {}),
+          ...(a.shadows === false ? { shadows: false } : {}),
+          ...(a.update_baseline ? { updateBaseline: true } : {}),
+          ...(a.instance ? { instance: a.instance } : {}),
+        });
+        const shot = r.files.annotated ?? r.files.beauty;
+        const content = [{ type: "text" as const, text: formatLook(r) }, ...(shot && existsSync(shot) ? [pngContent(shot)] : [])];
+        return r.claims.some((c) => !c.ok) ? { content, isError: true } : { content };
+      } catch (error) {
+        if (error instanceof GodotNotFoundError) return failure(`${error.message}\nUse godot_review for checks without Godot.`);
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  tool(
+    "godot_tune",
+    {
+      title: "Try values in the running game and keep the good ones",
+      description:
+        "Change a value in the running game and see what it does, then save the values you keep into the scene or resource they come from. target session (a godot_session; start it with render: true to measure the frame) or live (the game run with F5, through the live addon). op set (node: a node path, or camera, environment, sun; prop: e.g. light_energy, environment:tonemap_exposure, surface_material_override/0:albedo_color; value: a number, true/false, \"#rrggbb\", [x, y, z]) answers before, after, where it would be saved, and how the frame changed (luma, contrast, saturation, changed pixels). op list shows the tuned values, reset puts them back, save writes them: a dry run unless write: true, journaled (godot_undo). Values set by code, an animation or an imported model are refused with the reason.",
+      inputSchema: {
+        path: pathParam,
+        target: z.enum(["session", "live"]).optional().describe("session (default) or live"),
+        op: z.enum(["set", "list", "reset", "save"]).describe("set, list, reset or save"),
+        node: z.string().optional().describe("set: node path, or camera, environment, sun; reset and save: only this one"),
+        prop: z.string().optional().describe("set: the property, ':' walks into resources; reset and save: only this one"),
+        value: z.union([z.number(), z.boolean(), z.string(), z.array(z.number())]).optional().describe('set: the value, e.g. 0.6, true, "#ffcc88", [0, 1, 0]'),
+        write: z.boolean().optional().describe("save: write the files (default false: show the changes)"),
+        instance: z.number().int().optional().describe("live: which game, by process id"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        const r = await tune(where(a.path), { op: a.op, ...(a.target ? { target: a.target } : {}), ...(a.node ? { node: a.node } : {}), ...(a.prop ? { prop: a.prop } : {}), ...(a.value !== undefined ? { value: a.value } : {}), write: a.write === true, ...(a.instance ? { instance: a.instance } : {}) });
+        const body = formatTune(r);
+        return r.saves?.some((s) => s.error || s.plan.kind === "refused") ? failure(body) : text(body);
+      } catch (error) {
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  tool(
+    "godot_capture",
+    {
+      title: "Record a scene: frames, motion, pops and sound",
+      description:
+        "Record a scene with Godot's Movie Maker at a fixed frame rate (so it is the same every run), with an optional input timeline as godot_play takes it (\"10 press jump; 20 release jump\", in frames of the recording). Answers a contact sheet (returned as an image), how much moves from frame to frame, pops (frames where most of the picture changes at once: a cut, a flash, a teleport), and the sound: loudness (LUFS), true peak, clipping, silence. Makes an mp4 with the sound when ffmpeg is installed, otherwise gives the ffmpeg command. Needs a screen (a display, or xvfb-run).",
+      inputSchema: {
+        path: pathParam,
+        scene: z.string().optional().describe("the res:// scene (default the main scene)"),
+        fps: z.number().int().min(1).max(60).optional().describe("frames per second (default 30)"),
+        seconds: z.number().min(0.1).max(30).optional().describe("length (default 3)"),
+        input: z.string().optional().describe('input timeline in frames of the recording, e.g. "10 press jump; 20 release jump"'),
+        width: z.number().int().min(64).max(3840).optional().describe("frame width"),
+        height: z.number().int().min(64).max(2160).optional().describe("frame height"),
+        video: z.boolean().optional().describe("false: no mp4"),
+        renderer: z.enum(["compat", "project"]).optional().describe("compat (default) or project"),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        const r = await capture(where(a.path), {
+          godot: options.godot,
+          ...(a.scene ? { scene: a.scene } : {}),
+          ...(a.fps ? { fps: a.fps } : {}),
+          ...(a.seconds ? { seconds: a.seconds } : {}),
+          ...(a.input ? { input: a.input } : {}),
+          ...(a.width ? { width: a.width } : {}),
+          ...(a.height ? { height: a.height } : {}),
+          ...(a.video === false ? { video: false } : {}),
+          ...(a.renderer ? { renderer: a.renderer } : {}),
+        });
+        return { content: [{ type: "text" as const, text: formatCapture(r) }, ...(r.sheet && existsSync(r.sheet) ? [pngContent(r.sheet)] : [])] };
+      } catch (error) {
+        if (error instanceof GodotNotFoundError) return failure(error.message);
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  tool(
+    "godot_live",
+    {
+      title: "See and drive the game the user runs with F5",
+      description:
+        "The game the user runs from the editor (F5), through the optional live addon: op install puts it in the project (enable it, then F5), uninstall removes it, addon says whether it is there. status (scene, renderer, GPU, fps), inspect (what: tree, get with watch, layout, ray, monitors), perf (frame, process, physics and GPU times and draw calls over the last seconds, p50/p95/p99, spikes with their cause; wait measures the next seconds), screenshot (the real frame from the real GPU and renderer, returned as an image), input (a godot_play timeline; then: screenshot or perf). The link listens on 127.0.0.1 with a token in a file only this user can read, only in games run from the editor or debug builds started with --godotwright-live, never in a release export. godot_tune and godot_look take target live too.",
+      inputSchema: {
+        path: pathParam,
+        op: z.enum(["install", "uninstall", "addon", "status", "inspect", "perf", "screenshot", "input"]).describe("what to do"),
+        what: z.enum(["tree", "get", "layout", "ray", "monitors"]).optional().describe("inspect: what to show (default tree)"),
+        root: z.string().optional().describe("inspect tree and layout: start at this node"),
+        depth: z.number().int().min(0).max(20).optional().describe("inspect tree: levels (default 3)"),
+        limit: z.number().int().min(1).max(1000).optional().describe("inspect tree: nodes (default 80)"),
+        watch: z.array(z.string()).optional().describe('inspect get: values, e.g. ["Player.position"]'),
+        from: z.string().optional().describe("inspect ray: start"),
+        to: z.string().optional().describe("inspect ray: end"),
+        seconds: z.number().min(0.1).max(20).optional().describe("perf: seconds of frames (default 5)"),
+        wait: z.boolean().optional().describe("perf: measure the next seconds instead of the last"),
+        budget_ms: z.number().min(1).max(1000).optional().describe("perf: the frame budget (default 16.7)"),
+        scale: z.number().min(0.1).max(1).optional().describe("screenshot: scale"),
+        input: z.string().optional().describe('input: "0 press jump; 10 release jump"'),
+        then: z.enum(["screenshot", "perf"]).optional().describe("input: afterwards"),
+        instance: z.number().int().optional().describe("which game, by process id, when several run"),
+        timeout_seconds: z.number().min(1).max(120).optional().describe("how long to wait for the game"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        const project = where(a.path);
+        if (a.op === "addon") return text(formatAddonState(addonState(project, LIVE_ADDON), LIVE_ADDON));
+        if (a.op === "install") return text(formatInstall(installAddon(project, {}, LIVE_ADDON), LIVE_ADDON));
+        if (a.op === "uninstall") return text(formatUninstall(uninstallAddon(project, LIVE_ADDON), LIVE_ADDON));
+        const r = await live(project, {
+          op: a.op,
+          ...(a.what ? { what: a.what } : {}),
+          ...(a.root ? { root: a.root } : {}),
+          ...(a.depth !== undefined ? { depth: a.depth } : {}),
+          ...(a.limit ? { limit: a.limit } : {}),
+          ...(a.watch ? { watch: a.watch } : {}),
+          ...(a.from ? { from: a.from } : {}),
+          ...(a.to ? { to: a.to } : {}),
+          ...(a.seconds ? { seconds: a.seconds } : {}),
+          ...(a.wait ? { wait: true } : {}),
+          ...(a.budget_ms ? { budgetMs: a.budget_ms } : {}),
+          ...(a.scale ? { scale: a.scale } : {}),
+          ...(a.input ? { input: a.input } : {}),
+          ...(a.then ? { then: a.then } : {}),
+          ...(a.instance ? { instance: a.instance } : {}),
+          ...(a.timeout_seconds ? { timeoutMs: a.timeout_seconds * 1000 } : {}),
+        });
+        const shot = r.screenshot?.file;
+        return { content: [{ type: "text" as const, text: formatLive(r) }, ...(shot && existsSync(shot) ? [pngContent(shot)] : [])] };
+      } catch (error) {
         return failure(error instanceof Error ? error.message : String(error));
       }
     },

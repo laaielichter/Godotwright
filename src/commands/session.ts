@@ -1,4 +1,4 @@
-import { Command, InvalidArgumentError } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { GodotNotFoundError } from "../check/godot.js";
 import { formatDiagnostic } from "../check/log.js";
 import { PlayError } from "../play/play.js";
@@ -38,8 +38,12 @@ export function sessionCommand(): Command {
     .option("--idle <minutes>", "quit after this many minutes without a command (default 15)", whole, 15)
     .option("--restart", "stop a running session and load the scene again")
     .option("--no-import", "skip the import step")
-    .action((path: string, o: { scene?: string; godot?: string; idle: number; restart?: boolean; import: boolean }, command: Command) =>
-      guarded(command, async () => formatStart(await startSession(path, { godot: o.godot, ...(o.scene ? { scene: o.scene } : {}), idleMinutes: o.idle, restart: o.restart, import: o.import }))),
+    .option("--render", "draw the game (a real window; xvfb-run on Linux without a display), so look and tune see pixels")
+    .addOption(new Option("--renderer <r>", "with --render: compat (default) or project (the project's own renderer)").choices(["compat", "project"]))
+    .action((path: string, o: { scene?: string; godot?: string; idle: number; restart?: boolean; import: boolean; render?: boolean; renderer?: "compat" | "project" }, command: Command) =>
+      guarded(command, async () =>
+        formatStart(await startSession(path, { godot: o.godot, ...(o.scene ? { scene: o.scene } : {}), idleMinutes: o.idle, restart: o.restart, import: o.import, ...(o.render ? { render: true } : {}), ...(o.renderer ? { renderer: o.renderer } : {}) })),
+      ),
     );
   session
     .command("stop")

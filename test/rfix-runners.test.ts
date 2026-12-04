@@ -7,6 +7,7 @@ import { readTranslationCsv, translations, type TranslationCheck, type Translati
 import { encodePng } from "../src/screenshot/png.js";
 import { takeScreenshot } from "../src/screenshot/screenshot.js";
 import { stepPayload } from "../src/session/session.js";
+import { commonScript } from "../src/common/scripts.js";
 import { sessionScript } from "../src/session/script.js";
 import { shaderRunnerSource } from "../src/shaders/runner.js";
 import { makeProject, tempFolder } from "./helpers.js";
@@ -199,7 +200,8 @@ describe("an until condition on a String with a quote or a backslash", () => {
 
     expect(stepPayload({ frames: 10, until: QUOTED }).until).toEqual(["L", "text", "==", String.raw`say \"hi\"`, 'say "hi"']);
     expect(stepPayload({ frames: 10, until: "Hero.is_on_floor() == true" }).until).toEqual(["Hero", "is_on_floor()", "==", "true"]);
-    const session = sessionScript();
+    // The session's until is decided by the ops it shares with the live link.
+    const session = commonScript("game_ops.gd");
     expect(session).toContain("\tvar literal := expected\n\tif c.size() > 4:\n\t\tliteral = c[4]\n");
     expect(session).toContain('\t\t"==": return actual == expected or printed == expected or actual == literal\n');
     expect(session).toContain('\t\t"!=": return actual != expected and printed != expected and actual != literal\n');

@@ -14,6 +14,7 @@ import { diffCommand } from "./commands/diff.js";
 import { impactCommand } from "./commands/impact.js";
 import { animationCommand } from "./commands/animation.js";
 import { editorCommand } from "./commands/editor.js";
+import { captureCommand, liveCommand, lookCommand } from "./commands/live.js";
 import { formatCommand } from "./commands/format.js";
 import { mergeCommand } from "./commands/merge.js";
 import { metricsCommand } from "./commands/metrics.js";
@@ -89,6 +90,9 @@ export function createProgram(): Command {
     .addCommand(mergeCommand())
     .addCommand(bisectCommand())
     .addCommand(editorCommand())
+    .addCommand(liveCommand())
+    .addCommand(lookCommand())
+    .addCommand(captureCommand())
     .addCommand(formatCommand())
     .addCommand(metricsCommand())
     .addCommand(tilemapCommand())

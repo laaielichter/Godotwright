@@ -13,6 +13,8 @@ import { fromResPath, listProjectFiles } from "../project/files.js";
 import { resolveScenePath } from "../project/scene-path.js";
 import { projectRootOf } from "../scan/scan.js";
 import { inputEventText } from "../settings/edit.js";
+import { commonScript } from "../common/scripts.js";
+import { screen } from "../screenshot/screenshot.js";
 import { SESSION_MARK, sessionScript } from "./script.js";
 
 /**
@@ -35,7 +37,12 @@ export interface SessionInfo {
   fps: number;
   /** When scripts were last reloaded into the game (ISO time); edits after it are what a reload picks up. */
   reloadedAt?: string;
+  /** Set when the session draws (started with render): "compat" or "project", the renderer it was asked for. */
+  render?: SessionRenderer;
 }
+
+/** compat: the Compatibility renderer (OpenGL, also software GL under xvfb); project: the project's own renderer. */
+export type SessionRenderer = "compat" | "project";
 
 export interface SessionStart {
   info: SessionInfo;
@@ -55,12 +62,21 @@ export interface SessionOptions {
   /** Stop a running session and start a new one. */
   restart?: boolean;
   timeoutMs?: number;
+  /**
+   * Draw the game, so godot_look and godot_tune see pixels: no --headless, a real window (xvfb-run on Linux without a
+   * display). A running session that does not draw is restarted for it.
+   */
+  render?: boolean;
+  /** With render: "compat" (default) or "project" (the project's renderer, Forward+ on a real GPU). */
+  renderer?: SessionRenderer;
 }
 
 const paths = (root: string) => ({
   dir: join(root, ...DIR.split("/")),
   info: join(root, ...DIR.split("/"), "session.json"),
   script: join(root, ...DIR.split("/"), "session.gd"),
+  ops: join(root, ...DIR.split("/"), "game_ops.gd"),
+  look: join(root, ...DIR.split("/"), "look.gd"),
   log: join(root, ...DIR.split("/"), "session.log"),
   /**
    * Godot's own log of the game (`--log-file`), removed when the session stops: never the project's
@@ -99,6 +115,21 @@ export function readSession(path: string): SessionInfo | undefined {
     return alive(info.pid) ? info : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** Stops the game and what runs with it (xvfb-run starts Godot as its child): its process group, else the process. */
+function killGame(pid: number): void {
+  try {
+    process.kill(-pid, "SIGTERM");
+    return;
+  } catch {
+    // Windows (no process groups), or the group is gone.
+  }
+  try {
+    process.kill(pid);
+  } catch {
+    // Gone in the meantime.
   }
 }
 
@@ -151,7 +182,9 @@ export async function startSession(path: string, options: SessionOptions = {}): 
   const root = projectRoot(path);
   const p = paths(root);
   const running = readSession(root);
-  if (running && !options.restart) {
+  // A session that does not draw (or draws with another renderer) cannot serve a render request: start a new one.
+  const fits = (info: SessionInfo) => !options.render || info.render === (options.renderer ?? "compat");
+  if (running && !options.restart && fits(running)) {
     const status = await request(running, "status").catch(() => undefined);
     if (status?.["ok"]) return { info: running, loadSeconds: 0, reused: true, diagnostics: [] };
   }
@@ -174,22 +207,27 @@ export async function startSession(path: string, options: SessionOptions = {}): 
   if (options.import !== false) await runGodot(bin, ["--headless", "--path", root, "--import"], { cwd: root, timeoutMs });
   throwIfCancelled();
   mkdirSync(p.dir, { recursive: true });
+  writeFileSync(p.ops, commonScript("game_ops.gd"));
+  writeFileSync(p.look, commonScript("look.gd"));
   writeFileSync(p.script, sessionScript());
   const port = await freePort();
   const token = randomBytes(16).toString("hex");
   // The game writes its output here; this side reads it back through the same open file while it waits.
   const log = openSync(p.log, "w+");
   const started = Date.now();
-  const child = spawn(
-    bin,
-    withLogFile(
-      ["--headless", "--path", root, "--fixed-fps", String(fps), "-s", `res://${DIR}/session.gd`, "--", `--gw-port=${port}`, `--gw-token=${token}`, `--gw-scene=${scene}`, `--gw-idle=${Math.round((options.idleMinutes ?? 15) * 60)}`],
-      p.godotLog,
-    ),
-    { cwd: root, detached: true, stdio: ["ignore", log, log] },
+  const how = options.render ? screen() : { command: "", prefix: [] };
+  if ("error" in how) {
+    closeSync(log);
+    throw new PlayError(how.error);
+  }
+  const display = options.render ? [...((options.renderer ?? "compat") === "compat" ? ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"] : []), "--audio-driver", "Dummy"] : ["--headless"];
+  const godotArgs = withLogFile(
+    [...display, "--path", root, "--fixed-fps", String(fps), "-s", `res://${DIR}/session.gd`, "--", `--gw-port=${port}`, `--gw-token=${token}`, `--gw-scene=${scene}`, `--gw-idle=${Math.round((options.idleMinutes ?? 15) * 60)}`],
+    p.godotLog,
   );
+  const child = how.command ? spawn(how.command, [...how.prefix, bin, ...godotArgs], { cwd: root, detached: true, stdio: ["ignore", log, log] }) : spawn(bin, godotArgs, { cwd: root, detached: true, stdio: ["ignore", log, log] });
   child.unref();
-  const info: SessionInfo = { pid: child.pid ?? 0, port, token, scene, started: new Date(started).toISOString(), logOffset: 0, fps };
+  const info: SessionInfo = { pid: child.pid ?? 0, port, token, scene, started: new Date(started).toISOString(), logOffset: 0, fps, ...(options.render ? { render: options.renderer ?? "compat" } : {}) };
   const readLog = () => {
     const buffer = Buffer.alloc(fstatSync(log).size);
     readSync(log, buffer, 0, buffer.length, 0);
@@ -221,11 +259,7 @@ export async function startSession(path: string, options: SessionOptions = {}): 
         throw new CancelledError();
       }
       if (Date.now() - started > timeoutMs) {
-        try {
-          process.kill(info.pid);
-        } catch {
-          // Already gone.
-        }
+        killGame(info.pid);
         throw new PlayError(`the scene did not load within ${Math.round(timeoutMs / 1000)} s`);
       }
       await sleep(100);
@@ -277,17 +311,13 @@ export async function stopSession(path: string): Promise<boolean> {
   if (info) {
     await request(info, "stop", {}, 5_000).catch(() => undefined);
     for (let i = 0; i < 50 && alive(info.pid); i++) await sleep(100);
-    if (alive(info.pid)) {
-      try {
-        process.kill(info.pid);
-      } catch {
-        // Gone in the meantime.
-      }
-    }
+    if (alive(info.pid)) killGame(info.pid);
     stopped = true;
   }
   rmSync(p.info, { force: true });
   rmSync(p.script, { force: true });
+  rmSync(p.ops, { force: true });
+  rmSync(p.look, { force: true });
   removeFile(p.godotLog);
   return stopped;
 }

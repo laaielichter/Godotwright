@@ -143,7 +143,15 @@ node dist/cli.js --help
 - `src/editor/`: `godot_editor`: `bridge.ts` is the client of the editor addon in `data/editor-bridge/` (localhost,
   token from `.godot/godotwright_bridge.json`), `install.ts` copies and enables the addon. The addon cannot be run in
   CI: a test checks every engine method it calls against the bundled API data; `docs/editor-bridge.md` has the manual
-  test.
+  test. `install.ts` also installs the live addon (`LIVE_ADDON`, `data/live/`), which adds an autoload.
+- `data/common/`: GDScript shared by the session script and the live addon: `game_ops.gd` (tree, get, set, call,
+  layout, ray, reload, tune, monitors, input) and `look.gd` (the ID, silhouette and shadowless passes of godot_look).
+  `src/common/scripts.ts` copies them with the warning guard after `extends`.
+- `src/look/`: `godot_look`. `look.ts` runs the passes and reads the pictures (`analyzeLook`), `verdicts.ts` judges and
+  scores, `palette.ts` and `annotate.ts` are pixel helpers. `src/tune/`: `godot_tune` (`save.ts` decides where a value
+  is saved). `src/capture/`: `godot_capture` (Movie Maker). `src/live/`: `godot_live`: `discovery.ts` finds games by
+  their port files, `client.ts` speaks the line protocol of `src/editor/bridge.ts`, `live.ts` the ops. Their Godot
+  tests are `test/integration/{look,tune,capture,live}-godot.test.ts` (xvfb on Linux).
 - `src/metrics/`: `godot_metrics`: `complexity.ts`, `signals.ts` (signal flow and its three bug lists), `stats.ts`.
 - `src/tilemap/`: `godot_tilemap`: `codec.ts` reads and writes `tile_map_data`, `plan.ts` is the plan, journal and
   `load_steps` code that `src/animation/` shares. `src/animation/`: `godot_animation`.

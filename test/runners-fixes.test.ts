@@ -14,6 +14,7 @@ import { SHADER_COMPILE_SCRIPT } from "../src/check/shader-compile.js";
 import { playScene, playScript, type PlayReport } from "../src/play/play.js";
 import { resolveScenePath } from "../src/project/scene-path.js";
 import { screenshotScript, takeScreenshot } from "../src/screenshot/screenshot.js";
+import { commonScript } from "../src/common/scripts.js";
 import { sessionScript } from "../src/session/script.js";
 import { startSession } from "../src/session/session.js";
 import { DEMO, makeProject, tempFolder } from "./helpers.js";
@@ -98,7 +99,7 @@ describe("claims and until conditions on String and StringName values", () => {
   });
 
   it("makes the until of play and session hold on the text of a String or StringName", () => {
-    for (const script of [playScript("res://main.tscn", [], [], 60, 10, { until: 'HUD/Label.text == "Game Over"' }), sessionScript()]) {
+    for (const script of [playScript("res://main.tscn", [], [], 60, 10, { until: 'HUD/Label.text == "Game Over"' }), commonScript("game_ops.gd")]) {
       expect(script).toContain("var actual: String = str(raw) if raw is String or raw is StringName else printed");
       expect(script).toContain('"==": return actual == expected or printed == expected');
       expect(script).toContain('"!=": return actual != expected and printed != expected');
@@ -133,7 +134,8 @@ describe("the scripts Godotwright runs in a project", () => {
     expect(RUNNER_WARNINGS.length).toBe(GDSCRIPT_WARNINGS.length - 2);
     for (const w of RUNNER_WARNINGS) expect(GDSCRIPT_WARNINGS).toContain(w);
     // What those two warn about: an await-less call of a coroutine, a typed container in an engine property changed in place.
-    for (const script of Object.values(scripts)) expect(script).not.toMatch(/\bawait\b/);
+    // The session waits for frames on look and shot: it starts _handle with a dynamic call, never as a bare call.
+    for (const script of Object.values(scripts)) expect(script).not.toMatch(/^\t+_handle\(/m);
   });
 });
 
