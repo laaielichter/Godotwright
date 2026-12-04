@@ -1688,10 +1688,11 @@ godotwright explore --replay --input "13 click /root/Menu/Start; 67 tap dash; 12
 `explore` (MCP: `godot_explore`) lets a seeded monkey play the game headless, to find what a scripted `play` run or
 scenario did not think of. At random moments it presses the input actions the scripts read (also those a scene names
 or the code builds, and keys read directly) and clicks the buttons that are on screen, through scene changes. It
-watches for script errors, crashes, hangs and the `always` claims, and reports each different failure once:
+watches for script errors, crashes, hangs and the `always` claims, and reports each different failure once (here
+`explore --always "Hero.position.y < 1000" --max-runs 150 --save` on `test/fixtures/explore`, the first of two):
 
 ```text
-explore res://menu.tscn: 4 seeds (1-4) x 600 frames, 121 Godot runs, 104.4 s: 2 problems
+explore res://menu.tscn: 4 seeds (1-4) x 600 frames, 121 Godot runs, 35.8 s: 2 problems
 pressed: left x40, right x44, jump x43, dash x43
 clicked: /root/Menu/Start
 scenes reached: res://menu.tscn, res://level.tscn
@@ -1701,23 +1702,28 @@ scenes reached: res://menu.tscn, res://level.tscn
    seeds 1, 2, 3, 4; first on frame 121 of seed 1 in res://level.tscn
    smallest input that does it (3 steps, the monkey took 9): 13 click /root/Menu/Start; 67 tap dash; 121 tap dash
    replay: godot_explore op replay, input "13 click /root/Menu/Start; 67 tap dash; 121 tap dash", frames 123, seed 1
-   kept as .godotwright/explore/error-hero-gd-28.json
+   kept as .godotwright/explore/error-hero-gd-28-b5ce1206.json
 ```
 
 - **Repeatable.** The same seeds give the same runs: the monkey has its own seeded random numbers, Godot's are seeded
   with the run's seed, and the frame rate is fixed as in `play`.
 - **Shrunk.** Each failure's recorded steps are played again without the monkey, then in subsets (delta debugging)
-  until no step can be left out; holds become one-frame taps where that still does it. `--max-runs` (default 80) caps
-  the Godot runs; when it ends first, the report says the input is not the smallest. A hang is played again once and
+  until no step can be left out; holds become one-frame taps where that still does it. `--max-runs` (default 80, or
+  twice the seeds when that is more) caps the Godot runs; when it ends first, the report says the input is not the smallest. A hang is played again once and
   not shrunk.
 - **`--always`** (`always`): claims that must hold on every frame, written as `play --expect` without a frame. A
-  claim counts only on frames where its node exists.
+  claim counts only on frames where its node exists and has the member.
 - **`--plan`** (op `plan`) needs no Godot: the inputs with the place that reads each, the buttons of the start scene,
   actions the code reads that the Input Map lacks, and claims that name a member the node's class and script do not
   have.
 - **`--save`** (`save: true`) keeps each repro in `.godotwright/explore/<name>.json`; `--replay` (op `replay`) plays
   them again and fails while one still fails, so a fixed bug stays fixed. `--list` (op `list`) shows them.
-- A button or input that makes the game quit is left alone from then on and named in the report.
+- A button or input that makes the game quit is left alone from then on and named in the report (unless the game
+  quits as early without it: then it quit by itself).
+- **Saves are safe.** Every run of the game gets a new, empty `user://` in the temp folder, deleted afterwards
+  (`XDG_DATA_HOME`, `APPDATA` or, on macOS, `HOME` point there for that run), so the monkey cannot delete or change
+  the game's real saves and settings.
+- A press or click target with a space, `;` or `"` is written in double quotes: `5 press "move left"`.
 - Timelines of `play`, `scenario` and `explore` take `<frame> click <NodePath>`: a left click in the middle of that
   Control, released on the next frame.
 

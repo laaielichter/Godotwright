@@ -132,8 +132,8 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
   [More](docs/explore.md)
 
   ```text
-  $ godotwright explore --always "Hero.position.y < 1000" --save
-  explore res://menu.tscn: 4 seeds (1-4) x 600 frames, 121 Godot runs, 104.4 s: 2 problems
+  $ godotwright explore --always "Hero.position.y < 1000" --max-runs 150 --save
+  explore res://menu.tscn: 4 seeds (1-4) x 600 frames, 121 Godot runs, 35.8 s: 2 problems
   pressed: left x40, right x44, jump x43, dash x43
   clicked: /root/Menu/Start
   scenes reached: res://menu.tscn, res://level.tscn
@@ -142,7 +142,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
      called from res://hero.gd:20 _physics_process()
      seeds 1, 2, 3, 4; first on frame 121 of seed 1 in res://level.tscn
      smallest input that does it (3 steps, the monkey took 9): 13 click /root/Menu/Start; 67 tap dash; 121 tap dash
-     kept as .godotwright/explore/error-hero-gd-28.json
+     kept as .godotwright/explore/error-hero-gd-28-b5ce1206.json
 
   2. claim Hero.position.y < 1000 broke: Hero.position.y was 1011.64075
      seeds 1, 4; first on frame 315 of seed 1 in res://level.tscn
