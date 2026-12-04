@@ -422,7 +422,9 @@ function unusedLocals(path: string, ft: FunctionTokens): Finding[] {
     let end = i + 1;
     while (end < body.length && body[end]!.indent >= ll.indent) end++;
     if (readsIn(tokens.slice(i, end), name, 0, true) > 0) continue;
-    const called = /(?::?=)\s*(?:await\b|.*\()/.test(ll.code);
+    // A call after the `=` (or an await): linear, as `=.*\(` backtracks from every `=` of a long line.
+    const eq = ll.code.indexOf("=");
+    const called = eq >= 0 && (ll.code.indexOf("(", eq) >= 0 || /=\s*await\b/.test(ll.code));
     out.push(
       finding(
         "quality/unused-local-variable",

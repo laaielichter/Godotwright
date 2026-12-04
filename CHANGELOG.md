@@ -2,6 +2,22 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## 0.12.1 (safer undo, merge markers as parse errors, a review that stays fast on long lines)
+
+### Fixed
+
+- **`godot_undo` and `godotwright undo` stay in the project.** A journal entry is a file in the project, so a cloned repository can bring one. Undo used to follow its paths as written: `res://../file` or a path through a folder link that leads out of the project could overwrite or delete a file anywhere you can write, and a copy name such as `../../x` could read any file into the project. Undo now checks every path of an entry (files and renames) the way a write does, and only takes copies that are plain files of the entry's own folder. Such an entry is not undone at all, nothing is changed, and the message says which path is the problem.
+- **A script with git merge markers or a cut-off block is `structure/parse-error`.** 0.11.0 said both were caught, but only a NUL byte, a string that never closes and unpaired brackets were. Now a line that starts with `<<<<<<<`, `|||||||`, `=======` or `>>>>>>>` is reported, and so is a block header (`if x:`, `func f():`) with no indented body before the end of the file or the next line at the same depth.
+- **The review is fast on long lines again.** A long line of nested calls (`f(f(f(...`), a long chain of `a == a == ...`, many `x == true` comparisons, many `if`/`return`/`else` blocks in one function and many inline lambdas on one line each took from several seconds to minutes, and the MCP server could not answer while it ran. Bracket pairs are now found once per statement, and the rules involved read each function once. Each of these cases now takes about a second for 200 KB.
+- **Every tool description in lean mode fits in 1,024 characters**, the limit some MCP clients set. The `godot` tool now lists the tool names by set; `godot_help` without arguments still says what each one is for. The lean tool list is about 2,200 characters instead of 4,100.
+- **MCP prompts on a `--read-only` server no longer ask for a write the server refuses.** `safe-rename`, `port-godot3` and `playtest` need `write: true` or `save: true` and are left out; in the other prompts, optional steps that write (or call `godot_undo`) are dropped.
+- **The structured part of a tool answer keeps to the size limit too.** A review whose findings named very long strings could send megabytes in `structuredContent` while its text was cut to 60,000 characters. Long fields are now shortened and long lists halved until it fits, and `_meta["godotwright/structured-truncated"]` says so.
+- **A file that cannot be read before a write rolls the call back.** When the old state of a file could not be read (a folder where the file should be, a locked file), the files written before it stayed changed and nothing was kept for undo. Now that error rolls back like any other failed write and says "Nothing was changed".
+- **`structure/unused-input-action` reads big data tables.** An action named only in a constant of more than 20,000 characters (a table of moves, say) was reported as unused.
+- **`structure/ui-no-initial-focus` knows the default focus of each button class.** `LinkButton` and `MenuButton` take no keyboard or gamepad focus unless the scene sets `focus_mode`, so a menu of them is no longer reported.
+- **`godotwright docs` handles doc comments with many unclosed tags** (`[codeblock]`, `[code]`, `[kbd]`, `[url=...]`) in one pass instead of slowing down with each one.
+- **The tool-list sizes in the reference are measured again** for this version.
+
 ## 0.12.0 (explore: a seeded monkey plays the game and shrinks every failure: 57 tools)
 
 ### New

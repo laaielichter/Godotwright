@@ -30,7 +30,9 @@ describe("lean mode", () => {
     expect(size).toBeLessThan(5_000);
     expect(size * 20).toBeLessThan(fullSize);
     const router = tools[0]!.description!;
-    for (const name of ALL_TOOLS) expect(router).toContain(`${name.replace(/^godot_/, "")} (`);
+    for (const name of ALL_TOOLS) expect(router).toMatch(new RegExp(`[ ,]${name.replace(/^godot_/, "")}(?:,|\n)`));
+    // Every description fits the 1,024 characters some clients allow (audit round 3).
+    for (const tool of tools) expect(tool.description!.length, tool.name).toBeLessThanOrEqual(1024);
     expect(client.getInstructions()).toMatch(/^This server runs lean: its tools are not in your tool list\. Run any tool named below with `godot`/);
     expect(client.getInstructions()).toContain("godot_scan");
     await close();

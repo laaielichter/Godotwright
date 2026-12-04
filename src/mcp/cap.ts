@@ -72,14 +72,14 @@ export function capText(text: string, limit: number, offset = 0): { text: string
  * and `_meta["godotwright/truncated"]` with the totals. An answer that fits comes back as it is.
  */
 export function capAnswer<T>(tool: string, answer: T, options: { offset?: number; limit?: number } = {}): T {
-  const a = answer as Answer;
-  if (!a || typeof a !== "object" || !Array.isArray(a.content)) return answer;
-  const texts = a.content.filter((c) => c.type === "text" && typeof c.text === "string");
-  if (texts.length === 0) return answer;
   const limit = options.limit ?? answerLimit();
+  const a = capStructured(answer as Answer, limit);
+  if (!a || typeof a !== "object" || !Array.isArray(a.content)) return a as T;
+  const texts = a.content.filter((c) => c.type === "text" && typeof c.text === "string");
+  if (texts.length === 0) return a as T;
   const whole = texts.map((c) => c.text!).join("\n");
   const cut = capText(whole, limit, PAGED_TOOLS.has(tool) ? (options.offset ?? 0) : 0);
-  if (!cut) return answer;
+  if (!cut) return a as T;
   const t = cut.truncation;
   const range = `lines ${t.offset + 1}-${t.offset + t.shownLines} of ${t.totalLines} (${cut.text.length} of ${t.totalChars} characters)`;
   const narrow = NARROW[tool] ? ` or narrow the call with ${NARROW[tool]}` : " Narrow the call (a file, a folder, fewer rules, `detail: \"brief\"`) for an answer that fits";
@@ -93,4 +93,41 @@ export function capAnswer<T>(tool: string, answer: T, options: { offset?: number
     content: [{ type: "text", text: `${cut.text}\n${note}` }, ...others],
     _meta: { ...(a._meta ?? {}), "godotwright/truncated": { truncated: t.nextOffset !== undefined, ...t } },
   } as T;
+}
+
+/** Longest string kept in a structured answer that is over the limit. */
+const MAX_FIELD = 500;
+
+/**
+ * The structured part of an answer held to the same limit as its text: long strings are cut to {@link MAX_FIELD}
+ * characters, then the biggest list is halved until the JSON fits. `_meta["godotwright/structured-truncated"]` says
+ * so, with the size before. An answer that fits comes back as it is.
+ */
+export function capStructured(a: Answer, limit: number): Answer {
+  if (!a || typeof a !== "object" || !a.structuredContent || typeof a.structuredContent !== "object") return a;
+  const before = JSON.stringify(a.structuredContent).length;
+  if (before <= limit) return a;
+  const cutStrings = (v: unknown): unknown => {
+    if (typeof v === "string") return v.length > MAX_FIELD ? `${v.slice(0, MAX_FIELD)}...` : v;
+    if (Array.isArray(v)) return v.map(cutStrings);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cutStrings(x)]));
+    return v;
+  };
+  const value = cutStrings(a.structuredContent) as Record<string, unknown>;
+  const lists = (v: unknown, out: unknown[][] = []): unknown[][] => {
+    if (Array.isArray(v)) {
+      if (v.length > 1) out.push(v);
+      for (const x of v) lists(x, out);
+    } else if (v && typeof v === "object") for (const x of Object.values(v)) lists(x, out);
+    return out;
+  };
+  let size = JSON.stringify(value).length;
+  while (size > limit) {
+    const all = lists(value);
+    if (!all.length) break;
+    const biggest = all.reduce((m, l) => (JSON.stringify(l).length > JSON.stringify(m).length ? l : m));
+    biggest.length = Math.ceil(biggest.length / 2);
+    size = JSON.stringify(value).length;
+  }
+  return { ...a, structuredContent: value, _meta: { ...(a._meta ?? {}), "godotwright/structured-truncated": { totalChars: before, shownChars: size } } };
 }

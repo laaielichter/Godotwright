@@ -871,14 +871,24 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       // An unresolved parent class is already reported; only Godot 3 names are certain then.
       const unresolved = pm.chain(model).some((c) => c.extendsRaw && !c.parent && !c.renamedBase && !pm.resolveClassRef(c.extendsRaw, c));
       if (unresolved && !hint) return undefined;
-      const names = [
-        ...pm.chain(model).flatMap((c) => c.outline.functions.map((f) => f.name)),
-        ...api.ancestors(pm.nativeOf(model)).flatMap((c) => (c.methods ?? []).map((x) => x.name)),
-        ...(api.getClass("@GlobalScope")?.methods ?? []).map((x) => x.name),
-        ...(api.getClass("@GDScript")?.methods ?? []).map((x) => x.name),
-      ];
-      const where = model.name ? `"${model.name}"` : `this script (${pm.nativeOf(model)})`;
-      report("api/unknown-function", ll.line, `Function "${name}()" does not exist in ${where}, its parents or the global scope.${hint}${hint ? "" : suggest(name, names)}`);
+      // One message per name and script: a line can call the same unknown function thousands of times.
+      let perScript = unknownFunctionMessages.get(pm);
+      if (!perScript) unknownFunctionMessages.set(pm, (perScript = new WeakMap()));
+      let said = perScript.get(model);
+      if (!said) perScript.set(model, (said = new Map()));
+      let message = said.get(name);
+      if (message === undefined) {
+        const names = [
+          ...pm.chain(model).flatMap((c) => c.outline.functions.map((f) => f.name)),
+          ...api.ancestors(pm.nativeOf(model)).flatMap((c) => (c.methods ?? []).map((x) => x.name)),
+          ...(api.getClass("@GlobalScope")?.methods ?? []).map((x) => x.name),
+          ...(api.getClass("@GDScript")?.methods ?? []).map((x) => x.name),
+        ];
+        const where = model.name ? `"${model.name}"` : `this script (${pm.nativeOf(model)})`;
+        message = `Function "${name}()" does not exist in ${where}, its parents or the global scope.${hint}${hint ? "" : suggest(name, names)}`;
+        said.set(name, message);
+      }
+      report("api/unknown-function", ll.line, message);
       return undefined;
     }
 
@@ -1258,12 +1268,11 @@ function argCount(tokens: Token[], open: number): number {
   const close = closeIndex(tokens, open);
   if (close === open + 1) return 0;
   let count = 1;
-  let depth = 0;
+  // Inner brackets are stepped over by their pairs, so nested calls cost one pass in all.
   for (let j = open + 1; j < close; j++) {
     const t = tokens[j]!.t;
-    if (t === "(" || t === "[" || t === "{") depth++;
-    else if (t === ")" || t === "]" || t === "}") depth--;
-    else if (t === "," && depth === 0) count++;
+    if (t === "(" || t === "[" || t === "{") j = closeIndex(tokens, j);
+    else if (t === ",") count++;
   }
   // A trailing comma does not start another argument.
   if (tokens[close - 1]?.t === ",") count--;
@@ -1286,6 +1295,9 @@ function suggestSignals(pm: ProjectModel, type: GType, name: string): string {
   ];
   return suggest(name, names);
 }
+
+/** The unknown-function message of each name, per review (project model) and script (see selfCall). */
+const unknownFunctionMessages = new WeakMap<object, WeakMap<object, Map<string, string>>>();
 
 function suggest(name: string, candidates: string[]): string {
   const near = closest(name, [...new Set(candidates)], 3);

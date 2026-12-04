@@ -360,7 +360,13 @@ export function opensMultilineLambda(code: string): boolean {
 export function withoutInlineLambdaBodies(code: string): string {
   const masked = code.split("");
   const declaration = new RegExp(LAMBDA_DECLARATION, "gu");
+  // The brackets open before the current lambda, carried forward from one lambda to the next (one pass, not one per
+  // lambda), and the end of the last masked body: a lambda inside it is masked already.
+  const openers: string[] = [];
+  let scanned = 0;
+  let maskedTo = -1;
   for (let match = declaration.exec(code); match !== null; match = declaration.exec(code)) {
+    if (match.index < maskedTo) continue;
     let depth = 0;
     let close = -1;
     for (let index = declaration.lastIndex - 1; index < code.length; index++) {
@@ -374,26 +380,30 @@ export function withoutInlineLambdaBodies(code: string): string {
     const bodyColon = code.indexOf(":", close + 1);
     if (bodyColon < 0 || code.slice(bodyColon + 1).trim() === "") continue;
     const bodyStart = bodyColon + 1;
-    const bodyEnd = inlineLambdaBodyEnd(code, bodyStart);
+    for (; scanned < bodyStart; scanned++) updateOpeners(openers, code[scanned]!);
+    const bodyEnd = inlineLambdaBodyEnd(code, bodyStart, [...openers]);
     for (let index = bodyStart; index < bodyEnd; index++) masked[index] = " ";
+    maskedTo = Math.max(maskedTo, bodyEnd);
   }
   return masked.join("");
 }
 
-/** Ends an inline lambda before its containing delimiter or sibling argument. */
-function inlineLambdaBodyEnd(code: string, bodyStart: number): number {
-  const openers: string[] = [];
-  const closes = new Map([
-    [")", "("],
-    ["]", "["],
-    ["}", "{"],
-  ]);
-  const updateStack = (index: number): void => {
-    const char = code[index]!;
-    if (char === "(" || char === "[" || char === "{") openers.push(char);
-    else if (closes.get(char) === openers.at(-1)) openers.pop();
-  };
-  for (let index = 0; index < bodyStart; index++) updateStack(index);
+const CLOSES = new Map([
+  [")", "("],
+  ["]", "["],
+  ["}", "{"],
+]);
+
+/** The open brackets after one more character: an opener is pushed, the closer of the last one pops it. */
+function updateOpeners(openers: string[], char: string): void {
+  if (char === "(" || char === "[" || char === "{") openers.push(char);
+  else if (CLOSES.get(char) === openers.at(-1)) openers.pop();
+}
+
+/** Ends an inline lambda before its containing delimiter or sibling argument; `openers` are the brackets open at `bodyStart`. */
+function inlineLambdaBodyEnd(code: string, bodyStart: number, openers: string[]): number {
+  const closes = CLOSES;
+  const updateStack = (index: number): void => updateOpeners(openers, code[index]!);
   const enclosingDepth = openers.length;
   let matchHeader = false;
   let matchBody = false;

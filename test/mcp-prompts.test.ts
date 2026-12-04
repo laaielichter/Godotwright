@@ -105,7 +105,9 @@ describe("MCP prompts", () => {
         }
         if (set === "core") expect(prompts.map((p) => p.name)).toEqual(["fix-failing-check", "review-and-fix", "new-feature"]);
         if (set === "model") expect(prompts).toEqual([]);
-        if (set === "all") expect(prompts.map((p) => p.name)).toEqual(NAMES);
+        // Read-only, the prompts whose required steps write (rename, migrate, keep repros) are left out.
+        if (set === "all") expect(prompts.map((p) => p.name)).toEqual(readOnly ? NAMES.filter((n) => !["safe-rename", "port-godot3", "playtest"].includes(n)) : NAMES);
+        if (readOnly) for (const p of prompts) expect(await promptText(client, p.name), `${set} ${p.name}`).not.toMatch(/write: true|save: true/);
         await close();
       }
     }

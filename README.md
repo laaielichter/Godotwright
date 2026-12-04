@@ -374,7 +374,7 @@ ran in an editor with a window (play, stop, screenshot). Not run yet: Windows an
 
 - **A tool list that costs almost nothing.** Every MCP tool definition is sent to the model on every turn: 57 tools
   are about 31,000 tokens before the agent has done anything, and some clients stop at 40 tools. `godotwright mcp --lean`
-  offers two tools instead (`godot` runs any tool by name, `godot_help` gives its parameters): about 1,000 tokens, 97%
+  offers two tools instead (`godot` runs any tool by name, `godot_help` gives its parameters): about 550 tokens, 98%
   less, with the same tools and results behind them.
 - **The whole change, not the one file.** `godot_diff` reads a change by meaning (nodes, properties, connections,
   script functions and exports instead of renumbered ids) and marks what it breaks elsewhere, such as a scene
@@ -468,7 +468,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.12.0
+      - uses: laaielichter/godotwright@v0.12.1
         with: { comment: "true" }
 ```
 
@@ -640,7 +640,7 @@ Method, raw data and a second, harder round: [bench/RESULTS.md](bench/RESULTS.md
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
 | Visual regression | screenshot baselines in scenarios and CI | screenshot diffs in one fork (grinry) | no | no |
 | Random-input playtest that shrinks a failure | yes, headless (`godot_explore`): seeded input and button clicks, the smallest input that still fails, kept as a test | playtests you script or record, in some | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~1,000 tokens for all 57), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 57), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 

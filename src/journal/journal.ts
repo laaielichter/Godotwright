@@ -238,6 +238,11 @@ export class JournalWriter {
   /** Remember the file as it is now, the first time this call touches it (before a write made elsewhere). */
   remember(full: string): void {
     this.boundary(full);
+    // Reading the file as it was can fail (a folder in its place, a locked file): that rolls back as a failed write does.
+    this.disk(full, this.before.size + this.moves.length, () => this.keepBefore(full));
+  }
+
+  private keepBefore(full: string): void {
     const res = this.tracked(full);
     if (res === undefined) return;
     this.unmove(res);
@@ -328,6 +333,7 @@ export class JournalWriter {
     try {
       op();
     } catch (error) {
+      if (error instanceof JournalWriteError) throw error;
       const res = this.tracked(full) ?? full;
       this.fail(`could not write ${res}: ${error instanceof Error ? error.message : String(error)}`, done);
     }
@@ -437,8 +443,11 @@ export function readJournal(path: string): { root: string; entries: JournalEntry
 export interface UndoResult {
   /** `lessons`: local lessons put back in the learning file; `kept`: lessons left alone because they changed since. */
   undone: { entry: JournalEntry; restored: string[]; removed: string[]; lessons?: { restored: string[]; kept: string[] } }[];
-  /** The entry that could not be undone, and why. */
-  blocked?: { entry: JournalEntry; changed: string[]; notKept: string[] };
+  /**
+   * The entry that could not be undone, and why. `outside`: a path of the entry that leaves the project (through `..`
+   * or a symbolic link) or a copy name that is not a file of the entry's folder; nothing of such an entry is touched.
+   */
+  blocked?: { entry: JournalEntry; changed: string[]; notKept: string[]; outside?: string[] };
   left: number;
 }
 
@@ -456,6 +465,18 @@ export function undoJournal(path: string, options: { steps?: number; force?: boo
     const changed: string[] = [];
     const notKept: string[] = [];
     const moves = entry.moves ?? [];
+    // An entry kept in the project can come with a cloned repository: every path it names must stay in the project
+    // (no `..`, no link out of it), and every copy must be a plain file of the entry's folder. An entry in the user's
+    // own state folder (outside the project) was written by Godotwright and may name its own files out there.
+    const inProject = isInside(root, dir);
+    const outside = inProject
+      ? [...entry.files.map((f) => f.file), ...moves.flatMap((m) => [m.from, m.to])].filter((p) => typeof p !== "string" || !staysInProject(root, p))
+      : [];
+    for (const f of entry.files) if (f.copy !== undefined && !plainCopyName(f.copy)) outside.push(`${f.file} (copy ${String(f.copy)})`);
+    if (outside.length) {
+      blocked = { entry, changed: [], notKept: [], outside };
+      break;
+    }
     for (const f of entry.files) {
       const full = fromResPath(root, f.file);
       const now = fileHash(full);
@@ -510,6 +531,18 @@ export function undoJournal(path: string, options: { steps?: number; force?: boo
     undone.push({ entry, restored, removed, ...(lessons ? { lessons } : {}) });
   }
   return { undone, ...(blocked ? { blocked } : {}), left: entryIds(root).length };
+}
+
+/** Whether a journal path names a file inside the project, also after the links on the way are followed. */
+function staysInProject(root: string, res: string): boolean {
+  if (!res.startsWith("res://")) return false;
+  const full = fromResPath(root, res);
+  return isInside(root, full) && leavesProject(root, full) === undefined;
+}
+
+/** A copy name the journal writes (`0.before`): a plain file name, never a path or `..`. */
+function plainCopyName(name: unknown): boolean {
+  return typeof name === "string" && /^[\w.-]+$/.test(name) && !/^\.+$/.test(name);
 }
 
 /** The kind of a file, for the undone log: its extension, or the name for project.godot and files without one. */
@@ -582,7 +615,8 @@ export function formatUndo(r: UndoResult): string {
   }
   if (r.blocked) {
     const b = r.blocked;
-    if (b.notKept.length) out.push(`not undone #${b.entry.id} ${b.entry.tool}: no copy was kept of ${b.notKept.map(shown).join(", ")} (too big); restore it from version control`);
+    if (b.outside?.length) out.push(`not undone #${b.entry.id} ${b.entry.tool}: the entry names ${b.outside.map((p) => String(p)).join(", ")}, outside the project or behind a link that leaves it; nothing was changed. Remove .godot/godotwright/journal/${b.entry.id} if you did not make this entry`);
+    else if (b.notKept.length) out.push(`not undone #${b.entry.id} ${b.entry.tool}: no copy was kept of ${b.notKept.map(shown).join(", ")} (too big); restore it from version control`);
     else out.push(`not undone #${b.entry.id} ${b.entry.tool}: ${b.changed.map(shown).join(", ")} changed after that write; undo with force: true to lose those changes, or edit by hand`);
   }
   if (!r.undone.length && !r.blocked) out.push("nothing to undo: no Godotwright writes are in the journal");

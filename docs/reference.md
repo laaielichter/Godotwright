@@ -2013,7 +2013,7 @@ missing is left out, and a prompt that cannot work without it is not offered.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 57 cost about 123,800 characters (about
+Every tool definition goes into the agent's context on every turn. All 57 cost about 124,000 characters (about
 31,000 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
@@ -2028,11 +2028,11 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 | `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~24,900 characters |
 | `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~37,900 |
 | `verify` | diff, impact, merge, bisect, collisions, metrics, docs | 7 tools, ~13,700 |
-| `run` | test, play, scenario, explore, perf, leaks, screenshot | 7 tools, ~19,500 |
+| `run` | test, play, scenario, explore, perf, leaks, screenshot | 7 tools, ~19,600 |
 | `game` | session, game, editor, logs | 4 tools, ~9,700 |
 | `export` | export, export_run, deps | 3 tools, ~5,900 |
 | `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect | 8 tools, ~12,100 |
-| `all` (default) | everything | 57 tools, ~123,800 |
+| `all` (default) | everything | 57 tools, ~124,000 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -2072,16 +2072,17 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 `--lean` the server offers two:
 
 - **`godot`** runs any tool by name: `{"tool": "review", "args": {"files": ["res://player.gd"]}}` (the name with or
-  without `godot_`). Its description holds the catalogue: every enabled tool with one line on what it is for.
+  without `godot_`). Its description names every enabled tool by set, and stays under 1,024 characters, the limit some
+  clients set; `godot_help` without arguments adds one line on what each is for.
 - **`godot_help`** gives a tool's description and parameters (`{"tool": "review"}`), finds a tool by words
   (`{"query": "collision layers"}`), or lists them all.
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 57 | ~123,800 characters (~31,000 tokens) |
+| full (default) | 57 | ~124,000 characters (~31,000 tokens) |
 | `--tools core` | 13 | ~24,900 (~6,200 tokens) |
-| `--lean` | 2 | ~4,100 (~1,000 tokens): 97% less |
-| `--lean --tools core` | 2 | ~2,100 |
+| `--lean` | 2 | ~2,200 (~550 tokens): 98% less |
+| `--lean --tools core` | 2 | ~1,700 |
 
 The tools, their checks, results (structured results included), tool sets and read-only refusals are the same. A call
 with a wrong, missing or unknown argument is answered with what is wrong and the tool's parameters, so one bad call

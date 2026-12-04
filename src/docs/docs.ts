@@ -125,17 +125,42 @@ function docLine(line: string): string | undefined {
 const ANNOTATION_ONLY = /^\s*@[A-Za-z_]\w*\s*(?:\([^#]*\))?\s*(?:#(?!#).*)?$/;
 
 /** BBCode of Godot's class reference, as Markdown. Text inside [code] and [codeblock] is kept as written. */
+/**
+ * Replaces each opening tag `open` matches, the text after it and the first `closeOf(match)` after that (as a lazy
+ * `open([\s\S]*?)close` would), in one pass: a tag whose closer is not there is left as it is, and once a closer is
+ * missing no later tag looks for it again, so unclosed tags cost no more than closed ones.
+ */
+function replacePaired(s: string, open: RegExp, closeOf: (m: RegExpExecArray) => string, render: (m: RegExpExecArray, body: string) => string): string {
+  let out = "";
+  let pos = 0;
+  const missing = new Set<string>();
+  open.lastIndex = 0;
+  for (let m = open.exec(s); m !== null; m = open.exec(s)) {
+    const close = closeOf(m);
+    if (missing.has(close)) continue;
+    const end = s.indexOf(close, open.lastIndex);
+    if (end < 0) {
+      missing.add(close);
+      continue;
+    }
+    out += s.slice(pos, m.index) + render(m, s.slice(open.lastIndex, end));
+    pos = end + close.length;
+    open.lastIndex = pos;
+  }
+  return out + s.slice(pos);
+}
+
 export function bbcodeToMarkdown(input: string): string {
   const kept: string[] = [];
   const keep = (text: string): string => `\u0000${kept.push(text) - 1}\u0000`;
   let s = input;
-  s = s.replace(/\[(codeblock|gdscript|csharp)(?:\s[^\]]*)?\]\n?([\s\S]*?)\n?\[\/\1\]/g, (_m, tag: string, body: string) =>
-    keep(`\n\`\`\`${tag === "csharp" ? "csharp" : "gdscript"}\n${body}\n\`\`\`\n`),
+  s = replacePaired(s, /\[(codeblock|gdscript|csharp)(?:\s[^\]]*)?\]/g, (m) => `[/${m[1]}]`, (m, body) =>
+    keep(`\n\`\`\`${m[1] === "csharp" ? "csharp" : "gdscript"}\n${body.replace(/^\n/, "").replace(/\n$/, "")}\n\`\`\`\n`),
   );
   s = s.replace(/\[\/?codeblocks\]\n?/g, "");
-  s = s.replace(/\[code(?:\s[^\]]*)?\]([\s\S]*?)\[\/code\]/g, (_m, body: string) => keep(`\`${body}\``));
-  s = s.replace(/\[kbd\]([\s\S]*?)\[\/kbd\]/g, (_m, body: string) => keep(`\`${body}\``));
-  s = s.replace(/\[url=([^\]\s]+)\]([\s\S]*?)\[\/url\]/g, (_m, url: string, label: string) => keep(`[${label}](${url})`));
+  s = replacePaired(s, /\[code(?:\s[^\]]*)?\]/g, () => "[/code]", (_m, body) => keep(`\`${body}\``));
+  s = replacePaired(s, /\[kbd\]/g, () => "[/kbd]", (_m, body) => keep(`\`${body}\``));
+  s = replacePaired(s, /\[url=([^\]\s]+)\]/g, () => "[/url]", (m, label) => keep(`[${label}](${m[1]})`));
   s = s.replace(/\[url\]([^[\]\s]+)\[\/url\]/g, (_m, url: string) => keep(`<${url}>`));
   s = s.replace(/\[(method|constructor|operator)\s+([^\]]+)\]/g, (_m, _tag: string, name: string) => keep(`\`${name.trim()}()\``));
   s = s.replace(/\[(param|member|signal|constant|enum|annotation|theme_item)\s+([^\]]+)\]/g, (_m, _tag: string, name: string) => keep(`\`${name.trim()}\``));

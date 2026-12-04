@@ -5,6 +5,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { readOnlyRefusal } from "./toolsets.js";
 
 interface Step {
   text: string;
@@ -148,34 +149,48 @@ export const PROMPTS: PromptSpec[] = [
 const TOOL = /\bgodot_[a-z_]+/g;
 const toolsIn = (text: string): string[] => [...text.matchAll(TOOL)].map((m) => m[0]);
 
-/** The steps of a prompt for the enabled tools, or undefined when a step it cannot do without names a missing tool. */
-export function promptSteps(spec: PromptSpec, enabled: ReadonlySet<string>): string[] | undefined {
+/**
+ * Whether a step can be done: every tool it names is enabled and, on a read-only server, none of them is called the
+ * way the step says (`write: true`, `save: true`, a tool that only writes) in a form the server refuses.
+ */
+function stepWorks(text: string, enabled: ReadonlySet<string>, readOnly: boolean): boolean {
+  const tools = toolsIn(text);
+  if (!tools.every((t) => enabled.has(t))) return false;
+  if (!readOnly) return true;
+  const args = { ...(/\bwrite: true\b/.test(text) ? { write: true } : {}), ...(/\bsave: true\b/.test(text) ? { save: true } : {}) };
+  return tools.every((t) => readOnlyRefusal(t, args) === undefined);
+}
+
+/**
+ * The steps of a prompt for the enabled tools, or undefined when a step it cannot do without names a missing tool or,
+ * on a read-only server, a write the server refuses.
+ */
+export function promptSteps(spec: PromptSpec, enabled: ReadonlySet<string>, readOnly = false): string[] | undefined {
   const out: string[] = [];
   for (const step of spec.steps) {
-    const ok = toolsIn(step.text).every((t) => enabled.has(t));
-    if (ok) out.push(step.text);
+    if (stepWorks(step.text, enabled, readOnly)) out.push(step.text);
     else if (!step.optional) return undefined;
   }
   return out;
 }
 
 /** The text of a prompt: the intro, the numbered steps and the closing line. */
-export function renderPrompt(spec: PromptSpec, enabled: ReadonlySet<string>, args: Record<string, string | undefined> = {}): string | undefined {
-  const steps = promptSteps(spec, enabled);
+export function renderPrompt(spec: PromptSpec, enabled: ReadonlySet<string>, args: Record<string, string | undefined> = {}, readOnly = false): string | undefined {
+  const steps = promptSteps(spec, enabled, readOnly);
   if (!steps) return undefined;
   const clean = Object.fromEntries(Object.entries(args).map(([k, v]) => [k, v?.trim() ? v.trim().slice(0, 500) : undefined]));
   return [spec.intro(clean), "", ...steps.map((s, i) => `${i + 1}. ${s}`), "", spec.closing].join("\n");
 }
 
-/** Registers the prompts whose tools are enabled; returns their names. */
-export function registerPrompts(server: McpServer, enabled: ReadonlySet<string>): string[] {
+/** Registers the prompts whose tools are enabled (and, read-only, whose required steps write nothing); returns their names. */
+export function registerPrompts(server: McpServer, enabled: ReadonlySet<string>, readOnly = false): string[] {
   const names: string[] = [];
   for (const spec of PROMPTS) {
-    if (!promptSteps(spec, enabled)) continue;
+    if (!promptSteps(spec, enabled, readOnly)) continue;
     const argsSchema = Object.fromEntries(Object.entries(spec.args).map(([name, description]) => [name, z.string().optional().describe(description)]));
     server.registerPrompt(spec.name, { title: spec.title, description: spec.description, argsSchema }, (args: Record<string, string | undefined>) => ({
       description: spec.description,
-      messages: [{ role: "user" as const, content: { type: "text" as const, text: renderPrompt(spec, enabled, args) ?? "" } }],
+      messages: [{ role: "user" as const, content: { type: "text" as const, text: renderPrompt(spec, enabled, args, readOnly) ?? "" } }],
     }));
     names.push(spec.name);
   }
