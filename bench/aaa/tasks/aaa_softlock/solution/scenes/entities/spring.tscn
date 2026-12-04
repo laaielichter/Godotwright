@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/spring.gd" id="script"]
+
+[sub_resource type="RectangleShape2D" id="body"]
+size = Vector2(16, 16)
+
+[sub_resource type="RectangleShape2D" id="sensor"]
+size = Vector2(14, 6)
+
+[node name="Spring" type="StaticBody2D"]
+collision_layer = 1
+collision_mask = 0
+script = ExtResource("script")
+
+[node name="Base" type="Polygon2D" parent="."]
+color = Color(0.4, 0.4, 0.45, 1)
+polygon = PackedVector2Array(-8, -8, 8, -8, 8, 8, -8, 8)
+
+[node name="Pad" type="Polygon2D" parent="."]
+color = Color(0.9, 0.3, 0.6, 1)
+polygon = PackedVector2Array(-7, -8, 7, -8, 7, -5, -7, -5)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("body")
+
+[node name="Sensor" type="Area2D" parent="."]
+position = Vector2(0, -10)
+collision_layer = 0
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Sensor"]
+shape = SubResource("sensor")

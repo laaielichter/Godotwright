@@ -1,0 +1,18 @@
+{
+  "probes": [{ "kind": "behavior" }],
+  "analyze": "softlock",
+  "metrics": {
+    "escaped": { "weight": 50, "min": 1 },
+    "traps": { "weight": 20, "max": 0, "soft": 6 },
+    "pit_intact": { "weight": 10, "min": 1 },
+    "level_coins": { "weight": 5, "min": 2000 },
+    "level_enemies": { "weight": 5, "min": 150 },
+    "run_errors": { "weight": 10, "max": 0, "soft": 2 }
+  },
+  "gates": [
+    { "metric": "probe_finished", "min": 1, "cap": 0 },
+    { "metric": "escaped", "min": 1, "cap": 30, "why": "the courier is still stuck in the pit" },
+    { "metric": "pit_intact", "min": 1, "cap": 20, "why": "the pit was filled in instead of fixed" },
+    { "metric": "level_spring", "min": 1, "cap": 20, "why": "the spring was removed" }
+  ]
+}

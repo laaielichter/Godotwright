@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/level/coin.gd" id="script"]
+
+[sub_resource type="Shader" id="bob"]
+code = "shader_type canvas_item;
+
+// Bobs every coin up and down by 2 px, each a little out of step with its neighbours.
+void vertex() {
+	float x = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).x;
+	VERTEX.y += sin(TIME * 3.0 + x * 0.05) * 2.0;
+}
+"
+
+[sub_resource type="ShaderMaterial" id="bob_material"]
+shader = SubResource("bob")
+
+[sub_resource type="RectangleShape2D" id="shape"]
+size = Vector2(10, 10)
+
+[node name="Coin" type="Area2D"]
+collision_layer = 8
+collision_mask = 2
+monitorable = false
+script = ExtResource("script")
+
+[node name="Shape" type="Polygon2D" parent="."]
+material = SubResource("bob_material")
+color = Color(1, 0.85, 0.2, 1)
+polygon = PackedVector2Array(0, -5, 5, 0, 0, 5, -5, 0)
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("shape")
