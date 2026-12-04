@@ -96,6 +96,8 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | writes GDScript | `yield`, `export var`, `KinematicBody2D`: Godot 3 habits | each line flagged with the Godot 4 fix; `migrate` rewrites the mechanical part |
 | calls an engine method | guesses a name from memory | looks it up in the bundled Godot 4.7 class reference |
 | uses a node that may not be there | `get_node_or_null()`, then `.position`: a null crash at run time | the review follows the value to the use without a check, and names exports no scene sets |
+| leaves an old helper behind, or names an audio bus or input action from memory | a `_function` nothing calls; a sound that plays on Master because the bus name is wrong; one key on two actions | the review finds dead code, checks bus names against the bus layout and audits the Input Map, all from the files |
+| targets the web or a phone | `OS.execute`, threads and disk paths that work in the editor and fail in the build | checked against `export_presets.cfg`, with the files the export filters leave out |
 | renames a signal or moves a file | breaks the scene connections and `.uid` files | `rename` changes code, scenes, connections and `.uid` files together, dry run first |
 | moved a script with `git mv` or an IDE | leaves the `.uid` behind; Godot gives the file a new uid and references by the old one fail to load | `uid sync` moves the `.uid` to the file that moved and fixes the paths; `uid check` fails CI or a pre-commit hook |
 | says "it works" | without running anything | `check`, `test` and `play` run it headless and report `file:line` |
@@ -116,7 +118,87 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
-### New in 0.10.0
+### New in 0.11.0
+
+See [0.11.0 in the changelog](CHANGELOG.md#0110-api-docs-dead-code-input-map-audio-and-export-checks-a-responsive-server-56-tools) for the full list. The output below is
+real, from a test project with one scene and one script.
+
+- **Dead code, found without running Godot.** A `_function` nothing calls, a parameter or local variable that is
+  never read, a private variable nobody uses, and statements after a `return`, `break` or `continue`
+  (`quality/unused-private-function`, `quality/unused-parameter`, `quality/unused-local-variable`,
+  `quality/unused-private-variable`, `quality/unreachable-code`). Names are resolved as `godotwright usages` does:
+  code, the strings Godot looks names up in, scene connections and C#. Engine callbacks, overrides, signal handlers
+  and names built at run time stay quiet, public functions are never reported, and every message says how sure the
+  check is. [More](docs/reference.md#more-of-the-project-reviewed-from-its-files)
+
+  ```text
+  $ godotwright review --severity info --severity warning
+  res://scripts/player.gd:33: warning [quality/unreachable-code] This statement never runs: the `return` on line 32 always leaves the block first. Remove the code after it, or move the `return` to the end. Confidence: high (same block, same indentation, no condition in between).
+  res://scripts/player.gd:30: info [quality/unused-private-function] _old_dash() is never called: no script of this class or its subclasses uses the name, no scene connects to it and no string in the project names it. Remove it, or call it. Confidence: medium (a name built at run time in a way this check does not know is not seen).
+  ```
+
+- **The Input Map, the audio buses and the animations, checked against the project.** Mistakes Godot does not report:
+  an input action nothing reads, one key on two gameplay actions, keyboard-only actions in a game that binds a joypad
+  elsewhere (`structure/unused-input-action`, `structure/duplicate-input-binding`, `structure/input-no-gamepad`,
+  `structure/input-action-no-events`); a player on a bus the bus layout does not have, which plays on Master without a
+  word (`structure/unknown-audio-bus`, `structure/unused-audio-bus`); and an animation track whose node or property is
+  not in the scene, which Godot skips at run time (`structure/animation-missing-node`,
+  `structure/animation-unknown-property`).
+
+  ```text
+  res://main.tscn:10: warning [structure/unknown-audio-bus] Theme: Audio bus "Musik" is not in default_bus_layout.tres (buses: Master, Music), so the sound plays on the master bus. Did you mean "Music"?
+  res://project.godot:14: info [structure/duplicate-input-binding] Input actions "jump" and "dash" are both bound to Key:Space: one press fires both. Fine when they are never read in the same state (a menu and gameplay, two control schemes); otherwise give one of them another binding.
+  ```
+
+- **What breaks on the export target.** Read from `export_presets.cfg`: `OS.execute`, threads or disk paths in a
+  project with a Web preset (`structure/web-unsupported-api`), calls a phone does not have, a mobile renderer set to
+  Forward+, an `OS.has_feature()` tag no preset sets, and a file the game loads that the preset's filters leave out of
+  the build (`structure/export-filter-excludes-used`). Five UI rules read the scenes: a full-rect Control that takes
+  the clicks meant for the buttons under it, a focus path that names no node, a touch target under 44 x 44 pixels, a
+  screen with no initial focus for a gamepad, and text with too little contrast.
+  [More](docs/reference.md#ui-and-export-target-rules)
+- **Addons, GDExtension and multiplayer.** An enabled plugin that is not in the project, a `plugin.cfg` whose script
+  is gone, a `.gdextension` whose libraries are missing or that needs a newer Godot; `rpc()` on a function without
+  `@rpc`, which Godot refuses at run time (`api/rpc-without-annotation`), an `@rpc("any_peer")` function that never
+  checks who sent the call (`api/rpc-any-peer-unchecked`), and a MultiplayerSynchronizer that replicates a node that
+  is not there.
+- **Duplicates, complexity and style, as advice.** `quality/duplicate-code` finds repeated runs of 60 tokens or more
+  over 6 lines or more, also when only the strings and numbers differ. `quality/high-cognitive-complexity` names the
+  three statements that add most to a function that is hard to follow. Six style rules match gdlint and the GDScript
+  style guide (`quality/else-after-return`, `quality/line-too-long`, `quality/class-member-order` and three more).
+  The advisory ones are listed as infos and take no points off the score.
+- **API docs from your `##` doc comments.** `godotwright docs` (`godot_docs`, tool number 56) reads every project
+  script as Godot reads it: `class_name`, `extends`, the description, and each signal, enum, constant, public
+  variable and public function with its doc comment. BBCode becomes Markdown. It prints a table with doc coverage,
+  one class in full (`--class`), only the gaps (`--undocumented`) or JSON, and `--out` writes one Markdown file per
+  class. [More](docs/reference.md#api-docs-from-doc-comments)
+
+  ```text
+  $ godotwright docs --undocumented
+  undocumented public API: 1 of 4 members in 1 of 1 scripts (75% documented)
+  res://scripts/player.gd (Player): function heal
+  ```
+
+- **Every rule on one page.** The [review rule reference](docs/rules.md) lists all 160 rule IDs by category, with the
+  default severity, the title and how to fix it. It is generated from the rule list, and a test fails when the two
+  drift apart. Thanks to @FLYING-SNUFALUF, who also added the `door`, `ladder`, `well` and `tent` recipes for
+  `model build`.
+- **Six MCP prompts.** `fix-failing-check`, `review-and-fix`, `safe-rename`, `new-feature`, `port-godot3` and
+  `performance-pass` show up as slash commands in most clients: each is a short numbered workflow that names only the
+  tools that are enabled. [More](docs/reference.md#mcp-prompts)
+- **An MCP server that stays responsive and safe.** `godot_review` works in slices, so a `ping` or another call is
+  answered during a long review and a cancel stops it. An answer over 60,000 characters is cut at a line and says how
+  to get the rest. A misspelt argument is an error that names the nearest real one, instead of a call that runs with
+  defaults. A write that fails midway is rolled back, byte for byte, and no write follows a symbolic link out of the
+  project.
+- **Fewer wrong results.** A script that cannot be parsed (a binary file named `.gd`, merge markers, a bracket never
+  closed) is `structure/parse-error` instead of a clean 100. A review writes nothing into the project. `rename`
+  refuses a name that an `@export` variable or the Godot base class already has, and leaves dictionary keys alone.
+  `migrate` renames the Godot 3 colour names (`Color.red` to `Color.RED`; thanks to @Beehtrix), `check` tries an
+  import once more when Godot itself crashes in it, and `fix --rule` rejects a name that is not a rule (thanks to
+  @abhicodes-007).
+
+### In 0.10.0
 
 See [0.10.0 in the changelog](CHANGELOG.md#0100-uid-sync-game-errors-from-editor-play-null-safe-review-55-tools) for the full list. The output below is
 real, from a two-scene test project.
@@ -343,7 +425,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.5.0
+      - uses: laaielichter/godotwright@v0.11.0
         with: { comment: "true" }
 ```
 

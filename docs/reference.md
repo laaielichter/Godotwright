@@ -29,7 +29,9 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [Install in your coding agent (MCP)](#install-in-your-coding-agent-mcp)
 - [API docs from doc comments](#api-docs-from-doc-comments)
 - [UI and export-target rules](#ui-and-export-target-rules)
+- [More of the project, reviewed from its files](#more-of-the-project-reviewed-from-its-files)
 - [MCP prompts](#mcp-prompts)
+- [Answer size, unknown arguments and failed writes](#answer-size-unknown-arguments-and-failed-writes)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
 - [Lean mode](#lean-mode-two-tools-instead-of-56)
 - [Structured results](#structured-results)
@@ -1869,12 +1871,85 @@ Read from `export_presets.cfg`; without a preset for a platform nothing about it
   drops, or a plain file read with `FileAccess.open("res://...")` that no `include_filter` names. Filters match as in
   Godot: `*` also crosses `/`, patterns are separated by commas.
 
+## More of the project, reviewed from its files
+
+Since 0.11.0 the review reads more than the scripts. None of this needs Godot, and each rule is in the
+[rule reference](rules.md) with its default severity and its fix.
+
+- **Dead code**: `quality/unused-private-function` (a `_function` no script of its class or subclasses calls, no scene
+  connects to and no string names), `quality/unused-parameter` (never read in the body; the fix is the `_` prefix),
+  `quality/unused-local-variable`, `quality/unused-private-variable` and `quality/unreachable-code` (statements after
+  an unconditional `return`, `break` or `continue`; a warning). Names are resolved as `godotwright usages` does: code
+  tokens, the strings Godot looks names up in (`call("name")`, `Callable(self, "name")`, `has_method`, tween and
+  animation tracks), scene connections and C# code. Engine callbacks, overrides, signal handlers, callbacks passed as
+  a value, names built at run time (`"_on_" + state`), classes with an unknown base and `@warning_ignore` stay quiet.
+  Public functions are never reported. Every message says how sure the check is.
+- **Duplicate code**: `quality/duplicate-code` reports repeated runs of 60 tokens or more over 6 lines or more in the
+  project's own scripts (not `addons/` or tests): one finding per group at its first copy, naming the others, for the
+  20 largest groups. Copies that differ only in their strings and numbers are matched too.
+- **Cognitive complexity**: `quality/high-cognitive-complexity` is an info from 15 and a warning from 30, and names
+  the three statements that add most, with their lines. Nesting weighs more the deeper it goes; an early `return`
+  counts nothing, and a `match` counts once however many arms it has.
+- **Style**: `quality/else-after-return`, `quality/duplicated-load` (the same `res://` path in two `load()` or
+  `preload()` calls of a script), `quality/line-too-long` (over 120 columns with a tab as 4; not for a long string, a
+  URL or a load path), `quality/class-member-order` (the first member out of the style guide's order),
+  `quality/comparison-with-boolean` and `quality/expression-not-assigned` (`a == b` on its own line; a warning).
+- **Advisory rules take no points**: `quality/line-too-long`, `quality/class-member-order`, `quality/duplicate-code`,
+  `quality/high-cognitive-complexity` and the four `quality/unused-*` rules are listed as infos
+  (`review --severity info`, `--rule`, `--json`, SARIF) and do not lower the scores. `godotwright.json` can turn each
+  off.
+- **Input Map** (`project.godot` `[input]`): `structure/unused-input-action` (an action no script, scene, resource or
+  data file names), `structure/duplicate-input-binding` (one key, mouse button, joypad button or axis direction on two
+  gameplay actions; one finding per pair), `structure/input-no-gamepad` (keyboard-only actions in a project that binds
+  a joypad elsewhere) and `structure/input-action-no-events` (an action with no events that nothing binds or presses
+  at run time). Names the code builds with `+`, `%` or `format()` keep the rule quiet.
+- **Audio buses** (`default_bus_layout.tres`, or the file `audio/buses/default_bus_layout` names):
+  `structure/unknown-audio-bus` for an AudioStreamPlayer (also 2D and 3D) in a scene, `AudioServer.get_bus_index("X")`
+  or `player.bus = "X"` with a bus the layout does not have, with the nearest bus name; Godot plays such a sound on
+  Master without a word. `structure/unused-audio-bus` for a bus no player, script or other bus uses. Both stay quiet
+  when the game adds or renames buses itself.
+- **Animation tracks**: for the animations an AnimationPlayer holds in its scene, `structure/animation-missing-node`
+  (a track whose node does not resolve from the player's `root_node`; `%Unique` names, instanced and inherited scenes
+  are followed) and `structure/animation-unknown-property` (a value or bezier track on a property that reads as a typo
+  of one the node has). Godot skips such a track at run time.
+- **Addons and GDExtension**: `structure/plugin-missing` (enabled in `editor_plugins/enabled`, not in the project),
+  `structure/plugin-cfg-invalid`, `structure/plugin-not-enabled`, `structure/gdextension-library-missing` (a warning
+  when no Windows, Linux or macOS library is there, otherwise an info with the platforms that miss) and
+  `structure/gdextension-compat` (`compatibility_minimum` above the project's Godot version).
+- **Multiplayer**: `api/rpc-without-annotation` (`rpc("name")`, `rpc_id(peer, "name")`, `name.rpc()` or
+  `name.rpc_id()` on a function without `@rpc`, which Godot refuses at run time), `api/rpc-any-peer-unchecked` (an
+  `@rpc("any_peer")` function that never reads `multiplayer.get_remote_sender_id()` or checks
+  `multiplayer.is_server()`) and `structure/synchronizer-missing-property` (a MultiplayerSynchronizer whose
+  replication config names a node that does not resolve from its `root_path`).
+- **Scripts that cannot be parsed**: a binary file named `.gd`, a truncated script, one with merge markers or a
+  bracket that never closes is `structure/parse-error` (error) at the line, instead of a clean score. Everything else
+  about syntax stays with `godot_check`.
+
+A review writes nothing into the project: the memory `--only-new` compares with is in Godotwright's state folder
+(`$GODOTWRIGHT_HOME`), and `review --no-remember` or a `--read-only` MCP server keeps none.
+
 ## MCP prompts
 
 The server also offers prompts (in most clients a slash command), each a short numbered workflow with two optional
 arguments (`path`, `goal`): `fix-failing-check`, `review-and-fix`, `safe-rename`, `new-feature`, `port-godot3` and
 `performance-pass`. A prompt names only tools that are enabled: with `--tools` or `--read-only` a step whose tool is
 missing is left out, and a prompt that cannot work without it is not offered.
+
+## Answer size, unknown arguments and failed writes
+
+- **Long answers are cut, and say so.** An MCP answer over 60,000 characters (`GODOTWRIGHT_MAX_ANSWER`) is cut at a
+  line. Its last line gives the lines and characters shown and in total and how to get the rest, and
+  `_meta["godotwright/truncated"]` holds the same numbers. `godot_scan` and `godot_usages` take `offset` for the next
+  part; the other tools name the argument that narrows the call.
+- **Unknown arguments are errors.** A misspelt argument is not dropped: the error names it, the nearest real argument
+  and the full list, and nothing runs.
+- **The server answers while it reviews.** `godot_review` works in slices and lets other requests in between; a
+  `notifications/cancelled` stops it.
+- **A write that fails midway is rolled back.** When the disk refuses a file of a rename, fix, format, migration or
+  merge, the journal puts every file the call wrote back as it was, removes the files and folders it made and says
+  "Nothing was changed". If a file cannot be put back either, the entry is stored so `undo` can.
+- **Writes stay inside the project.** A path that passes through a symbolic link to a place outside the project is
+  refused with the reason. A link that stays inside the project works as before.
 
 ## Tool sets and read-only mode
 
