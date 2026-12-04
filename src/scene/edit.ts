@@ -8,7 +8,7 @@ import { csharpClassIndex, godotTypeOf, resolveCSharpClass } from "../scan/cshar
 import { parseResourceText, type SceneNode } from "../godot/scene.js";
 import { tryParse, typedValue } from "../godot/typed-value.js";
 import { formatVariant, isCall, type Variant } from "../godot/variant.js";
-import { fromResPath, readResourceAt, toResPath, withLoadPaths } from "../project/files.js";
+import { fromResPath, isInside, readResourceAt, toResPath, withLoadPaths } from "../project/files.js";
 import { reviewProject } from "../review/review.js";
 import { lockedInstances } from "../review/checks/integrity.js";
 import { baseScriptOf } from "../rename/scenes.js";
@@ -195,6 +195,8 @@ export function editScene(scenePath: string, edit: SceneEdit, options: { write?:
   const projectStart = options.project ?? (scenePath.startsWith("res://") ? process.cwd() : dirname(resolve(scenePath)));
   const root = projectRootOf(projectStart);
   const full = scenePath.startsWith("res://") ? fromResPath(root, scenePath) : isAbsolute(scenePath) ? scenePath : resolve(scenePath);
+  // Checked before the file is read: a scene outside the project has no res:// path and would be written without a journal.
+  if (!isInside(root, full)) throw new SceneError(`${scenePath} is outside the project at ${root}; godot_scene_edit only changes scenes of the project (give a res:// path)`);
   if (!existsSync(full)) throw new SceneError(`${scenePath} does not exist`);
   if (!full.endsWith(".tscn")) throw new SceneError(`${scenePath} is not a text scene (.tscn)`);
   const resPath = toResPath(root, full);
@@ -337,7 +339,7 @@ function createScene(scenePath: string, edit: Extract<SceneEdit, { op: "create_s
   const root = projectRootOf(start);
   const full = scenePath.startsWith("res://") ? fromResPath(root, scenePath) : isAbsolute(scenePath) ? scenePath : resolve(scenePath);
   if (!full.endsWith(".tscn")) throw new SceneError(`${scenePath} is not a text scene: give a path that ends in .tscn`);
-  if (relative(root, full).startsWith("..")) throw new SceneError(`${scenePath} is outside the project at ${root}; a scene lives in the project folder`);
+  if (!isInside(root, full)) throw new SceneError(`${scenePath} is outside the project at ${root}; a scene lives in the project folder`);
   const resPath = toResPath(root, full);
   if (existsSync(full)) throw new SceneError(`${resPath} already exists and create_scene never overwrites a file; change it with the other ops (add_node, set, ...), or give another path`);
   if (!edit.type === !edit.instance) throw new SceneError(`create_scene needs the root's type (Node2D), or an instance (res://base.tscn) for a scene that inherits from another, not both`);

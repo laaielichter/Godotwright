@@ -6,7 +6,7 @@ import { parseResourceFile } from "../godot/resource-file.js";
 import { refId } from "../godot/scene.js";
 import { sharedCSharpPool, syncCSharpFiles } from "../lsp/csharp.js";
 import { LanguageServerError, pathOfUri, uriOf, type LanguageServer, type LanguageServerPool, type LspDiagnostic } from "../lsp/server.js";
-import { fromResPath, toResPath } from "../project/files.js";
+import { fromResPath, isInside, toResPath } from "../project/files.js";
 import { reviewProject } from "../review/review.js";
 import { csharpClassIndex, resolveClass } from "../scan/csharp.js";
 import { loadProject, projectRootOf, type ProjectData } from "../scan/scan.js";
@@ -173,7 +173,7 @@ function sceneEdits(data: ProjectData, target: CSharpTarget, to: string, scripts
 function inProject(root: string, full: string): string | undefined {
   const inside = (base: string): string | undefined => {
     const rel = relative(base, full);
-    return rel && !rel.startsWith("..") && !isAbsolute(rel) ? join(root, rel) : undefined;
+    return rel && isInside(base, full) ? join(root, rel) : undefined;
   };
   try {
     return inside(root) ?? inside(realpathSync(root));

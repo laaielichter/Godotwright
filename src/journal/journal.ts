@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative } from "node:path";
 import { applyLearningUndo, saveLearning, type LearningUndo } from "../learn/store.js";
-import { fromResPath, toResPath } from "../project/files.js";
+import { fromResPath, isInside, toResPath } from "../project/files.js";
 import { localDataDir } from "../project/local-dir.js";
 import { assertWritable } from "../project/protect.js";
 import { projectRootOf } from "../scan/scan.js";
@@ -176,7 +176,7 @@ export class JournalWriter {
   /** The res:// path of a file the journal keeps, or undefined for one it leaves to the caller (outside the project). */
   private tracked(full: string): string | undefined {
     // Only files in the project: a model written elsewhere is the caller's own.
-    if (relative(this.root, full).startsWith("..") && !this.outside.has(full)) return undefined;
+    if (!isInside(this.root, full) && !this.outside.has(full)) return undefined;
     return toResPath(this.root, full);
   }
 

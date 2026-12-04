@@ -22,6 +22,7 @@ import { ProjectModel } from "./model.js";
 import { CATEGORIES, CATEGORY_WEIGHTS, type Category, type Finding, type Severity } from "./rules.js";
 import { applyControls, readReviewConfig, type Ignored } from "./control.js";
 import { withoutSubResource } from "../project/files.js";
+import { collapseLongLiterals } from "./long-lines.js";
 
 export interface ReviewOptions {
   /** Also review scripts under res://addons/ (third-party code). Default false. */
@@ -118,6 +119,8 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   const data = loadProject(path, { overrides: options.overrides, base: options.base, baseFiles: options.baseFiles });
   // A wrong godotwright.json "review" entry stops the review before any work, with a message that names it.
   const config = readReviewConfig(data.root);
+  // A constant of 200 KB (base64, a table) is read as its name, type and an empty literal: see long-lines.ts.
+  collapseLongLiterals(data);
   const api = GodotApi.load();
   const range = versionRange(data.map.project.godotVersion, { from: options.from, target: options.target });
   const pm = new ProjectModel(data, api);
@@ -127,12 +130,14 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
 
   const inputActions = new Set(data.map.inputActions.map((a) => a.name));
   for (const source of data.sources.values()) {
-    for (const m of source.matchAll(/InputMap\.add_action\s*\(\s*&?"([^"]+)"/g)) inputActions.add(m[1]!);
+    for (const m of source.matchAll(/InputMap\.add_action\s*\(\s*&?"([^"]+)"(?=\s*[,)])/g)) inputActions.add(m[1]!);
     // Actions added from a variable (a loop over a list of names): every name in that script may be one.
     if (/InputMap\.add_action\s*\(\s*(?!&?")/.test(source)) {
       for (const m of source.matchAll(/&?"([A-Za-z_][\w.]*)"/g)) inputActions.add(m[1]!);
     }
   }
+  // An action whose name is built at runtime (`InputMap.add_action("p%d_jump" % id)`): any name may exist.
+  const openActions = [...data.sources.values()].some((source) => /InputMap\.add_action\s*\(\s*&?"[^"\n]*"\s*[^\s,)]/.test(source));
   const foreignClasses = data.map.csharpScripts.length > 0 || data.files.some((f) => f.endsWith(".gdextension"));
 
   const findings: Finding[] = [];
@@ -141,7 +146,7 @@ export function reviewProject(path: string, options: ReviewOptions = {}): Review
   const focused = (file: string) => !focus || focus.has(withoutSubResource(file));
   for (const script of data.scripts.keys()) {
     if (!inScope(script) || !focused(script)) continue;
-    findings.push(...checkScriptApi(pm, script, { foreignClasses, inputActions, migrating: crosses(range, "4.7") }));
+    findings.push(...checkScriptApi(pm, script, { foreignClasses, inputActions, inputActionsOpen: openActions, migrating: crosses(range, "4.7") }));
     findings.push(...checkScriptVersion(pm, script));
     findings.push(...checkScriptPerformance(pm, script));
     findings.push(...checkScriptPhysics(pm, script));

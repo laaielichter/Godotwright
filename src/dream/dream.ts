@@ -16,6 +16,7 @@ import { addLocalLesson, LessonError, projectKey, type LessonInput } from "../le
 import { projectNames } from "../lessons/names.js";
 import { allLessons, errorTemplate } from "../lessons/search.js";
 import type { Lesson, LocalLesson } from "../lessons/types.js";
+import { isInside } from "../project/files.js";
 import { localDataDir } from "../project/local-dir.js";
 import { ProtectedPathError, protectionOf } from "../project/protect.js";
 import { scrubText } from "../lessons/anonymize.js";
@@ -770,7 +771,7 @@ export function applyDream(path: string, selection: string | string[], options: 
 
   const write = (full: string, data: string) => {
     try {
-      if (relative(root, full).startsWith("..")) journal.allowOutside(full);
+      if (!isInside(root, full)) journal.allowOutside(full);
       const current = existsSync(full) ? readFileSync(full, "utf8") : undefined;
       if (current === data) return;
       // A protected file is skipped before the journal sees it, so the entry is stored once, with what was written.
@@ -811,7 +812,7 @@ export function applyDream(path: string, selection: string | string[], options: 
 function toRes(root: string, full: string): string {
   const rel = relative(root, full);
   // A file in the private state folder is named by its place there, never by a path of the machine.
-  return rel.startsWith("..") ? `(private)/${full.slice(full.lastIndexOf(sep) + 1)}` : `res://${rel.split(sep).join("/")}`;
+  return !isInside(root, full) ? `(private)/${full.slice(full.lastIndexOf(sep) + 1)}` : `res://${rel.split(sep).join("/")}`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

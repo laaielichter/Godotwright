@@ -132,7 +132,7 @@ export function parseMsbuildOutput(output: string, root: string): Diagnostic[] {
     const full = isAbsolute(path) || /^[A-Za-z]:[\\/]/.test(path) ? path : resolve(base, path.replace(/\\/g, "/"));
     for (const from of real === root ? [root] : [root, real]) {
       const rel = relative(from, full).replace(/\\/g, "/");
-      if (!(rel === "" || rel.startsWith("..") || isAbsolute(rel) || /^[A-Za-z]:/.test(rel))) return `res://${rel}`;
+      if (!(rel === "" || rel === ".." || rel.startsWith("../") || isAbsolute(rel) || /^[A-Za-z]:/.test(rel))) return `res://${rel}`;
     }
     return undefined;
   };

@@ -174,6 +174,7 @@ import { GODOT_TARGET, VERSION } from "../version.js";
 import { renderInstructions } from "./instructions.js";
 import { CheckOutput, DoctorOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
+import { strictParams } from "./strict.js";
 
 export type Tier = "cheap" | "premium";
 
@@ -288,7 +289,9 @@ export function createServer(options: ServerOptions = {}): McpServer {
       leanTools.set(name, { name, title: c.title ?? name, description: c.description ?? "", shape: c.inputSchema ?? {}, run: run as never });
       return undefined;
     }
-    return registerTool(name, config, run as never);
+    // Strict parameters: an argument the tool does not have is refused by name (see strict.ts).
+    const shape = (config as { inputSchema?: Record<string, z.ZodType> }).inputSchema ?? {};
+    return registerTool(name, { ...(config as object), inputSchema: strictParams(name, shape) } as never, run as never);
   }) as typeof server.registerTool;
 
   const detailParam = z

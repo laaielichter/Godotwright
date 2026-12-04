@@ -7,7 +7,7 @@ import { formatDiagnostic, parseGodotLog, type Diagnostic } from "../check/log.j
 import { parseResourceFile } from "../godot/resource-file.js";
 import { asString } from "../godot/variant.js";
 import { JournalWriter } from "../journal/journal.js";
-import { findProjectRoot } from "../project/files.js";
+import { findProjectRoot, isInside } from "../project/files.js";
 import { projectRootOf } from "../scan/scan.js";
 import { GODOT_TARGET } from "../version.js";
 import { checkContents, kb, type ContentsReport } from "./contents.js";
@@ -403,7 +403,7 @@ export function absolute(path: string): string {
 /** Keeps a copy of a file inside the project before an export overwrites it (outside .godot/), for godot_undo. */
 export function journalFor(root: string, out: string, preset: string): JournalWriter | undefined {
   const rel = relative(root, out);
-  if (rel.startsWith("..") || isAbsolute(rel) || rel.split(/[\\/]/)[0] === ".godot") return undefined;
+  if (!isInside(root, out) || rel.split(/[\\/]/)[0] === ".godot") return undefined;
   const journal = new JournalWriter(root, "export", `export ${preset} to ${rel}`);
   journal.remember(out);
   return journal;
@@ -506,7 +506,7 @@ const SHOWN = 40;
 /** The compact report: a summary line per stage, then the findings as file: severity: message, then what to do. */
 export function formatExportRun(r: ExportRun, options: { files?: boolean } = {}): string {
   const out: string[] = [];
-  const at = (f: string) => (r.project && !relative(r.project, f).startsWith("..") ? relative(r.project, f).split("\\").join("/") : f);
+  const at = (f: string) => (r.project && isInside(r.project, f) ? relative(r.project, f).split("\\").join("/") : f);
   const status = r.errors ? `${plural(r.errors, "error")}, ${plural(r.warnings, "warning")}` : r.warnings ? `ok, ${plural(r.warnings, "warning")}` : "ok";
   const what = r.preset ? `${r.mode} of ${r.preset.name} (${r.preset.platform})${r.out ? ` -> ${at(r.out)}` : ""}` : r.out ? at(r.out) : "";
   out.push(`export ${r.mode === "pck" || r.mode === "smoke" ? r.mode : "run"}: ${what}: ${status}${r.godotVersion ? ` (Godot ${r.godotVersion})` : ""}`);

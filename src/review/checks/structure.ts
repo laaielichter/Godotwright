@@ -103,11 +103,12 @@ export function checkStructure(pm: ProjectModel, options: StructureOptions = {})
   // Groups used in code but never assigned. Not checked when add_to_group() takes a constant or variable: it may add any group.
   const assigned = new Set(map.scenes.flatMap((s) => s.nodes.flatMap((n) => n.groups)));
   const code = [...pm.data.sources.values()].join("\n");
-  for (const m of code.matchAll(/\badd_to_group\s*\(\s*&?"([^"]+)"/g)) assigned.add(m[1]!);
-  const namedAtRuntime = /\badd_to_group\s*\(\s*(?!&?")\S/.test(code);
+  for (const m of code.matchAll(/\badd_to_group\s*\(\s*&?"([^"]+)"(?=\s*[,)])/g)) assigned.add(m[1]!);
+  // A name built at runtime (`add_to_group(name)`, `add_to_group("team_%d" % id)`) may be any group.
+  const namedAtRuntime = /\badd_to_group\s*\(\s*(?:(?!&?")\S|&?"[^"\n]*"\s*[^\s,)])/.test(code);
   for (const [path, outline] of unreadable || namedAtRuntime ? [] : pm.data.scripts) {
     for (const ll of outline.logicalLines) {
-      for (const m of ll.text.matchAll(/\b(get_nodes_in_group|get_first_node_in_group|is_in_group|call_group|call_group_flags|set_group|notify_group|get_node_count_in_group)\s*\(\s*(?:\d+\s*,\s*)?&?"([^"]+)"/g)) {
+      for (const m of ll.text.matchAll(/\b(get_nodes_in_group|get_first_node_in_group|is_in_group|call_group|call_group_flags|set_group|notify_group|get_node_count_in_group)\s*\(\s*(?:\d+\s*,\s*)?&?"([^"]+)"(?=\s*[,)])/g)) {
         if (!assigned.has(m[2]!)) {
           out.push(finding("structure/unknown-group", path, ll.line, `Group "${m[2]}" is never assigned to a node in a scene or with add_to_group().`));
         }
@@ -160,8 +161,17 @@ export function checkStructure(pm: ProjectModel, options: StructureOptions = {})
   // Every script file name the text mentions, read once. Whole names only: `old_enemy.gd` does not use `enemy.gd`,
   // but `x.enemy.gd` and `res://enemy.gd` do (the name starts after a character that is not a word character).
   const mentioned = new Set<string>();
-  for (const m of text.matchAll(/[^\s"'`()[\]{},;:=+*\/\\<>|&!?#]+\.gd(?![\w.])/g)) {
-    const token = m[0];
+  // Found from each `.gd` backwards (never a pattern that rescans a long line from every start), and a name is
+  // at most MAX_NAME characters: a 200 KB line of base64 costs nothing.
+  const stop = /[\s"'`()[\]{},;:=+*\/\\<>|&!?#]/;
+  const MAX_NAME = 512;
+  for (let at = text.indexOf(".gd"); at >= 0; at = text.indexOf(".gd", at + 3)) {
+    const next = text[at + 3];
+    if (next !== undefined && /[\w.]/.test(next)) continue;
+    let start = at;
+    while (start > 0 && at - start < MAX_NAME && !stop.test(text[start - 1]!)) start--;
+    if (start === at) continue;
+    const token = text.slice(start, at + 3);
     mentioned.add(token);
     for (let i = 1; i < token.length; i++) if (!/\w/.test(token[i - 1]!)) mentioned.add(token.slice(i));
   }

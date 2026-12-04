@@ -88,7 +88,7 @@ export function reviewCommand(): Command {
       // SARIF paths are relative to the repository root. Running from the repository root with the project in a
       // subfolder passes that folder as the path; keep today's project-relative output when run inside the project.
       const relativeRoot = relative(process.cwd(), root);
-      const sarifPrefix = relativeRoot && !relativeRoot.startsWith("..") && !isAbsolute(relativeRoot)
+      const sarifPrefix = relativeRoot && isInside(process.cwd(), root)
         ? relativeRoot.split(sep).join("/")
         : "";
       if (options.github) {
