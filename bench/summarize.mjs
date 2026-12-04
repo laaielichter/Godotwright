@@ -55,10 +55,13 @@ export function summarize(grades, runs) {
       seconds: avg(list.map((x) => x.run.seconds ?? 0)),
       costUsd: avg(list.map((x) => x.run.costUsd ?? 0)),
       godotwrightCalls: avg(godotwrightCalls),
+      // AAA tier: grades carry a 0-100 score.
+      score: list.some((x) => typeof x.score === "number") ? avg(list.map((x) => x.score ?? 0)) : undefined,
       perTask: Object.fromEntries(
         [...new Set(list.map((x) => x.task))].sort().map((task) => {
           const mine = list.filter((x) => x.task === task);
-          return [task, `${mine.filter((x) => x.pass).length}/${mine.length}`];
+          const passed = `${mine.filter((x) => x.pass).length}/${mine.length}`;
+          return [task, mine.some((x) => typeof x.score === "number") ? `${Math.round(avg(mine.map((x) => x.score ?? 0)))} (${passed})` : passed];
         }),
       ),
     });
@@ -67,6 +70,7 @@ export function summarize(grades, runs) {
 }
 
 export function table(rows) {
+  if (rows.some((r) => r.score !== undefined)) return scoreTable(rows);
   const lines = [
     "| Model | Godotwright | Runs | Tasks passed | Checks passed | No Godot errors | Godot errors / run | Review errors / run | Godotwright calls / run | Time / run | Cost / run |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -82,11 +86,29 @@ export function table(rows) {
   return lines.join("\n");
 }
 
+const modeName = (r) => (r.mode === "with" ? "yes" : r.mode === "lean" ? "lean" : "no");
+
+/** The AAA tier's table: mean score (0-100) and pass rate (80 or more), then the score per task. */
+function scoreTable(rows) {
+  const lines = [
+    "| Model | Godotwright | Runs | Mean score | Tasks passed (80+) | Godotwright calls / run | Time / run | Cost / run |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+  ];
+  for (const r of rows) {
+    lines.push(`| ${r.model} | ${modeName(r)} | ${r.runs} | ${(r.score ?? 0).toFixed(1)} | ${pct(r.passRate)} | ${r.godotwrightCalls.toFixed(1)} | ${Math.round(r.seconds)} s | $${r.costUsd.toFixed(3)} |`);
+  }
+  const tasks = [...new Set(rows.flatMap((r) => Object.keys(r.perTask)))].sort();
+  lines.push("", `| Model | Godotwright | ${tasks.join(" | ")} |`, `| --- | --- |${tasks.map(() => " ---: |").join("")}`);
+  for (const r of rows) lines.push(`| ${r.model} | ${modeName(r)} | ${tasks.map((t) => r.perTask[t] ?? "-").join(" | ")} |`);
+  return lines.join("\n");
+}
+
 /** Reads BENCH_ROW lines (from a CI log) back into grade records. */
 export function parseRows(text) {
   return [...text.matchAll(/BENCH_ROW (.*)$/gm)].map((m) => {
-    const [label, task, pass, passed, total, godotErrors, reviewErrors, reviewOverall, failed] = m[1].split("|");
+    const [label, task, pass, passed, total, godotErrors, reviewErrors, reviewOverall, failed, score] = m[1].split("|");
     return {
+      ...(score !== undefined && score !== "" ? { score: Number(score) } : {}),
       label,
       task,
       pass: pass === "1",

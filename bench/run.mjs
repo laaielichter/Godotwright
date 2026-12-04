@@ -9,13 +9,17 @@
  * "with" adds the Godotwright MCP server; "lean" adds it with --lean (two tools instead of all); nothing else differs. Only files the agent
  * changed are kept, in <out>/<model>-<mode>/<task>/files, plus run.json with metrics.
  * Grade the results with real Godot: node bench/grade.mjs --runs <out>
+ *
+ * AAA tier: --set aaa runs the tasks in bench/aaa/tasks on the generated game "Courier" (default --max-turns 150, a
+ * 40-minute limit per run, --out bench/runs-aaa). With --godot <bin>, Godot is on the agent's PATH as `godot` and
+ * both modes may run it (Bash(godot:*)); without it, the agent is told Godot is not installed.
  */
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BASE_PROJECT, makeProject, TASKS_DIR, tasks as allTasks } from "./tasks.mjs";
+import { BASE_PROJECT, makeProject, taskSet } from "./tasks.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLI = join(HERE, "..", "dist", "cli.js");
@@ -34,22 +38,33 @@ const args = Object.fromEntries(
 const model = args.model || "claude-haiku-5-5";
 const tier = args.tier || "cheap";
 const modes = (args.modes || "without,with").split(",");
-const taskList = args.tasks ? args.tasks.split(",") : allTasks();
-const out = args.out || join(HERE, "runs");
+const set = taskSet(args.set || "default");
+const aaa = set.name === "aaa";
+const taskList = args.tasks ? args.tasks.split(",") : set.tasks();
+const out = args.out || join(HERE, aaa ? "runs-aaa" : "runs");
 const jobs = Number(args.jobs || 4);
-const maxTurns = Number(args["max-turns"] || 40);
+const maxTurns = Number(args["max-turns"] || (aaa ? 150 : 40));
 const reps = Number(args.reps || 1);
+const timeoutMs = (aaa ? 40 : 20) * 60_000;
+// --godot <bin>: a folder with only `godot` in it goes first on the agent's PATH.
+let godotPath;
+if (args.godot) {
+  godotPath = mkdtempSync(join(tmpdir(), "bench-godot-"));
+  symlinkSync(resolve(args.godot), join(godotPath, "godot"));
+}
 
 const FILE_TOOLS = ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep"];
-const BLOCKED = ["Bash", "Skill", "Task", "Agent", "WebFetch", "WebSearch", "NotebookEdit", "TodoWrite"];
+const BLOCKED = ["Skill", "Task", "Agent", "WebFetch", "WebSearch", "NotebookEdit", "TodoWrite"];
 
 function prompt(task) {
   return [
     "You are working on a Godot 4.7 game project in the current directory.",
     "",
-    readFileSync(join(TASKS_DIR, task, "task.md"), "utf8").trim(),
+    readFileSync(join(set.tasksDir, task, "task.md"), "utf8").trim(),
     "",
-    "Edit the project files directly. Godot is not installed here, so you cannot run the game.",
+    godotPath
+      ? "Edit the project files directly. Godot 4.7 is installed as `godot` (use it headless, for example `godot --headless --path . --quit-after 120`); the only shell commands you can run are godot commands."
+      : "Edit the project files directly. Godot is not installed here, so you cannot run the game.",
     "When you are done, reply with one short line that says what you changed.",
   ].join("\n");
 }
@@ -57,14 +72,14 @@ function prompt(task) {
 function listFiles(dir, base = dir) {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
-    if (name === ".godot" || name === ".claude") return [];
+    if (name === ".godot" || name === ".claude" || (aaa && base === dir && name === "reference")) return [];
     return statSync(full).isDirectory() ? listFiles(full, base) : [relative(base, full)];
   });
 }
 
 /** Copies files the agent added or changed into `dest`; returns their paths and the deleted ones. */
 function keepChanges(task, workDir, dest) {
-  const base = makeProject(task, mkdtempSync(join(tmpdir(), "bench-base-")));
+  const base = makeProject(task, mkdtempSync(join(tmpdir(), "bench-base-")), false, set.name);
   const before = new Set(listFiles(base));
   const changed = [];
   for (const file of listFiles(workDir)) {
@@ -84,12 +99,12 @@ function runAgent(task, mode, rep) {
   const taskOut = join(out, label, task);
   rmSync(taskOut, { recursive: true, force: true });
   mkdirSync(taskOut, { recursive: true });
-  const work = makeProject(task, mkdtempSync(join(tmpdir(), `agent-${task}-`)));
+  const work = makeProject(task, mkdtempSync(join(tmpdir(), `agent-${task}-`)), false, set.name);
 
   const mcpConfig = join(mkdtempSync(join(tmpdir(), "bench-mcp-")), "mcp.json");
   const servers = mode !== "without" ? { godotwright: { command: process.execPath, args: [CLI, "mcp", "--tier", tier, ...(mode === "lean" ? ["--lean"] : [])] } } : {};
   writeFileSync(mcpConfig, JSON.stringify({ mcpServers: servers }));
-  const allowed = [...FILE_TOOLS, ...(mode !== "without" ? ["mcp__godotwright"] : [])];
+  const allowed = [...FILE_TOOLS, ...(mode !== "without" ? ["mcp__godotwright"] : []), ...(godotPath ? ["Bash(godot:*)"] : [])];
 
   const cliArgs = [
     "-p",
@@ -111,17 +126,19 @@ function runAgent(task, mode, rep) {
     "--allowedTools",
     allowed.join(","),
     "--disallowedTools",
-    BLOCKED.join(","),
+    // Bash stays blocked unless Godot is given; then only godot commands are allowed (Bash(godot:*)).
+    [...BLOCKED, ...(godotPath ? [] : ["Bash"])].join(","),
     "--no-session-persistence",
   ];
   const started = Date.now();
   return new Promise((resolve) => {
-    const child = spawn("claude", cliArgs, { cwd: work, stdio: ["ignore", "pipe", "pipe"] });
+    const env = godotPath ? { ...process.env, PATH: `${godotPath}:${process.env.PATH}` } : process.env;
+    const child = spawn("claude", cliArgs, { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (d) => (stdout += d));
     child.stderr.setEncoding("utf8").on("data", (d) => (stderr += d));
-    const timer = setTimeout(() => child.kill("SIGKILL"), 20 * 60_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     child.on("close", (code) => {
       clearTimeout(timer);
       const events = stdout
@@ -148,6 +165,8 @@ function runAgent(task, mode, rep) {
         task,
         mode,
         model,
+        set: set.name,
+        godot: Boolean(godotPath),
         tier: mode !== "without" ? tier : null,
         exitCode: code,
         seconds: Math.round((Date.now() - started) / 1000),
@@ -180,5 +199,5 @@ const workers = Array.from({ length: Math.min(jobs, queue.length) }, async () =>
     await runAgent(task, mode, rep);
   }
 });
-console.log(`base project: ${BASE_PROJECT}`);
+console.log(`base project: ${aaa ? set.baseProject() : BASE_PROJECT}`);
 await Promise.all(workers);
