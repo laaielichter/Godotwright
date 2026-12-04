@@ -55,7 +55,7 @@ archivos, sin Godot:
   puntos.
 - **Documentación de la API desde tus comentarios `##`.** `godotwright docs` (`godot_docs`) muestra una tabla con la
   cobertura de documentación, una clase completa (`--class`) o solo lo que falta (`--undocumented`). Con esta
-  herramienta el servidor MCP tiene 56.
+  herramienta el servidor MCP tiene 56; con `godot_explore` (en `main`, aún sin publicar) son 57.
 - **Todas las reglas en una página.** La [referencia de reglas](../rules.md) (en inglés) lista las 160 reglas de la
   revisión por categoría, con su severidad por defecto y cómo corregir cada una. Gracias a @FLYING-SNUFALUF.
 - **Seis prompts MCP** (`review-and-fix`, `safe-rename`, `port-godot3` y otros), que la mayoría de los clientes

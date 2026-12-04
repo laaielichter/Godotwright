@@ -203,6 +203,16 @@ Godotwright gets better with every use, without collecting anything personal.
     Godotwright did not start comes back with its `file:line` and call chain, and an ignored finding leaves the scores
     and exit code of every caller while the text, JSON and SARIF still say it was ignored, all with tests.
 
+37. **What nobody scripted.** A play run or a scenario checks the path its author had in mind, and an agent that
+    writes the code and the test has the same idea twice. `godot_explore` (`godotwright explore`) plays the game with
+    seeded random input (the actions the scripts read, clicks on the buttons on screen) and returns each script error,
+    crash, hang or broken `always` claim once, shrunk by delta debugging to the smallest timeline that still does it;
+    repros are kept in the project and replayed. Timelines take a `click` step. ([docs/explore.md](docs/explore.md))
+    *Done when:* on a fixture with a menu and a level, real Godot in CI finds the planted error behind the Start button
+    and the broken claim, the shrunk input fails the same way when played again and runs clean after the fix.
+    *Not yet:* typing, dragging, sliders, mouse aiming and clicks on things that are not buttons; a step in
+    `godotwright ci`; shrinking a hang.
+
 ## After layer 1
 
 - Release on npm and the MCP Registry.
@@ -249,6 +259,7 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 35: C# finished: a real `dotnet build` behind the check and the templates, the C# language server (csharp-ls) in `godot_code`, rename of C# symbols, `dotnet format` with a guard, and migration of Godot 3 C#
 - [x] Step 33: What competitors have, from the files (scene structure, tilemap cells, animations, formatter, metrics, new projects and scripts, export presets, translations), checked on a real project
 - [x] Step 36: Outside the tools: uid sync and check (`godot_uid`, `godotwright uid sync|check`), the errors of a game the user ran (`godot_logs`, `godotwright logs`), review ignores in code and `godotwright.json` (#150) and filters by rule, category and severity (#220), null flow, orphaned overrides, unset exports and missing returns (#190)
+- [x] Step 37: What nobody scripted (`godot_explore`, `godotwright explore`: a seeded monkey with shrinking, kept repros, the `click` step)
 - [x] Step 21, part 4: recipes placed inside a model spec (#149)
 - [ ] Step 19: Recipes for most archetypes
   - [ ] Contact-sheet render
