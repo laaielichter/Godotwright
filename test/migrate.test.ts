@@ -289,8 +289,10 @@ describe("migrate a script", () => {
     expect(code("var d = OS.get_screen_dpi(1)")).toBe("var d = DisplayServer.screen_get_dpi(1)");
     expect(code("var t = OS.get_clipboard()")).toBe("var t = DisplayServer.clipboard_get()");
     expect(code("var v = Input.get_mouse_speed()")).toBe("var v = Input.get_last_mouse_velocity()");
+    // Array.invert() was already renamed by the function table; the review hint only matters for code migrate has not seen.
+    expect(code("items.invert()")).toBe("items.reverse()");
     // These need a different shape of code, not a rename: migrate does not guess, and the review says what to write.
-    for (const old of ["OS.set_use_vsync(true)", "OS.set_window_fullscreen(true)", "OS.set_window_resizable(false)", "OS.set_clipboard(text)", "OS.window_maximized = true", "items.invert()"]) {
+    for (const old of ["OS.set_use_vsync(true)", "OS.set_window_fullscreen(true)", "OS.set_window_resizable(false)", "OS.set_clipboard(text)", "OS.window_maximized = true"]) {
       expect(code(old)).toBe(old);
     }
     // What migrate writes reviews clean, and a second run changes nothing.
