@@ -283,6 +283,25 @@ describe("migrate a script", () => {
     expect(code("OS.window_position = Vector2(10, 10)")).toBe("get_window().position = Vector2(10, 10)");
   });
 
+  it("rewrites the moved members whose Godot 4 form is a plain call, and leaves the others alone (#186)", () => {
+    expect(code("var s = OS.get_system_time_secs()")).toBe("var s = int(Time.get_unix_time_from_system())");
+    expect(code("var d = OS.get_screen_dpi()")).toBe("var d = DisplayServer.screen_get_dpi()");
+    expect(code("var d = OS.get_screen_dpi(1)")).toBe("var d = DisplayServer.screen_get_dpi(1)");
+    expect(code("var t = OS.get_clipboard()")).toBe("var t = DisplayServer.clipboard_get()");
+    expect(code("var v = Input.get_mouse_speed()")).toBe("var v = Input.get_last_mouse_velocity()");
+    // Array.invert() was already renamed by the function table; the review hint only matters for code migrate has not seen.
+    expect(code("items.invert()")).toBe("items.reverse()");
+    // These need a different shape of code, not a rename: migrate does not guess, and the review says what to write.
+    for (const old of ["OS.set_use_vsync(true)", "OS.set_window_fullscreen(true)", "OS.set_window_resizable(false)", "OS.set_clipboard(text)", "OS.window_maximized = true"]) {
+      expect(code(old)).toBe(old);
+    }
+    // What migrate writes reviews clean, and a second run changes nothing.
+    const once = migrateScript("extends Node\n\nfunc _ready():\n\tvar s = OS.get_system_time_secs()\n\tvar d = OS.get_screen_dpi()\n\tvar v = Input.get_mouse_speed()\n\tvar t = OS.get_clipboard()\n\tprint(s, d, v, t)\n", api);
+    const root = makeProject({ "project.godot": PROJECT, "main.gd": once.code });
+    expect(reviewProject(root).findings.filter((f) => f.rule === "api/unknown-member")).toEqual([]);
+    expect(migrateScript(once.code, api).changes).toEqual([]);
+  });
+
   it("rewrites OS.get_system_time_msecs() and OS.set_window_title() around their arguments (#185)", () => {
     const source = 'extends Node\n\nfunc _ready():\n\tvar ms = OS.get_system_time_msecs()\n\tOS.set_window_title("Game (%s)" % str(ms))\n';
     const m = migrateScript(source, api);

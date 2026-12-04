@@ -73,6 +73,18 @@ export const MOVED: Record<string, string> = {
   "OS.get_screen_size": "DisplayServer.screen_get_size()",
   "OS.vsync_enabled": "DisplayServer.window_set_vsync_mode()",
   "Engine.editor_hint": "Engine.is_editor_hint()",
+  "OS.get_system_time_secs": "int(Time.get_unix_time_from_system())",
+  "OS.set_window_fullscreen": "get_window().mode = Window.MODE_FULLSCREEN (Window.MODE_WINDOWED to leave it)",
+  "OS.window_maximized": "get_window().mode = Window.MODE_MAXIMIZED",
+  "OS.set_window_resizable": "get_window().unresizable = not b",
+  "OS.set_window_size": "DisplayServer.window_get_size() / window_set_size()",
+  "OS.get_window_size": "DisplayServer.window_get_size() / window_set_size()",
+  "OS.set_use_vsync": "DisplayServer.window_set_vsync_mode()",
+  "OS.get_screen_dpi": "DisplayServer.screen_get_dpi()",
+  "OS.get_clipboard": "DisplayServer.clipboard_get()",
+  "OS.set_clipboard": "DisplayServer.clipboard_set()",
+  "Input.get_mouse_speed": "Input.get_last_mouse_velocity()",
+  "Array.invert": "reverse() on the same array",
   "JSON.print": "JSON.stringify()",
 };
 
