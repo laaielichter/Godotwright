@@ -367,6 +367,33 @@ function apiNames(api: GodotApi): ApiNames {
   return names;
 }
 
+/** True when `before` ends where a node path continues: `$A/` or `$A/B/` (a path), or a lone `%` (a unique node name). */
+function inNodePath(before: string): boolean {
+  // Identifiers can hold any Unicode letter or digit ($Café/Color.red), which `\w` does not match.
+  if (before.endsWith("/")) return /(?:^|[^\p{L}\p{N}_)\]"'])[$%][\p{L}\p{N}_.%]*(?:\/[\p{L}\p{N}_.%]*)*\/$/u.test(before);
+  if (!before.endsWith("%")) return false;
+  const operand = before.slice(0, -1).trimEnd();
+  return !/(?:[\p{L}\p{N}_)\]}"']$)/u.test(operand) || /(?<![\p{L}\p{N}_.$])(?:return|if|elif|while|and|or|not|in|await|else|match)$/u.test(operand);
+}
+
+const COLOUR_CONSTANTS = new WeakMap<GodotApi, Map<string, string>>();
+/**
+ * The named colours of Godot 3 by their Godot 4 constant, read from the bundled class reference (`Color` constants):
+ * Godot 3 wrote the name in lower case without the underscores (DARK_RED was `darkred`, ALICE_BLUE was `aliceblue`).
+ * Source: the "Constants" of Color in the Godot 4.7 class reference (doc/classes/Color.xml), which lists the named
+ * colours of the CSS and X11 set.
+ */
+function colourConstants(api: GodotApi): Map<string, string> {
+  let map = COLOUR_CONSTANTS.get(api);
+  if (map) return map;
+  map = new Map();
+  for (const c of api.getClass("Color")?.constants ?? []) {
+    if (/^[A-Z][A-Z0-9_]*$/.test(c.name)) map.set(c.name.toLowerCase().replaceAll("_", ""), c.name);
+  }
+  COLOUR_CONSTANTS.set(api, map);
+  return map;
+}
+
 export interface MigrateScriptOptions {
   /** What the rest of the project declares: its class_names, the scripts this one extends, their members. */
   context?: GDScriptMigrationContext;
@@ -716,6 +743,18 @@ class Migrator {
       const to = functionRename(r, name) ?? (Object.hasOwn(EXTRA_FUNCTIONS, name) ? EXTRA_FUNCTIONS[name] : undefined);
       if (!to || this.names.methods.has(name) || CALL_REWRITES.has(name)) return undefined;
       return this.projectsOwn(name, receiverAt(m.input, m.index, mask), this.defined, this.methods, this.ctx?.funcs, `${name}() is ${to}() in Godot 4`) ? undefined : to;
+    });
+    // Named colours: Godot 3 wrote them in lower case (Color.darkred), Godot 4 as constants (Color.DARK_RED). `Color.`
+    // always names the class, so no receiver check is needed. After `/` or `%` it is still a node path ($A/Color,
+    // %Color) unless the character is a binary operator ("%s" % Color.red, c / Color.white).
+    line = this.sub(line, /(?<![\w.$])(?<!\.[ \t]*)Color[ \t]*\.[ \t]*([a-z]\w*)\b(?!\s*\()/g, "rename", (m) => {
+      // At the start of a line that goes on from the one before, what comes before is the end of that line:
+      // `other.` + `Color.red` is a member of `other`, `$A/` + `Color.red` a node path.
+      const head = m.input.slice(0, m.index);
+      const prefix = this.continuation && head.trim() === "" ? this.before : head;
+      if (this.classNames.has("Color") || prefix.endsWith(".") || inNodePath(prefix)) return undefined;
+      const to = colourConstants(api).get(m[1] as string);
+      return to && api.member("Color", m[1] as string).length === 0 ? `Color.${to}` : undefined;
     });
     // Renamed properties: only where Godot 4 has no property, constant or signal of the Godot 3 name, and it is not
     // the project's own.

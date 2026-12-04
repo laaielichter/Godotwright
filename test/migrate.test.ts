@@ -196,6 +196,63 @@ describe("migrate a script", () => {
     expect(code("class_name Spatial\nvar a = Spatial.new()")).toBe("class_name Spatial\nvar a = Spatial.new()");
   });
 
+  it("renames the named colours of Godot 3 to the Godot 4 constants (#193)", () => {
+    const old = "var a := Color.red\nvar b := Color.darkred\nmodulate = Color.white\nvar c := Color.aliceblue\nvar d := Color.transparent\n";
+    const migrated = migrateScript(`extends Node2D\n\nfunc _ready():\n${old.replace(/^/gm, "\t")}`, api);
+    expect(migrated.code).toContain("var a := Color.RED\n");
+    expect(migrated.code).toContain("var b := Color.DARK_RED\n");
+    expect(migrated.code).toContain("modulate = Color.WHITE\n");
+    expect(migrated.code).toContain("var c := Color.ALICE_BLUE\n");
+    expect(migrated.code).toContain("var d := Color.TRANSPARENT\n");
+    expect(migrated.changes.length).toBe(5);
+
+    // Migrating the result again changes nothing, and the review has nothing to say about the colours.
+    const again = migrateScript(migrated.code, api);
+    expect(again.changes).toEqual([]);
+    expect(again.code).toBe(migrated.code);
+    const root = makeProject({ "project.godot": PROJECT, "c.gd": migrated.code });
+    expect(reviewProject(root).findings.filter((f) => f.rule === "api/unknown-member")).toEqual([]);
+
+    // GDScript skips the whitespace around the dot.
+    expect(code("var a = Color . red\nvar b = Color. darkred")).toBe("var a = Color.RED\nvar b = Color.DARK_RED");
+    expect(code("var a = other . Color.red")).toBe("var a = other . Color.red");
+
+    // What a colour name is followed by does not matter; a call, a string, a comment and the Godot 4 names stay.
+    expect(code("var a = Color.red.darkened(0.2)\ndraw_rect(r, Color.red)")).toBe("var a = Color.RED.darkened(0.2)\ndraw_rect(r, Color.RED)");
+    for (const same of [
+      "var a = Color.from_hsv(0.5, 1.0, 1.0)",
+      'var b = Color.html("#ff0000")',
+      "var c = Color.RED",
+      'var d = "Color.red"',
+      "var e = 1 # Color.red",
+      "var f = Color.nothing_like_a_colour",
+      "var g = other.Color.red",
+    ]) {
+      expect(code(same)).toBe(same);
+    }
+    // A project class named Color is not the engine's.
+    expect(code("class_name Color\nvar a = Color.red")).toBe("class_name Color\nvar a = Color.red");
+    // After a binary operator it is the class; after a node-path prefix it is a node name.
+    expect(code('var s = "%s"%Color.red')).toBe('var s = "%s"%Color.RED');
+    expect(code("var tint = Color(0.5, 0.5, 0.5)/Color.white")).toBe("var tint = Color(0.5, 0.5, 0.5)/Color.WHITE");
+    expect(code("var a = x/Color.red\nvar b = x % Color.red")).toBe("var a = x/Color.RED\nvar b = x % Color.RED");
+    for (const same of ["var a = $Panel/Color.red", "var b = $A/B/Color.red", "var c = %Color.red", "var d = ($Hud/Color.red)", "var e = (%Color.red)"]) {
+      expect(code(same)).toBe(same);
+    }
+    // `match %Color.red:` starts an expression with a unique node name, like `return %Color.red`.
+    for (const same of ["match %Color.red:", "\tmatch %Color.red:"]) {
+      expect(code(same)).toBe(same);
+    }
+    // A node path can hold any Unicode letter; after a Unicode operand the `%` is still the modulo operator.
+    expect(code("var a = $Café/Color.red\nvar b = $Ünï/B/Color.red")).toBe("var a = $Café/Color.red\nvar b = $Ünï/B/Color.red");
+    expect(code("var a = café % Color.red")).toBe("var a = café % Color.RED");
+    // A line that goes on from the one before keeps what that line ended with: a member access or a node path.
+    expect(code("var a = foo(other.\n\tColor.red)")).toBe("var a = foo(other.\n\tColor.red)");
+    expect(code("var a = foo(other .\n\tColor.red)")).toBe("var a = foo(other .\n\tColor.red)");
+    expect(code("var a = foo($Hud/\n\tColor.red)")).toBe("var a = foo($Hud/\n\tColor.red)");
+    expect(code("var a = foo(1,\n\tColor.red)")).toBe("var a = foo(1,\n\tColor.RED)");
+  });
+
   it("rewrites Godot 3 network keywords to @rpc annotations (#115)", () => {
     expect(code("remote func hit(damage):\n\tpass")).toBe('@rpc("any_peer") func hit(damage):\n\tpass');
     expect(code("remotesync func chat(text):\n\tpass")).toBe('@rpc("any_peer", "call_local") func chat(text):\n\tpass');
