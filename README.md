@@ -119,6 +119,22 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.14.0
+
+See [0.14.0 in the changelog](CHANGELOG.md#0140-eyes-and-the-live-game-look-tune-capture-and-live-61-tools) for the full list.
+
+- **An agent that sees the frame.** `godot_look` renders the scene with an ID pass, silhouettes and a render without
+  shadows, so it knows which pixel is which object. It says when the frame is dark, when an object hides behind a wall,
+  floats, has no contact shadow, blends in or is a tree of 10 cm, with a 0-100 score, an annotated picture and claims
+  such as `"Crate grounded"`. [More](docs/look-and-live.md)
+- **Try a value, keep the good ones.** `godot_tune` sets a light, the exposure or a colour in the running game, says
+  how the frame changed, and saves the values you keep into the scene or resource they come from (dry run, journaled).
+- **The game you run with F5.** An optional addon (`godotwright live install`) lets `godot_live` read the running
+  game's tree, frame and GPU times with spikes, take the real frame from the real GPU and play input. It listens on
+  127.0.0.1 with a token and never starts in a release export.
+- **Recordings with sound.** `godot_capture` records a scene with input through Movie Maker: a contact sheet, pops,
+  loudness and clipping, and an mp4 when ffmpeg is installed.
+
 ### New in 0.13.0
 
 See [0.13.0 in the changelog](CHANGELOG.md#0130-the-aaa-benchmark-tier-feel-look-sound-and-level-measures) for the full list.
@@ -479,7 +495,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.13.0
+      - uses: laaielichter/godotwright@v0.14.0
         with: { comment: "true" }
 ```
 
@@ -554,7 +570,7 @@ godotwright model library furniture/dining-chair-oak-ladder --spec > my-chair.js
 `godotwright model brief <thing>` names the library assets of that thing too. Browse all of them with their Godot
 renders on the [asset library page](https://laaielichter.github.io/Godotwright/library.html); the full list is also in [LIBRARY.md](LIBRARY.md).
 
-## The 57 tools
+## The 61 tools
 
 <details>
 <summary>All MCP tools (most are also CLI commands; <code>--tools core</code> loads 13)</summary>
@@ -606,6 +622,10 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_session` | Load a scene once and keep the game running between calls, headless and paused, until you stop it |
 | `godot_game` | Look at and drive that running game: live tree, get and set values, call, eval, step frames with input until a condition holds, 3D layout (floating, buried, scale), rays, UI issues per window size, hot reload of edited scripts (state kept), new errors with their call chain |
 | `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation. GDScript runtime errors of editor runs reach the log from Godot 4.5 on; for older Godot the answer says to look in the debugger |
+| `godot_look` | Judge how a scene looks, like an art director: exposure, contrast, palette drift, and per object hidden, blends in, floating or sunk, contact shadow, believable size, texture detail; an ID pass, silhouettes and a shadowless render say which pixel is which object; a 0-100 score, an annotated PNG and `expect` claims (`"Crate grounded"`, `"score >= 70"`). Renders the scene, a session started with `render`, or the live game |
+| `godot_tune` | Try a value in the running game (a session, or the live game) and see what it does to the frame, then save the values you keep into the scene or resource they come from (dry run first, journaled); values set by code, animations or imported models are refused with the reason |
+| `godot_capture` | Record a scene with Movie Maker at a fixed frame rate with an input timeline: a contact sheet, motion and pops, sound loudness (LUFS), true peak and clipping, and an mp4 with sound when ffmpeg is installed |
+| `godot_live` | The game the user runs with F5, through an optional addon (localhost, token, never in a release export): status, tree, values, layout, monitors, frame and GPU times with spikes, the real frame from the real GPU, input timelines |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
@@ -656,7 +676,7 @@ agent round has been recorded on it yet.
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
 | Visual regression | screenshot baselines in scenarios and CI | screenshot diffs in one fork (grinry) | no | no |
 | Random-input playtest that shrinks a failure | yes, headless (`godot_explore`): seeded input and button clicks, the smallest input that still fails, kept as a test | playtests you script or record, in some | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 57), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 61), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 

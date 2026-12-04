@@ -18,6 +18,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [C# projects](#c-projects)
 - [The open editor (optional addon)](#the-open-editor-optional-addon)
 - [The errors of a game the user ran (F5/F6)](#the-errors-of-a-game-the-user-ran-f5f6)
+- [Look, tune, capture and the live game](#look-tune-capture-and-the-live-game)
 - [Port Godot 3 scripts to Godot 4](#port-godot-3-scripts-to-godot-4)
 - [Shaders](#shaders)
 - [Null flow and return paths](#null-flow-and-return-paths)
@@ -34,7 +35,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [MCP prompts](#mcp-prompts)
 - [Answer size, unknown arguments and failed writes](#answer-size-unknown-arguments-and-failed-writes)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
-- [Lean mode](#lean-mode-two-tools-instead-of-57)
+- [Lean mode](#lean-mode-two-tools-instead-of-61)
 - [Structured results](#structured-results)
 - [Progress and cancel](#progress-and-cancel)
 - [Protected paths](#protected-paths)
@@ -1009,6 +1010,24 @@ reimport, the edit ops and save_scene); `play`, `stop` and `screenshot` ran in a
 proven yet: Windows and macOS. Every engine method it calls is also looked up in the bundled
 class reference by a test. How it talks, every op and the manual test: [editor-bridge.md](editor-bridge.md).
 
+## Look, tune, capture and the live game
+
+```sh
+godotwright look [path] [--scene res://x.tscn] [--target scene|session|live] [--expect "<claim>"]... [--node <glob>]...
+                 [--renderer compat|project] [--update-baseline] [--no-shadows] [--json]
+godotwright session start --render [--renderer compat|project]
+godotwright capture [path] [--scene ...] [--fps 30] [--seconds 3] [--input "<timeline>"] [--no-video] [--json]
+godotwright live install|uninstall [path]
+godotwright live status|inspect|perf|shot|input [path] [--instance <pid>] [--json]
+```
+
+MCP: `godot_look`, `godot_tune`, `godot_capture` (the `look` set) and `godot_live` (the `live` set). `godot_look`
+judges a frame with an ID pass, silhouettes and a render without shadows, and returns a 0-100 score, verdicts per
+object and an annotated picture; `godot_tune` tries values in a session that draws or in the live game and saves the
+ones you keep; `godot_capture` records with Movie Maker (contact sheet, pops, loudness, an mp4 with ffmpeg);
+`godot_live` reaches the game the user runs with F5 through an optional addon. Everything, with what is tested and
+what is not, is in [look-and-live.md](look-and-live.md).
+
 ## The errors of a game the user ran (F5/F6)
 
 ```sh
@@ -1812,7 +1831,7 @@ Pick a profile with `--tier`:
 
 CI connects both Claude Code and Codex to the server on every push.
 
-### The 57 tools
+### The 61 tools
 
 | Tool | What it does |
 | --- | --- |
@@ -1861,6 +1880,10 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_session` | Load a scene once and keep the game running between calls, headless and paused, until you stop it |
 | `godot_game` | Look at and drive that running game: live tree, get and set values, call, eval, step frames with input until a condition holds, 3D layout (floating, buried, scale), rays, UI issues per window size, hot reload of edited scripts (state kept), new errors with their call chain |
 | `godot_logs` | The errors of a game the user ran from the editor (F5/F6), read from the log file the game writes (`user://logs/godot.log`, found as Godot finds it): `file:line`, call chain and lessons, in any editor language; a `since` cursor returns only what is new and follows new runs and log rotation. GDScript runtime errors of editor runs reach the log from Godot 4.5 on; for older Godot the answer says to look in the debugger |
+| `godot_look` | Judge how a scene looks, like an art director: exposure, contrast, palette drift, and per object hidden, blends in, floating or sunk, contact shadow, believable size, texture detail; an ID pass, silhouettes and a shadowless render say which pixel is which object; a 0-100 score, an annotated PNG and `expect` claims (`"Crate grounded"`, `"score >= 70"`). Renders the scene, a session started with `render`, or the live game |
+| `godot_tune` | Try a value in the running game (a session, or the live game) and see what it does to the frame, then save the values you keep into the scene or resource they come from (dry run first, journaled); values set by code, animations or imported models are refused with the reason |
+| `godot_capture` | Record a scene with Movie Maker at a fixed frame rate with an input timeline: a contact sheet, motion and pops, sound loudness (LUFS), true peak and clipping, and an mp4 with sound when ffmpeg is installed |
+| `godot_live` | The game the user runs with F5, through an optional addon (localhost, token, never in a release export): status, tree, values, layout, monitors, frame and GPU times with spikes, the real frame from the real GPU, input timelines |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
@@ -2013,8 +2036,8 @@ missing is left out, and a prompt that cannot work without it is not offered.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 57 cost about 124,000 characters (about
-31,000 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
+Every tool definition goes into the agent's context on every turn. All 61 cost about 134,000 characters (about
+33,500 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
 godotwright mcp --tools core            # or GODOTWRIGHT_TOOLS=core
@@ -2025,14 +2048,16 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 
 | Set | Tools | Size of the tool list |
 | --- | --- | --- |
-| `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~24,900 characters |
-| `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~37,900 |
+| `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~25,000 characters |
+| `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~38,000 |
 | `verify` | diff, impact, merge, bisect, collisions, metrics, docs | 7 tools, ~13,700 |
 | `run` | test, play, scenario, explore, perf, leaks, screenshot | 7 tools, ~19,600 |
-| `game` | session, game, editor, logs | 4 tools, ~9,700 |
+| `game` | session, game, editor, logs | 4 tools, ~10,100 |
+| `look` | look, tune, capture | 3 tools, ~6,800 |
+| `live` | live | 1 tool, ~3,000 |
 | `export` | export, export_run, deps | 3 tools, ~5,900 |
 | `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect | 8 tools, ~12,100 |
-| `all` (default) | everything | 57 tools, ~124,000 |
+| `all` (default) | everything | 61 tools, ~134,000 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -2047,7 +2072,7 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
 - kept, but `write: true` is refused, so they show their dry run: `godot_fix`, `godot_rename`, `godot_scene_edit`,
   `godot_project_edit`, `godot_resource_edit`, `godot_migrate`, `godot_merge`, `godot_format`, `godot_uid`,
   `godot_tilemap`, `godot_animation`, `godot_preset`, `godot_translations`;
-- refused: `godot_scenario` op `save`, `godot_explore` with `save`, `godot_game` ops `set`, `call` and `eval`, `godot_dream` with `apply`,
+- refused: `godot_scenario` op `save`, `godot_explore` with `save`, `godot_game` ops `set`, `call` and `eval`, `godot_tune` ops `set` and `reset` and `write: true`, `godot_look` with `update_baseline`, `godot_live` ops `install`, `uninstall` and `input`, `godot_dream` with `apply`,
   `godot_screenshot` with `model`, `baseline` or `update_baseline` (they write the picture into the project),
   `godot_new` (a new project always; a script or shader unless `write: false`), and every `godot_editor` op except `status`, `selection`, `inspect`, `tree`, `is_scanning`, `errors` and `ops`.
   `godot_scenario` op `run` still runs, but reports a missing screenshot baseline as missing (as `godotwright ci`
@@ -2061,7 +2086,7 @@ scripts, and Godot rewrites its cache in `.godot/`. For a project you do not tru
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
 
-## Lean mode: two tools instead of 57
+## Lean mode: two tools instead of 61
 
 ```sh
 godotwright mcp --lean                  # or GODOTWRIGHT_LEAN=1
@@ -2079,8 +2104,8 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 57 | ~124,000 characters (~31,000 tokens) |
-| `--tools core` | 13 | ~24,900 (~6,200 tokens) |
+| full (default) | 61 | ~134,000 characters (~33,500 tokens) |
+| `--tools core` | 13 | ~25,000 (~6,200 tokens) |
 | `--lean` | 2 | ~2,200 (~550 tokens): 98% less |
 | `--lean --tools core` | 2 | ~1,700 |
 
