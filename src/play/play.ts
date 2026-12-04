@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EXIT_LEAK, runOutput } from "../check/check.js";
 import { findGodot, runGodot } from "../check/godot.js";
@@ -80,6 +81,22 @@ export interface PlayOptions {
    * changes (`scenes`), the frame the game quit by itself (`quitFrame`) and the last frame that started (`lastFrame`).
    */
   trace?: boolean;
+  /**
+   * Give the run a new, empty user:// of its own, deleted afterwards (godot_explore): the game's saves and settings
+   * on this machine are not read or touched. Godot puts user:// under its data folder, so the run gets a throwaway
+   * one: XDG_DATA_HOME on Linux and BSD, APPDATA on Windows, HOME on macOS (~/Library/Application Support).
+   */
+  isolateUserData?: boolean;
+}
+
+/**
+ * Environment that points Godot's data folder (OS::get_data_path, so user:// and the game's log) at `dir`. macOS has no
+ * variable of its own for it, so HOME moves there.
+ */
+export function userDataEnv(dir: string, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  if (platform === "win32") return { APPDATA: dir };
+  if (platform === "darwin") return { HOME: dir };
+  return { XDG_DATA_HOME: dir };
 }
 
 export interface MonkeyOptions {
@@ -363,28 +380,82 @@ const PLAY_DIR = ".godot/godotwright";
 /** How a timeline step that clicks a node is kept in an InputStep: "Click:" and the node path. */
 export const CLICK = "Click:";
 
-/** Reads "10 press jump; 30 release jump; 40 hold right 20; 50 tap Key:Space" (a colon after the frame is fine too). */
+/**
+ * A press or click target as a timeline writes it: as it is, or in double quotes (JSON escapes) when it holds a space,
+ * a ';', a '"' or a backslash, so an action named "move left" or a node path with ';' in it reads back the same.
+ */
+export function timelineTarget(target: string): string {
+  return /[\s;"\\]/.test(target) ? JSON.stringify(target) : target;
+}
+
+/** The steps of a timeline: cut at ';' and line ends outside double quotes. */
+function timelineSteps(text: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+      else if (c === "\n") break;
+    } else if (c === '"') quoted = true;
+    else if (c === ";" || c === "\n") {
+      out.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (quoted) throw new PlayError(`a quote in the timeline is not closed: ${JSON.stringify(text.slice(start, start + 80))}`);
+  out.push(text.slice(start));
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/** A target in double quotes at the start of `rest`: its text and what follows it, or undefined when it is not quoted. */
+function quotedTarget(rest: string, raw: string): { target: string; after: string } | undefined {
+  if (!rest.startsWith('"')) return undefined;
+  const m = /^"(?:[^"\\]|\\.)*"/.exec(rest);
+  if (!m) throw new PlayError(`"${raw}": the quote is not closed`);
+  try {
+    return { target: JSON.parse(m[0]) as string, after: rest.slice(m[0].length) };
+  } catch {
+    throw new PlayError(`"${raw}": ${m[0]} is not a quoted name (JSON escapes only)`);
+  }
+}
+
+/**
+ * Reads "10 press jump; 30 release jump; 40 hold right 20; 50 tap Key:Space" (a colon after the frame is fine too). A
+ * target with spaces or ';' in it can be written in double quotes: 5 press "move left", 9 click "/root/Menu/Save;Quit".
+ */
 export function parseTimeline(text: string): InputStep[] {
   const steps: InputStep[] = [];
-  for (const raw of text.split(/[;\n]/).map((s) => s.trim()).filter(Boolean)) {
-    // A click names a node, and a node's name may hold spaces: the rest of the step is the path.
-    const click = /^(\d+)\s*:?\s*click\s+(\S.*)$/i.exec(raw);
-    if (click) {
-      const input = `${CLICK}${click[2]!.trim()}`;
-      steps.push({ frame: Number(click[1]), down: true, input }, { frame: Number(click[1]) + 1, down: false, input });
+  const bad = (raw: string): PlayError =>
+    new PlayError(`"${raw}" is not a timeline step; write "<frame> press|release|tap <action>", "<frame> hold <action> <frames>" or "<frame> click <NodePath>", e.g. "10 press jump"`);
+  for (const raw of timelineSteps(text)) {
+    // Each part can match one way only (no two runs of spaces next to each other), so a long line costs linear time.
+    const head = /^(\d+)\s*(?::\s*)?(click|press|release|hold|tap)\s+(\S.*)$/i.exec(raw);
+    if (!head) throw bad(raw);
+    const frame = Number(head[1]);
+    const verb = head[2]!.toLowerCase();
+    const rest = head[3]!;
+    const quoted = quotedTarget(rest, raw);
+    if (verb === "click") {
+      // A click names a node, and a node's name may hold spaces: the rest of the step is the path.
+      if (quoted?.after.trim()) throw bad(raw);
+      const input = `${CLICK}${quoted ? quoted.target : rest.trim()}`;
+      steps.push({ frame, down: true, input }, { frame: frame + 1, down: false, input });
       continue;
     }
-    const m = /^(\d+)\s*:?\s*(press|release|hold|tap)\s+(\S+)(?:\s+(\d+))?$/i.exec(raw);
-    if (!m) throw new PlayError(`"${raw}" is not a timeline step; write "<frame> press|release|tap <action>", "<frame> hold <action> <frames>" or "<frame> click <NodePath>", e.g. "10 press jump"`);
-    const frame = Number(m[1]);
-    const verb = (m[2] ?? "").toLowerCase();
-    const input = m[3] ?? "";
-    if (verb === "hold" && !m[4]) throw new PlayError(`"${raw}": hold needs a number of frames, e.g. "40 hold right 20"`);
-    if (verb !== "hold" && m[4]) throw new PlayError(`"${raw}": only hold takes a number of frames`);
+    const m = quoted ? /^()(?:\s+(\d+))?$/.exec(quoted.after) : /^(\S+)(?:\s+(\d+))?$/.exec(rest);
+    if (!m) throw bad(raw);
+    const input = quoted ? quoted.target : m[1]!;
+    const count = m[2];
+    if (!input) throw bad(raw);
+    if (verb === "hold" && !count) throw new PlayError(`"${raw}": hold needs a number of frames, e.g. "40 hold right 20"`);
+    if (verb !== "hold" && count) throw new PlayError(`"${raw}": only hold takes a number of frames`);
     if (verb === "press" || verb === "hold" || verb === "tap") steps.push({ frame, down: true, input });
     if (verb === "release") steps.push({ frame, down: false, input });
     if (verb === "tap") steps.push({ frame: frame + 1, down: false, input });
-    if (verb === "hold") steps.push({ frame: frame + Number(m[4]), down: false, input });
+    if (verb === "hold") steps.push({ frame: frame + Number(count), down: false, input });
   }
   return steps.sort((a, b) => a.frame - b.frame || Number(b.down) - Number(a.down));
 }
@@ -719,9 +790,17 @@ func _value(path: String, prop: String) -> Variant:
 func _sample() -> void:
 	var values := {}
 	for w: Array in WATCH:
-		values[w[2]] = "<no node>" if _node(w[0]) == null else var_to_str(_value(w[0], w[1]))
+		var node := _node(w[0])
+		values[w[2]] = "<no node>" if node == null else ${trace ? '"<no member>" if not _has_member(node, w[1]) else ' : ""}var_to_str(_value(w[0], w[1]))
 	print("${MARK} ", JSON.stringify([_frame, values]))
+${trace ? `
 
+## Whether a node has what a watch reads (the first part of "velocity:y", or a method): after a scene change the same
+## path can name a node of another kind, and a member it lacks reads as null without an error.
+func _has_member(node: Node, prop: String) -> bool:
+	var member := prop.trim_suffix("()").get_slice(":", 0)
+	return member in node or node.has_method(member)
+` : ""}
 
 ## The until condition: as numbers when both sides are numbers, else as text: a String or StringName as its own text
 ## (var_to_str() puts it in quotes, the condition does not), anything else as var_to_str() writes it. UNTIL[4], when
@@ -863,6 +942,9 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
     mkdirSync(dirname(c.out), { recursive: true });
     rmSync(c.out, { force: true });
   }
+  // The import above keeps the real environment: it is the editor's work, not the game's.
+  const userData = options.isolateUserData ? mkdtempSync(join(tmpdir(), "godotwright-user-")) : undefined;
+  const env = userData ? userDataEnv(userData) : undefined;
   try {
     // A fixed frame rate makes every run the same: one physics step per frame, whatever the machine.
     // Captures need a picture, so that run draws (Compatibility renderer, a window of the given size) instead of --headless.
@@ -870,7 +952,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ? ["--path", root, "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", `${width}x${height}`, "--audio-driver", "Dummy"]
       : base;
     const args = [...run, ...(options.verbose ? ["--verbose"] : []), "--fixed-fps", String(fps), "-s", `res://${PLAY_DIR}/play.gd`];
-    const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs }) : await runGodot(bin, args, { cwd: root, timeoutMs });
+    const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, ...(env ? { env } : {}) });
     // Godot's own clean-up at exit comes after the exit mark: with --verbose it lists what was still alive.
     const exitAt = result.stderr.indexOf(`${MARK}_EXIT`);
     const runErr = exitAt < 0 ? result.stderr : result.stderr.slice(0, exitAt);
@@ -906,7 +988,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
         untilFrame = Number(line.slice(MARK.length + 7));
       } else if (line.startsWith(`${MARK}_STEP `)) {
         const [frame, verb, target] = JSON.parse(line.slice(MARK.length + 6)) as [number, string, string];
-        recorded.push(`${frame} ${verb} ${target}`);
+        recorded.push(`${frame} ${verb} ${timelineTarget(target)}`);
       } else if (line.startsWith(`${MARK}_SCENE `)) {
         const [frame, name] = JSON.parse(line.slice(MARK.length + 7)) as [number, string];
         scenes.push({ frame, scene: name });
@@ -949,6 +1031,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
     };
   } finally {
     rmSync(file, { force: true });
+    if (userData) rmSync(userData, { recursive: true, force: true });
   }
 }
 
@@ -963,10 +1046,11 @@ function traceOf(stderr: string, kept: Diagnostic[]): { errorFrames: ErrorFrame[
   const seen = new Set<string>();
   let lastFrame: number | undefined;
   const parts = stderr.split(new RegExp(`^${MARK}_F (\\d+)\\r?$`, "m"));
-  // parts: the text before the first mark, then a frame number and the text after its mark, in turns.
-  for (let i = 1; i + 1 < parts.length; i += 2) {
-    const frame = Number(parts[i]);
-    lastFrame = frame;
+  // parts: the text before the first mark, then a frame number and the text after its mark, in turns. The text before
+  // the first mark is the scene loading (its _ready), which counts as frame 0 but does not start a frame.
+  for (let i = -1; i + 1 < parts.length; i += 2) {
+    const frame = i < 0 ? 0 : Number(parts[i]);
+    if (i >= 0) lastFrame = frame;
     for (const d of parseGodotLog(parts[i + 1]!, "play")) {
       if (d.severity !== "error" || !wanted.has(id(d)) || seen.has(id(d))) continue;
       seen.add(id(d));
@@ -1032,7 +1116,7 @@ export function formatPlay(r: PlayReport, options: { summary?: boolean } = {}): 
   // A click is one step for the reader: its release on the next frame is not listed.
   const input = r.steps
     .filter((s) => s.down || !s.input.startsWith(CLICK))
-    .map((s) => (s.input.startsWith(CLICK) ? `${s.frame} click ${s.input.slice(CLICK.length)}` : `${s.frame} ${s.down ? "press" : "release"} ${s.input}`))
+    .map((s) => (s.input.startsWith(CLICK) ? `${s.frame} click ${timelineTarget(s.input.slice(CLICK.length))}` : `${s.frame} ${s.down ? "press" : "release"} ${timelineTarget(s.input)}`))
     .join(", ");
   const stopped = r.until?.frame !== undefined ? `; stopped at frame ${r.until.frame}: ${r.until.condition}` : r.until ? `; ${r.until.condition} never held in ${r.frames} frames` : "";
   const out = [`play ${r.scene}: ${r.frames} physics frames at ${r.fps}/s${input ? `; input: ${input}` : ""}${stopped}${r.finished ? "" : "; the run did NOT reach the last frame"}`];

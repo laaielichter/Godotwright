@@ -1,5 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { explore, loadRepros, replayRepros } from "../../src/explore/explore.js";
 import { formatExplore, formatReplay } from "../../src/explore/format.js";
@@ -81,7 +82,7 @@ describe.skipIf(!GODOT)("godotwright explore in Godot", () => {
     // Start, then two taps of dash: nothing else is needed.
     expect(error.repro.input).toMatch(/^\d+ click \/root\/Menu\/Start; \d+ tap dash; \d+ tap dash$/);
     expect(error.repro.stepsBefore).toBeGreaterThan(3);
-    expect(error.saved).toBe(".godotwright/explore/error-hero-gd-28.json");
+    expect(error.saved).toMatch(/^\.godotwright\/explore\/error-hero-gd-28-[0-9a-f]{8}\.json$/);
 
     const claim = report.findings.find((f) => f.kind === "claim")!;
     expect(claim.message).toContain("Hero.position.y < 1000 broke");
@@ -95,7 +96,7 @@ describe.skipIf(!GODOT)("godotwright explore in Godot", () => {
     expect(again.findings.map((f) => [f.key, f.frame, f.seeds])).toEqual(report.findings.map((f) => [f.key, f.frame, f.seeds]));
 
     // The kept repros fail until the game is fixed, and run clean after.
-    expect(loadRepros(root).repros.map((r) => r.name)).toEqual(["claim-hero-position-y-1000", "error-hero-gd-28"]);
+    expect(loadRepros(root).repros.map((r) => r.name)).toEqual([expect.stringMatching(/^claim-hero-position-y-1000-[0-9a-f]{8}$/), expect.stringMatching(/^error-hero-gd-28-[0-9a-f]{8}$/)]);
     const before = await replayRepros(root, { godot: GODOT, import: false });
     console.log(formatReplay(before));
     expect(before.map((r) => r.ok)).toEqual([false, false]);
@@ -143,5 +144,49 @@ describe.skipIf(!GODOT)("godotwright explore in Godot", () => {
     expect(hung.findings[0]).toMatchObject({ kind: "hang", key: "hang" });
     expect(hung.findings[0]!.repro).toMatchObject({ played: true, reproduced: true, minimal: false });
     expect(existsSync(join(hang, ".godotwright"))).toBe(false);
+  });
+
+  it("plays an action with a space and a button with ';' in its name, keeps and replays the repro, in a throwaway user://", { timeout: 600_000 }, async () => {
+    const root = tempFolder("godotwright-explore-");
+    writeFileSync(
+      join(root, "project.godot"),
+      'config_version=5\n\n[application]\n\nconfig/name="Explore spaced"\nrun/main_scene="res://main.tscn"\nconfig/features=PackedStringArray("4.7")\n\n[input]\n\n"move left"={\n"deadzone": 0.2,\n"events": []\n}\n',
+    );
+    writeFileSync(
+      join(root, "main.gd"),
+      'extends Control\n\nvar armed := false\n\n\nfunc _ready() -> void:\n\tprint("USERDIR ", OS.get_user_data_dir())\n\n\nfunc _on_pressed() -> void:\n\tarmed = true\n\n\nfunc _physics_process(_delta: float) -> void:\n\tif armed and Input.is_action_just_pressed("move left"):\n\t\tvar n: Node = null\n\t\tn.queue_free()\n',
+    );
+    writeFileSync(
+      join(root, "main.tscn"),
+      '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://main.gd" id="1"]\n\n[node name="Main" type="Control"]\nlayout_mode = 3\nanchors_preset = 15\nanchor_right = 1.0\nanchor_bottom = 1.0\nscript = ExtResource("1")\n\n[node name="Save;Quit" type="Button" parent="."]\nlayout_mode = 0\noffset_left = 40.0\noffset_top = 40.0\noffset_right = 240.0\noffset_bottom = 80.0\ntext = "Save"\n\n[connection signal="pressed" from="Save;Quit" to="." method="_on_pressed"]\n',
+    );
+    const report = await explore(root, { godot: GODOT, seeds: 3, frames: 300, save: true });
+    console.log(formatExplore(report));
+    expect(report.inputs).toEqual(["move left"]);
+    expect(report.coverage.buttons).toEqual(["/root/Main/Save;Quit"]);
+    const f = report.findings[0]!;
+    expect(f.message).toContain("queue_free");
+    expect(f.repro).toMatchObject({ reproduced: true, minimal: true, steps: 2 });
+    expect(f.repro.input).toMatch(/^\d+ click "\/root\/Main\/Save;Quit"; \d+ (tap|press|hold) "move left"/);
+    const replayed = await replayRepros(root, { godot: GODOT, import: false });
+    expect(replayed.map((r) => r.ok)).toEqual([false]);
+
+    // user:// is a new folder in the temp folder for every run, and it is gone afterwards.
+    const run = await playScene(root, { godot: GODOT, frames: 5, import: false, isolateUserData: true });
+    const dir = /USERDIR (.+)/.exec(run.output)?.[1]?.trim() ?? "";
+    expect(relative(tmpdir(), dir).startsWith("..")).toBe(false);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("a claim is not broken by the next scene's root lacking the member, and an error in _ready is on frame 0", { timeout: 300_000 }, async () => {
+    const root = project("extends Control\n\nvar lives := 3\n\n\nfunc _ready() -> void:\n\tvar n: Node = null\n\tn.get_name()\n\n\nfunc _physics_process(_delta: float) -> void:\n\tif Engine.get_physics_frames() > 20:\n\t\tget_tree().change_scene_to_file(\"res://other.tscn\")\n");
+    writeFileSync(join(root, "other.tscn"), '[gd_scene format=3]\n\n[node name="Other" type="Node2D"]\n');
+    const run = await playScene(root, { godot: GODOT, frames: 60, watch: ["lives"], every: 10, trace: true });
+    expect(run.samples.find((s) => s.frame === 10)?.values["lives"]).toBe("3");
+    expect(run.samples.at(-1)?.values["lives"]).toBe("<no member>");
+    expect(run.errorFrames?.[0]).toMatchObject({ frame: 0, file: "res://main.gd", line: 8 });
+    const report = await explore(root, { godot: GODOT, seeds: 1, frames: 60, always: ["lives >= 0"], import: false });
+    console.log(formatExplore(report));
+    expect(report.findings.map((f) => [f.kind, f.frame, f.repro.frames])).toEqual([["error", 0, 2]]);
   });
 });

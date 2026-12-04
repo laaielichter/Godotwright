@@ -1,18 +1,20 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { parseExpectation } from "../src/ci/scenario.js";
 import { EXPLORE_DIR, explore, failuresOf, gesturesOf, loadRepros, replayRepros, reproName, shrinkList } from "../src/explore/explore.js";
 import { formatExplore, formatReplay, formatRepros } from "../src/explore/format.js";
 import { ExploreError, formatPlan, inputReads, planExplore } from "../src/explore/plan.js";
 import { undoJournal } from "../src/journal/journal.js";
 import { createServer } from "../src/mcp/server.js";
-import { schemas } from "../src/mcp/structured.js";
+import { exploreListData, explorePlanData, schemas } from "../src/mcp/structured.js";
 import { readOnlyRefusal } from "../src/mcp/toolsets.js";
-import { PlayError, formatPlay, parseTimeline, playScript, type PlayOptions, type PlayReport } from "../src/play/play.js";
+import { PlayError, formatPlay, parseTimeline, playScene, playScript, timelineTarget, userDataEnv, type PlayOptions, type PlayReport } from "../src/play/play.js";
 import { stepPayload } from "../src/session/session.js";
+import { exploreCommand } from "../src/commands/explore.js";
 import { FIXTURES, makeProject, runCli } from "./helpers.js";
 
 const FIXTURE = join(FIXTURES, "explore");
@@ -222,8 +224,8 @@ describe("failuresOf", () => {
     ]);
     expect(f[0]!.message).toBe("Hero.hp >= 0 broke: Hero.hp was -1");
     expect(f[1]!.stack).toHaveLength(1);
-    expect(reproName(f[0]!)).toBe("claim-hero-hp-0");
-    expect(reproName(f[1]!)).toBe("error-a-gd-4");
+    expect(reproName(f[0]!)).toBe("claim-hero-hp-0-4733e3c1");
+    expect(reproName(f[1]!)).toMatch(/^error-a-gd-4-[0-9a-f]{8}$/);
   });
 
   it("tells a crash, a hang and a game that quit by itself apart", () => {
@@ -301,22 +303,22 @@ describe("explore, with a game in place of Godot", () => {
     expect(text).toContain("   seeds 1, 2, 3; first on frame 50 of seed 1 in res://level.tscn");
     expect(text).toContain("   smallest input that does it (3 steps, the monkey took 8): 10 click /root/Menu/Start; 20 tap dash; 50 tap dash");
     expect(text).toContain('   replay: godot_explore op replay, input "10 click /root/Menu/Start; 20 tap dash; 50 tap dash", frames 52, seed 1');
-    expect(text).toContain(`   kept as ${EXPLORE_DIR}/error-hero-gd-28.json`);
+    expect(text).toContain(`   kept as ${EXPLORE_DIR}/error-hero-gd-28-b5ce1206.json`);
 
     // The kept repro: read back, played again (still failing), and gone after an undo.
-    expect(f.saved).toBe(`${EXPLORE_DIR}/error-hero-gd-28.json`);
+    expect(f.saved).toBe(`${EXPLORE_DIR}/error-hero-gd-28-b5ce1206.json`);
     const { repros } = loadRepros(root);
-    expect(repros).toEqual([{ name: "error-hero-gd-28", scene: "res://menu.tscn", input: f.repro.input, frames: 52, seed: 1, always: [], allow: [], found: { kind: "error", message: f.message, file: "res://hero.gd", line: 28, frame: 50 } }]);
-    expect(formatRepros(repros)).toContain("error-hero-gd-28: error res://hero.gd:28:");
+    expect(repros).toEqual([{ name: "error-hero-gd-28-b5ce1206", scene: "res://menu.tscn", input: f.repro.input, frames: 52, seed: 1, always: [], allow: [], found: { kind: "error", message: f.message, file: "res://hero.gd", line: 28, frame: 50 } }]);
+    expect(formatRepros(repros)).toContain("error-hero-gd-28-b5ce1206: error res://hero.gd:28:");
     const still = await replayRepros(root, { play: fakeGame([]) });
-    expect(still.map((x) => [x.name, x.ok, x.failures[0]?.frame])).toEqual([["error-hero-gd-28", false, 50]]);
-    expect(formatReplay(still)).toMatch(/^explore replay: 0 of 1 clean, 1 STILL FAIL\nFAILS error-hero-gd-28: /);
+    expect(still.map((x) => [x.name, x.ok, x.failures[0]?.frame])).toEqual([["error-hero-gd-28-b5ce1206", false, 50]]);
+    expect(formatReplay(still)).toMatch(/^explore replay: 0 of 1 clean, 1 STILL FAIL\nFAILS error-hero-gd-28-b5ce1206: /);
     const fixed = await replayRepros(root, { name: "hero", play: async () => report() });
-    expect(formatReplay(fixed)).toContain("clean error-hero-gd-28:");
+    expect(formatReplay(fixed)).toContain("clean error-hero-gd-28-b5ce1206:");
     expect(formatReplay(fixed)).toContain("  was: error res://hero.gd:28: Cannot call method");
     await expect(replayRepros(root, { name: "nope", play: fakeGame([]) })).rejects.toThrow(/no repro matching "nope"/);
     undoJournal(root);
-    expect(existsSync(join(root, EXPLORE_DIR, "error-hero-gd-28.json"))).toBe(false);
+    expect(existsSync(join(root, EXPLORE_DIR, "error-hero-gd-28-b5ce1206.json"))).toBe(false);
   });
 
   it("plays one timeline again without a kept file, and names a bad kept file", async () => {
@@ -422,5 +424,274 @@ describe("godotwright explore (CLI) and godot_explore (MCP)", () => {
     }
     expect(readOnlyRefusal("godot_explore", { save: true })).toContain("with save: true");
     expect(readOnlyRefusal("godot_explore", { op: "replay" })).toBeUndefined();
+  });
+});
+
+describe("review fixes: timelines, attempts, names, kept files, user data, CLI and MCP", () => {
+  const SPACED = `config_version=5\n\n[application]\n\nrun/main_scene="res://main.tscn"\n\n[input]\n\n"move left"={\n"deadzone": 0.2,\n"events": []\n}\n`;
+  const MAIN = '[gd_scene format=3]\n\n[node name="Main" type="Control"]\n\n[node name="Save;Quit" type="Button" parent="."]\n';
+
+  it("quotes a target with a space or ';' and reads it back; unquoted timelines read as before", () => {
+    expect(timelineTarget("jump")).toBe("jump");
+    expect(timelineTarget("/root/HUD/Start Game")).toBe('"/root/HUD/Start Game"');
+    expect(timelineTarget("Save;Quit")).toBe('"Save;Quit"');
+    expect(timelineTarget('a"b')).toBe('"a\\"b"');
+    expect(parseTimeline('5 press "move left"; 6 release "move left"; 12 click "/root/Menu/Save;Quit"; 20 hold "move left" 3')).toEqual([
+      { frame: 5, down: true, input: "move left" },
+      { frame: 6, down: false, input: "move left" },
+      { frame: 12, down: true, input: "Click:/root/Menu/Save;Quit" },
+      { frame: 13, down: false, input: "Click:/root/Menu/Save;Quit" },
+      { frame: 20, down: true, input: "move left" },
+      { frame: 23, down: false, input: "move left" },
+    ]);
+    expect(parseTimeline("5 click HUD/Start Game; 9: tap jump\n10 :press Key:Space")).toEqual(parseTimeline('5 click "HUD/Start Game"; 9 tap jump; 10 press Key:Space'));
+    expect(() => parseTimeline('5 press "move left')).toThrow(/not closed/);
+    expect(() => parseTimeline('5 press "a" "b"')).toThrow(/not a timeline step/);
+    expect(() => parseTimeline('5 tap "a" 3')).toThrow(/only hold/);
+    // Each recorded gesture, short or long, reads back to itself.
+    const g = gesturesOf('5 press "move left"; 9 release "move left"; 12 click "/root/Menu/Save;Quit"; 20 press "move left"; 21 release "move left"');
+    expect(g.map((x) => x.short)).toEqual(['5 hold "move left" 4', '12 click "/root/Menu/Save;Quit"', '20 tap "move left"']);
+    expect(g.map((x) => x.target)).toEqual(["move left", "/root/Menu/Save;Quit", "move left"]);
+    expect(gesturesOf(g.map((x) => x.short).join("; ")).map((x) => x.text)).toEqual(g.map((x) => x.text));
+  });
+
+  it("reads a long line of spaces in linear time (a kept repro comes from the project)", () => {
+    const started = Date.now();
+    expect(() => parseTimeline(`1${" ".repeat(200_000)}x`)).toThrow(PlayError);
+    expect(() => parseTimeline(`1${" ".repeat(200_000)}:${" ".repeat(200_000)}x`)).toThrow(PlayError);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("records, shrinks, keeps and replays an action with a space and a button with ';' in its path", async () => {
+    const root = makeProject({ "project.godot": SPACED, "main.tscn": MAIN });
+    expect(planExplore(root).inputs.map((i) => i.input)).toEqual(["move left"]);
+    const game = async (_r: string, o: PlayOptions = {}): Promise<PlayReport> => {
+      const timeline = o.monkey ? '3 press "move left"; 4 release "move left"; 6 click "/root/Main/Save;Quit"; 9 press "move left"; 30 release "move left"' : (o.input ?? "");
+      const steps = parseTimeline(timeline);
+      const clicked = steps.find((s) => s.down && s.input === "Click:/root/Main/Save;Quit");
+      const press = steps.find((s) => s.down && s.input === "move left" && clicked && s.frame > clicked.frame);
+      const failed = press ? { diagnostics: [{ severity: "error" as const, file: "res://main.gd", line: 3, message: "boom", source: "script" }], errorFrames: [{ frame: press.frame, file: "res://main.gd", line: 3, message: "boom" }] } : {};
+      return report({ frames: o.frames ?? 0, ...failed, ...(o.monkey ? { recorded: timeline } : {}) });
+    };
+    const r = await explore(root, { seeds: 1, frames: 60, save: true, play: game });
+    expect(r.coverage.presses).toEqual({ "move left": 2 });
+    expect(r.coverage.buttons).toEqual(["/root/Main/Save;Quit"]);
+    expect(r.findings[0]!.repro).toMatchObject({ input: '6 click "/root/Main/Save;Quit"; 9 tap "move left"', minimal: true, reproduced: true });
+    expect(formatExplore(r)).toContain('input "6 click \\"/root/Main/Save;Quit\\"; 9 tap \\"move left\\"", frames 11');
+    const { repros } = loadRepros(root);
+    expect(repros[0]!.input).toBe(r.findings[0]!.repro.input);
+    const again = await replayRepros(root, { play: game });
+    expect(again.map((x) => [x.ok, x.failures[0]?.frame])).toEqual([[false, 9]]);
+  });
+
+  it("keeps a failure from an attempt that ended by quitting, when the seed played again runs clean", async () => {
+    const root = copyFixture();
+    const log: PlayOptions[] = [];
+    const r = await explore(root, {
+      seeds: 1,
+      frames: 400,
+      shrink: false,
+      play: async (_r, o = {}) => {
+        log.push(o);
+        if (o.monkey?.avoid?.includes("dash")) return report({ frames: 400, recorded: "5 press left; 6 release left" });
+        return report({
+          frames: 400,
+          finished: false,
+          quitFrame: 300,
+          lastFrame: 300,
+          recorded: "5 click /root/Menu/Start; 299 press dash",
+          diagnostics: [{ severity: "error", file: "res://hero.gd", line: 3, message: "boom", source: "script" }],
+          errorFrames: [{ frame: 10, file: "res://hero.gd", line: 3, message: "boom" }],
+        });
+      },
+    });
+    expect(log).toHaveLength(2);
+    expect(r.avoided).toEqual(["dash"]);
+    expect(r.findings.map((f) => [f.message, f.frame, f.seeds])).toEqual([["boom", 10, [1]]]);
+    expect(r.findings[0]!.repro.input).toBe("5 click /root/Menu/Start");
+    expect(r.runs[0]!.failures).toEqual(["error|res://hero.gd:3|boom"]);
+  });
+
+  it("does not blame an input when the game quits on the same frame without it", async () => {
+    const root = copyFixture();
+    const log: PlayOptions[] = [];
+    const r = await explore(root, {
+      seeds: 3,
+      frames: 200,
+      play: async (_r, o = {}) => {
+        log.push(o);
+        return report({ frames: 200, finished: false, quitFrame: 60, lastFrame: 60, recorded: `59 press ${o.monkey?.actions[0] ?? "left"}` });
+      },
+    });
+    expect(r.avoided).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.godotRuns).toBe(6);
+    // The second try of each seed leaves the first input out; the next seed has it back.
+    expect(log.map((o) => o.monkey?.actions[0])).toEqual(["left", "right", "left", "right", "left", "right"]);
+  });
+
+  it("counts an error with other numbers in it as the same failure, and keeps other lines apart", () => {
+    const at = (line: number, index: number): PlayReport =>
+      report({ diagnostics: [{ severity: "error", file: "res://main.gd", line, message: `Out of bounds get index '${index}' (on base: 'Array[int]')`, source: "script" }] });
+    const [a] = failuresOf(at(3, 5));
+    const [b] = failuresOf(at(3, -7));
+    const [c] = failuresOf(at(4, 5));
+    expect(a!.key).toBe("error|res://main.gd:3|Out of bounds get index '#' (on base: 'Array[int]')");
+    expect(b!.key).toBe(a!.key);
+    expect(c!.key).not.toBe(a!.key);
+    expect(reproName(b!)).toBe(reproName(a!));
+    // A node of that path in another scene that lacks the member says nothing about the claim.
+    const lost = report({ samples: [{ frame: 10, values: { lives: "3" } }, { frame: 20, values: { lives: "<no member>" } }] });
+    expect(failuresOf(lost, [parseExpectation("lives >= 0")])).toEqual([]);
+    expect(playScript("res://main.tscn", [], ["lives"], 10, 1, { trace: true })).toContain('"<no member>" if not _has_member(node, w[1]) else');
+    expect(playScript("res://main.tscn", [], ["lives"], 10, 1)).not.toContain("_has_member");
+  });
+
+  it("gives different failures different repro names, so a save never takes another one's file", async () => {
+    const claim = (text: string) => failuresOf(report({ samples: [{ frame: 1, values: { x: "50" } }] }), [parseExpectation(text)])[0]!;
+    const names = [reproName(claim("x > 100")), reproName(claim("x < 10")), reproName(claim("x < -10"))];
+    expect(new Set(names).size).toBe(3);
+    for (const n of names) expect(n).toMatch(/^claim-x-\d+-[0-9a-f]{8}$/);
+    const root = copyFixture();
+    const two = async (_r: string, o: PlayOptions = {}): Promise<PlayReport> =>
+      report({
+        frames: o.frames ?? 0,
+        diagnostics: ["Cannot call method 'a' on a null value.", "Cannot call method 'b' on a null value."].map((message) => ({ severity: "error" as const, file: "res://hero.gd", line: 28, message, source: "script" })),
+        ...(o.monkey ? { recorded: "3 press left; 4 release left" } : {}),
+      });
+    const r = await explore(root, { seeds: 1, frames: 60, shrink: false, save: true, play: two });
+    const saved = r.findings.map((f) => f.saved!);
+    expect(saved).toHaveLength(2);
+    expect(saved[0]).not.toBe(saved[1]);
+    expect(loadRepros(root).repros.map((x) => x.found.message).sort()).toEqual(["Cannot call method 'a' on a null value.", "Cannot call method 'b' on a null value."]);
+    // The same failures found again keep their own files.
+    const again = await explore(root, { seeds: 1, frames: 60, shrink: false, save: true, play: two });
+    expect(again.findings.map((f) => f.saved)).toEqual(saved);
+    expect(loadRepros(root).repros).toHaveLength(2);
+  });
+
+  it.skipIf(process.platform === "win32")("lists only regular kept files of a sane size, and nothing outside the project", () => {
+    const root = copyFixture();
+    const dir = makeDir(root);
+    writeFileSync(join(dir, "good.json"), JSON.stringify({ scene: "res://menu.tscn", input: "5 tap jump", frames: 30 }));
+    writeFileSync(join(dir, "big.json"), JSON.stringify({ scene: "res://menu.tscn", input: "", frames: 30, pad: "x".repeat(1_100_000) }));
+    writeFileSync(join(root, "elsewhere.json"), JSON.stringify({ scene: "res://menu.tscn", frames: 30 }));
+    symlinkSync(join(root, "elsewhere.json"), join(dir, "link.json"));
+    symlinkSync("/dev/zero", join(dir, "zero.json"));
+    mkdirSync(join(dir, "folder.json"));
+    const { repros, skipped } = loadRepros(root);
+    expect(repros.map((r) => r.name)).toEqual(["good"]);
+    expect(skipped).toEqual(["big.json: larger than 1000000 bytes", "folder.json: not a regular file", "link.json: not a regular file", "zero.json: not a regular file"]);
+    expect(formatRepros(repros, skipped)).toContain("skipped zero.json: not a regular file");
+    writeFileSync(join(dir, "long.json"), JSON.stringify({ scene: "res://menu.tscn", input: "5 tap jump; ".repeat(7000), frames: 30 }));
+    expect(() => loadRepros(root)).toThrow(/long\.json: "input" is longer than 64000 characters/);
+
+    const other = copyFixture();
+    const outside = makeProject({ "x.json": "{}" });
+    mkdirSync(join(other, ".godotwright"), { recursive: true });
+    symlinkSync(outside, join(other, ...EXPLORE_DIR.split("/")));
+    expect(() => loadRepros(other)).toThrow(/leads out of the project/);
+  });
+
+  it("runs every exploring and replaying Godot with a throwaway user:// of its own", async () => {
+    expect(userDataEnv("D:\\t\\u", "win32")).toEqual({ APPDATA: "D:\\t\\u" });
+    expect(userDataEnv("/t/u", "darwin")).toEqual({ HOME: "/t/u" });
+    expect(userDataEnv("/t/u", "linux")).toEqual({ XDG_DATA_HOME: "/t/u" });
+    const log: PlayOptions[] = [];
+    await explore(copyFixture(), { seeds: 2, frames: 200, play: fakeGame(log) });
+    expect(log.length).toBeGreaterThan(2);
+    expect(log.every((o) => o.isolateUserData === true)).toBe(true);
+    const replays: PlayOptions[] = [];
+    await replayRepros(copyFixture(), { input: "3 tap jump", play: fakeGame(replays) });
+    expect(replays[0]!.isolateUserData).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("passes the throwaway data folder to the game's Godot only, records quoted steps, and puts load errors on frame 0", async () => {
+    const root = makeProject({ "project.godot": SPACED, "main.tscn": MAIN });
+    const bin = join(root, "fake-godot.sh");
+    writeFileSync(
+      bin,
+      `#!/bin/sh
+case "$*" in *--import*) echo "\${XDG_DATA_HOME:-unset}" > "${root}/import.env"; exit 0;; esac
+echo "\${XDG_DATA_HOME:-unset}" > "${root}/run.env"
+[ -d "\${XDG_DATA_HOME:-/nonexistent}" ] && echo there >> "${root}/run.env"
+echo 'ERROR: broken at load' >&2
+echo '   at: _ready (res://main.gd:5)' >&2
+echo 'GODOTWRIGHT_PLAY_F 0' >&2
+echo 'GODOTWRIGHT_PLAY_F 1' >&2
+echo 'ERROR: broken at load' >&2
+echo '   at: _ready (res://main.gd:5)' >&2
+echo 'GODOTWRIGHT_PLAY_F 2' >&2
+echo 'GODOTWRIGHT_PLAY_STEP [0,"press","move left"]'
+echo 'GODOTWRIGHT_PLAY_STEP [1,"release","move left"]'
+echo 'GODOTWRIGHT_PLAY_STEP [1,"click","/root/Main/Save;Quit"]'
+echo GODOTWRIGHT_PLAY_DONE
+exit 0
+`,
+    );
+    chmodSync(bin, 0o755);
+    const r = await playScene(root, { godot: bin, frames: 3, monkey: { seed: 1, actions: ["move left"] }, trace: true, isolateUserData: true });
+    const [data, there] = readFileSync(join(root, "run.env"), "utf8").trim().split("\n");
+    expect(there).toBe("there");
+    expect(relative(tmpdir(), data!).startsWith("..")).toBe(false);
+    expect(data).not.toBe(process.env["XDG_DATA_HOME"]);
+    expect(existsSync(data!)).toBe(false);
+    expect(readFileSync(join(root, "import.env"), "utf8").trim()).toBe(process.env["XDG_DATA_HOME"] ?? "unset");
+    expect(r.recorded).toBe('0 press "move left"; 1 release "move left"; 1 click "/root/Main/Save;Quit"');
+    expect(gesturesOf(r.recorded!).map((g) => g.target)).toEqual(["move left", "/root/Main/Save;Quit"]);
+    expect(r.errorFrames).toEqual([{ frame: 0, file: "res://main.gd", line: 5, message: "broken at load" }]);
+    expect(r.lastFrame).toBe(2);
+    // Without the option the game sees the environment as it is.
+    await playScene(root, { godot: bin, frames: 3, import: false });
+    expect(readFileSync(join(root, "run.env"), "utf8").split("\n")[0]).toBe(process.env["XDG_DATA_HOME"] ?? "unset");
+  });
+
+  it("refuses 0 where 0 means nothing at all, and reads `explore --replay <folder>` as the project", async () => {
+    for (const option of ["--seeds", "--frames", "--max-runs", "--timeout"]) {
+      let output = "";
+      const command = exploreCommand().exitOverride().configureOutput({ writeOut: (t) => (output += t), writeErr: (t) => (output += t) });
+      await expect(command.parseAsync([FIXTURE, option, "0", "--godot", "/no/such/godot"], { from: "user" }), option).rejects.toThrow(/1 or more/);
+      expect(output).toContain(`option '${option} <`);
+    }
+    await expect(explore(FIXTURE, { seeds: 81, play: async () => report() })).resolves.toMatchObject({ godotRuns: 81 });
+    const errors: string[] = [];
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => (errors.push(String(chunk)), true));
+    try {
+      const replay = await runCli(["explore", "--replay", FIXTURE, "--godot", "/no/such/godot"]);
+      expect(replay.exitCode).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errors.join("")).toContain("no repros in .godotwright/explore");
+  });
+
+  it("over MCP: input or name alone means replay, with another op they are refused, and the lists are capped", async () => {
+    const server = createServer({ root: FIXTURE, godot: "/no/such/godot" });
+    const client = new Client({ name: "test", version: "1.0.0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    type Result = { content: { text: string }[]; isError?: boolean };
+    try {
+      const call = async (args: Record<string, unknown>) => (await client.callTool({ name: "godot_explore", arguments: args })) as Result;
+      expect((await call({ input: "5 clack" })).content[0]!.text).toContain("not a timeline step");
+      expect((await call({ name: "nope" })).content[0]!.text).toContain('no repro matching "nope"');
+      for (const op of ["run", "plan", "list"]) {
+        const refused = await call({ op, input: "5 tap jump" });
+        expect(refused.isError).toBe(true);
+        expect(refused.content[0]!.text).toContain(`input and name are for op replay, not op ${op}`);
+      }
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+    const plan = planExplore(FIXTURE);
+    const many = { ...plan, unmapped: Array.from({ length: 300 }, (_, i) => ({ action: `a${i}`, file: "res://x.gd", line: i + 1 })) };
+    const data = explorePlanData(many, 15);
+    expect(data).toMatchObject({ ok: false, errors: 300, truncated: 285 });
+    expect(data.problems).toHaveLength(15);
+    const repros = Array.from({ length: 30 }, (_, i) => ({ name: `r${i}`, scene: "res://menu.tscn", input: "5 tap jump; ".repeat(100), frames: 10, seed: 1, always: [], allow: [], found: { kind: "error" as const, message: "" } }));
+    expect(exploreListData(repros, 15)).toMatchObject({ truncated: 15 });
+    const wide = exploreListData(repros.map((r) => ({ ...r, input: "5 tap jump; ".repeat(4000) })), 15);
+    expect(wide.repros!.length).toBeLessThan(15);
+    expect(wide.truncated).toBe(30 - wide.repros!.length);
   });
 });

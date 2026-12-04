@@ -1,3 +1,4 @@
+import { existsSync, statSync } from "node:fs";
 import { Command, InvalidArgumentError } from "commander";
 import { GodotNotFoundError } from "../check/godot.js";
 import { ScenarioError } from "../ci/scenario.js";
@@ -39,6 +40,13 @@ function whole(value: string): number {
   return n;
 }
 
+/** For counts where 0 means nothing at all: refused, instead of quietly becoming the default. */
+function positive(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("expected a whole number, 1 or more");
+  return n;
+}
+
 export function exploreCommand(): Command {
   return new Command("explore")
     .description(
@@ -47,26 +55,33 @@ export function exploreCommand(): Command {
     .argument("[path]", "project directory (or any path inside it)", ".")
     .option("--godot <path>", "Godot binary (default: $GODOT, then PATH, then the usual install folders)")
     .option("--scene <res-path>", "the scene to start in (default: the main scene)")
-    .option("--seeds <n>", "how many runs, each with its own seed (default 4)", whole)
+    .option("--seeds <n>", "how many runs, each with its own seed (default 4, at most 200)", positive)
     .option("--seed <n>", "the first seed (default 1); the same seeds give the same runs", whole)
-    .option("--frames <n>", "physics frames per run (default 600)", whole)
+    .option("--frames <n>", "physics frames per run (default 600; exploring: 10 or more)", positive)
     .option("--action <name>", "press exactly these actions or events (Key:Space) instead of what the scripts read (repeatable)", collect, [])
     .option("--exclude <name>", "never press this action (repeatable)", collect, [])
     .option("--always <claim>", 'a claim that must hold on every frame, e.g. "Player.health >= 0" (repeatable)', collect, [])
     .option("--allow <text>", "an error whose message holds this text is known and does not count (repeatable)", collect, [])
     .option("--no-clicks", "do not click buttons")
     .option("--no-shrink", "report the monkey's own steps instead of the smallest input")
-    .option("--max-runs <n>", "the most Godot runs in all (default 80)", whole)
+    .option("--max-runs <n>", "the most Godot runs in all (default 80, or twice the seeds when that is more)", positive)
     .option("--max-findings <n>", "how many different failures to shrink (default 3)", whole)
     .option("--save", "keep each failure's repro in .godotwright/explore/")
     .option("--plan", "only show what would be pressed and checked, from the files (no Godot)")
     .option("--list", "list the kept repros (no Godot)")
     .option("--replay [name]", "play the kept repros again (all, or those matching the name), or the timeline of --input; exit 1 while one still fails")
     .option("--input <timeline>", 'with --replay: play this timeline instead of a kept repro, "13 click /root/Menu/Start; 67 tap dash"')
-    .option("--timeout <seconds>", "timeout of one run (default 120)", whole)
+    .option("--timeout <seconds>", "timeout of one run (default 120)", positive)
     .option("--no-import", "skip the import step (faster when .godot/ is up to date)")
     .option("--json", "print the result as JSON")
-    .action(async (path: string, options: Options, command: Command) => {
+    .action(async (pathArg: string, options: Options, command: Command) => {
+      let path = pathArg;
+      // `explore --replay ./mygame`: --replay takes an optional name, so it took the project folder. A repro name is
+      // letters, digits and dashes; a folder that exists is the project, and every kept repro is played.
+      if (typeof options.replay === "string" && command.args.length === 0 && existsSync(options.replay) && statSync(options.replay).isDirectory()) {
+        path = options.replay;
+        options.replay = true;
+      }
       const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
       const shared = {
         ...(options.scene ? { scene: options.scene } : {}),
@@ -74,8 +89,8 @@ export function exploreCommand(): Command {
       };
       try {
         if (options.list) {
-          const { repros } = loadRepros(path);
-          writeOut(command, options.json ? json(repros) : formatRepros(repros));
+          const { repros, skipped } = loadRepros(path);
+          writeOut(command, options.json ? json(repros) : formatRepros(repros, skipped));
           return;
         }
         const planOptions = {
@@ -90,14 +105,14 @@ export function exploreCommand(): Command {
           if (plan.problems.length || plan.unmapped.length) process.exitCode = 1;
           return;
         }
-        const run = { godot: options.godot, import: options.import, ...(options.timeout ? { timeoutMs: options.timeout * 1000 } : {}), ...(options.allow.length ? { allow: options.allow } : {}) };
+        const run = { godot: options.godot, import: options.import, ...(options.timeout !== undefined ? { timeoutMs: options.timeout * 1000 } : {}), ...(options.allow.length ? { allow: options.allow } : {}) };
         if (options.replay !== undefined || options.input !== undefined) {
           const results = await replayRepros(path, {
             ...run,
             ...shared,
             ...(typeof options.replay === "string" ? { name: options.replay } : {}),
             ...(options.input !== undefined ? { input: options.input } : {}),
-            ...(options.frames ? { frames: options.frames } : {}),
+            ...(options.frames !== undefined ? { frames: options.frames } : {}),
             ...(options.seed !== undefined ? { seed: options.seed } : {}),
           });
           writeOut(command, options.json ? json(results) : formatReplay(results));
@@ -107,11 +122,11 @@ export function exploreCommand(): Command {
         const report = await explore(path, {
           ...run,
           ...planOptions,
-          ...(options.seeds ? { seeds: options.seeds } : {}),
+          ...(options.seeds !== undefined ? { seeds: options.seeds } : {}),
           ...(options.seed !== undefined ? { seed: options.seed } : {}),
-          ...(options.frames ? { frames: options.frames } : {}),
+          ...(options.frames !== undefined ? { frames: options.frames } : {}),
           shrink: options.shrink,
-          ...(options.maxRuns ? { maxRuns: options.maxRuns } : {}),
+          ...(options.maxRuns !== undefined ? { maxRuns: options.maxRuns } : {}),
           ...(options.maxFindings !== undefined ? { maxFindings: options.maxFindings } : {}),
           ...(options.save ? { save: true } : {}),
         });

@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { compare, type Expectation } from "../ci/scenario.js";
 import type { StackFrame } from "../check/log.js";
 import { JournalWriter } from "../journal/journal.js";
-import { parseTimeline, playScene, type PlayReport } from "../play/play.js";
+import { parseTimeline, playScene, timelineTarget, type PlayReport } from "../play/play.js";
 import { projectRootOf } from "../scan/scan.js";
 import { ExploreError, planExplore, type ExplorePlan, type PlanOptions } from "./plan.js";
 
@@ -112,7 +113,7 @@ export interface ExploreOptions extends PlanOptions {
   shrink?: boolean;
   /** How many different failures to shrink and report in full (default 3). */
   maxFindings?: number;
-  /** The most Godot runs in all, the exploring ones included (default 80). */
+  /** The most Godot runs in all, the exploring ones included (default 80, or twice the seeds when that is more). */
   maxRuns?: number;
   /** Keep each failure's repro in .godotwright/explore/<name>.json. */
   save?: boolean;
@@ -125,9 +126,12 @@ export interface ExploreOptions extends PlanOptions {
 
 const DEFAULT_FRAMES = 600;
 
-/** The same error text whatever object ids and addresses it names. */
+/**
+ * The same error text whatever object ids, addresses and values it names: "index '5'" and "index '7'" on one line are
+ * one bug. The key holds the file and line too, so errors of other places stay apart.
+ */
 function normalize(message: string): string {
-  return message.replace(/#\d+|0x[0-9a-f]+|\b\d{6,}\b/gi, "#").replace(/\s+/g, " ").trim();
+  return message.replace(/#\d+|0x[0-9a-f]+|-?\b\d+(?:\.\d+)?\b/gi, "#").replace(/\s+/g, " ").trim();
 }
 
 /** What went wrong in one traced run: errors by first frame, claims that broke, a crash or a hang. In frame order. */
@@ -145,8 +149,9 @@ export function failuresOf(report: PlayReport, claims: Expectation[] = [], allow
   for (const claim of claims) {
     for (const sample of report.samples) {
       const actual = sample.values[claim.watch];
-      // A node that is not there (another scene, not made yet) says nothing about the claim.
-      if (actual === undefined || actual === "<no node>") continue;
+      // A node that is not there (another scene, not made yet), or a node of that path in another scene that lacks the
+      // member, says nothing about the claim.
+      if (actual === undefined || actual === "<no node>" || actual === "<no member>") continue;
       if (compare(actual, claim.op, claim.value, claim.literal)) continue;
       out.push({ kind: "claim", key: `claim|${claim.text}`, message: `${claim.text} broke: ${claim.watch} was ${actual}`, frame: sample.frame });
       break;
@@ -169,11 +174,12 @@ export function gesturesOf(timeline: string): Gesture[] {
   for (const s of steps) {
     const click = s.input.startsWith("Click:");
     const target = click ? s.input.slice(6) : s.input;
+    const written = timelineTarget(target);
     if (s.down) {
       // A second press of what is already down changes nothing for the game.
       if (open.has(s.input)) continue;
       open.set(s.input, { frame: s.frame, index: out.length });
-      out.push(click ? { frame: s.frame, text: `${s.frame} click ${target}`, short: `${s.frame} click ${target}`, target, click } : { frame: s.frame, text: `${s.frame} press ${target}`, short: `${s.frame} press ${target}`, target, click });
+      out.push(click ? { frame: s.frame, text: `${s.frame} click ${written}`, short: `${s.frame} click ${written}`, target, click } : { frame: s.frame, text: `${s.frame} press ${written}`, short: `${s.frame} press ${written}`, target, click });
       continue;
     }
     const down = open.get(s.input);
@@ -183,8 +189,8 @@ export function gesturesOf(timeline: string): Gesture[] {
     const held = s.frame - down.frame;
     out[down.index] = {
       frame: down.frame,
-      text: `${down.frame} press ${target}; ${s.frame} release ${target}`,
-      short: held <= 1 ? `${down.frame} tap ${target}` : `${down.frame} hold ${target} ${held}`,
+      text: `${down.frame} press ${written}; ${s.frame} release ${written}`,
+      short: held <= 1 ? `${down.frame} tap ${written}` : `${down.frame} hold ${written} ${held}`,
       target,
       click,
     };
@@ -193,7 +199,10 @@ export function gesturesOf(timeline: string): Gesture[] {
 }
 
 /** The same press, released on the next frame. */
-const tapOf = (g: Gesture): Gesture => ({ ...g, text: `${g.frame} press ${g.target}; ${g.frame + 1} release ${g.target}`, short: `${g.frame} tap ${g.target}` });
+const tapOf = (g: Gesture): Gesture => {
+  const written = timelineTarget(g.target);
+  return { ...g, text: `${g.frame} press ${written}; ${g.frame + 1} release ${written}`, short: `${g.frame} tap ${written}` };
+};
 
 const timelineOf = (gestures: Gesture[]): string => gestures.map((g) => g.text).join("; ");
 const shortOf = (gestures: Gesture[]): string => gestures.map((g) => g.short).join("; ");
@@ -238,12 +247,17 @@ export async function shrinkList<T>(items: T[], fails: (subset: T[]) => Promise<
   return { items: current, minimal: true };
 }
 
-/** A name for a failure's repro file: letters, digits and dashes only. */
+/**
+ * A name for a failure's repro file: letters, digits and dashes only. It ends in a hash of the failure's key, so two
+ * different failures (two errors on one line, "x > -10" and "x < 10") never share a file, and the same failure keeps
+ * its file from one run to the next.
+ */
 export function reproName(f: Failure): string {
   const slug = (s: string): string => s.toLowerCase().replace(/^res:\/\//, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
-  if (f.kind === "error") return f.file ? `error-${slug(f.file)}${f.line ? `-${f.line}` : ""}` : `error-${slug(f.message) || "engine"}`;
-  if (f.kind === "claim") return `claim-${slug(f.key.slice(6)) || "claim"}`;
-  return f.kind;
+  if (f.kind !== "error" && f.kind !== "claim") return f.kind;
+  const tag = createHash("sha256").update(f.key).digest("hex").slice(0, 8);
+  if (f.kind === "error") return `${f.file ? `error-${slug(f.file)}${f.line ? `-${f.line}` : ""}` : `error-${slug(f.message) || "engine"}`}-${tag}`;
+  return `claim-${slug(f.key.slice(6)) || "claim"}-${tag}`;
 }
 
 /** A repro kept in the project: the run that failed, and what it failed with. */
@@ -280,6 +294,7 @@ function parseRepro(json: unknown, name: string): SavedRepro {
   const found = (typeof o["found"] === "object" && o["found"] !== null ? o["found"] : {}) as Record<string, unknown>;
   const kind = found["kind"];
   const input = o["input"] === undefined ? "" : text("input");
+  if (input.length > MAX_REPRO_INPUT) throw new ExploreError(`"input" is longer than ${MAX_REPRO_INPUT} characters`);
   parseTimeline(input);
   return {
     name,
@@ -299,22 +314,43 @@ function parseRepro(json: unknown, name: string): SavedRepro {
   };
 }
 
-/** The repros kept in .godotwright/explore, sorted by name. */
-export function loadRepros(path: string): { root: string; repros: SavedRepro[] } {
+/** Limits on what a project's .godotwright/explore can make the reader do: it may come with a cloned repository. */
+const MAX_REPRO_BYTES = 1_000_000;
+const MAX_REPRO_INPUT = 64_000;
+const MAX_REPROS = 500;
+
+/**
+ * The repros kept in .godotwright/explore, sorted by name. Only regular files are read (no links, devices or pipes),
+ * each up to 1 MB, at most 500; what is passed over is named in `skipped`.
+ */
+export function loadRepros(path: string): { root: string; repros: SavedRepro[]; skipped: string[] } {
   const root = projectRootOf(path);
   const dir = join(root, ...EXPLORE_DIR.split("/"));
-  if (!existsSync(dir)) return { root, repros: [] };
-  const repros = readdirSync(dir)
-    .filter((f) => f.endsWith(".json"))
-    .sort()
-    .map((f) => {
-      try {
-        return parseRepro(JSON.parse(readFileSync(join(dir, f), "utf8")), f.replace(/\.json$/, ""));
-      } catch (error) {
-        throw new ExploreError(`${EXPLORE_DIR}/${f}: ${(error as Error).message}`);
-      }
-    });
-  return { root, repros };
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) return { root, repros: [], skipped: [] };
+  const inside = relative(realpathSync(root), realpathSync(dir));
+  if (isAbsolute(inside) || inside === ".." || inside.startsWith(`..${sep}`)) throw new ExploreError(`${EXPLORE_DIR} leads out of the project`);
+  const skipped: string[] = [];
+  const names = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+  if (names.length > MAX_REPROS) skipped.push(`${names.length - MAX_REPROS} files after the first ${MAX_REPROS} (by name)`);
+  const repros: SavedRepro[] = [];
+  for (const f of names.slice(0, MAX_REPROS)) {
+    const file = join(dir, f);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile()) {
+      skipped.push(`${f}: not a regular file`);
+      continue;
+    }
+    if (stat.size > MAX_REPRO_BYTES) {
+      skipped.push(`${f}: larger than ${MAX_REPRO_BYTES} bytes`);
+      continue;
+    }
+    try {
+      repros.push(parseRepro(JSON.parse(readFileSync(file, "utf8")), f.replace(/\.json$/, "")));
+    } catch (error) {
+      throw new ExploreError(`${EXPLORE_DIR}/${f}: ${(error as Error).message}`);
+    }
+  }
+  return { root, repros, skipped };
 }
 
 function claimsOf(texts: string[], path: string, scene: string): Expectation[] {
@@ -332,6 +368,7 @@ async function replay(root: string, play: typeof playScene, run: { godot?: strin
     every: run.claims.length ? 1 : run.frames,
     rngSeed: run.seed,
     trace: true,
+    isolateUserData: true,
     actionEvents: true,
     import: run.doImport,
     timeoutMs: run.timeoutMs,
@@ -354,7 +391,7 @@ export async function explore(path: string, options: ExploreOptions = {}): Promi
   if (!(Number.isInteger(count) && count >= 1 && count <= 200)) throw new ExploreError("seeds must be a whole number from 1 to 200");
   if (!(Number.isInteger(first) && first >= 0 && first <= 2_000_000_000)) throw new ExploreError("seed must be a whole number from 0 to 2000000000");
   if (!(Number.isInteger(frames) && frames >= 10 && frames <= 100_000)) throw new ExploreError("frames must be a whole number from 10 to 100000");
-  const maxRuns = options.maxRuns ?? 80;
+  const maxRuns = options.maxRuns ?? Math.max(80, count * 2);
   if (!(Number.isInteger(maxRuns) && maxRuns >= count)) throw new ExploreError("max_runs must be a whole number, at least the number of seeds");
   const maxFindings = options.maxFindings ?? 3;
   const play = options.play ?? playScene;
@@ -376,7 +413,23 @@ export async function explore(path: string, options: ExploreOptions = {}): Promi
   for (let i = 0; i < count; i++) {
     const seed = first + i;
     let report: PlayReport | undefined;
-    // A press that makes the game quit ends the run: leave that button or input alone and play the seed again.
+    // What every attempt of the seed ran into: a run that ends by quitting can have failed before that.
+    const failures: Failure[] = [];
+    const note = (r: PlayReport): void => {
+      for (const f of failuresOf(r, plan.always, allow)) {
+        if (!failures.some((x) => x.key === f.key)) failures.push(f);
+        const known = found.get(f.key);
+        if (!known) found.set(f.key, { failure: f, seeds: [seed], seed, report: r });
+        else {
+          if (!known.seeds.includes(seed)) known.seeds.push(seed);
+          if ((f.frame ?? Infinity) < (known.failure.frame ?? Infinity)) Object.assign(known, { failure: f, seed, report: r });
+        }
+      }
+    };
+    // A press that makes the game quit ends the run: leave that button or input alone and play the seed again. When
+    // the game still quits as early without it, it quits by itself and the press was not the cause.
+    let blamed: string | undefined;
+    let blamedQuit = Infinity;
     for (let attempt = 0; attempt < 4 && godotRuns < maxRuns; attempt++) {
       report = await play(root, {
         ...(options.godot ? { godot: options.godot } : {}),
@@ -387,14 +440,22 @@ export async function explore(path: string, options: ExploreOptions = {}): Promi
         monkey: { seed, actions: plan.inputs.map((p) => p.input).filter((a) => !avoided.includes(a)), clicks: options.clicks !== false, ...(avoided.length ? { avoid: avoided } : {}) },
         rngSeed: seed,
         trace: true,
+        isolateUserData: true,
         import: doImport,
         timeoutMs,
       });
       godotRuns++;
       doImport = false;
+      note(report);
+      if (blamed !== undefined && report.quitFrame !== undefined && report.quitFrame <= blamedQuit) {
+        avoided.splice(avoided.indexOf(blamed), 1);
+        break;
+      }
       const last = gesturesOf(report.recorded ?? "").at(-1);
       if (report.quitFrame === undefined || !last || last.frame < report.quitFrame - 2 || avoided.includes(last.target)) break;
-      avoided.push(last.target);
+      blamed = last.target;
+      blamedQuit = report.quitFrame;
+      avoided.push(blamed);
     }
     if (!report) break;
     for (const w of report.warnings) if (!warnings.includes(w) && !/is not a node in /.test(w)) warnings.push(w);
@@ -405,15 +466,6 @@ export async function explore(path: string, options: ExploreOptions = {}): Promi
     }
     const scenes = [...new Set((report.scenes ?? []).map((s) => s.scene).filter(Boolean))];
     for (const s of scenes) if (!scenesSeen.includes(s)) scenesSeen.push(s);
-    const failures = failuresOf(report, plan.always, allow);
-    for (const f of failures) {
-      const known = found.get(f.key);
-      if (!known) found.set(f.key, { failure: f, seeds: [seed], seed, report });
-      else {
-        known.seeds.push(seed);
-        if ((f.frame ?? Infinity) < (known.failure.frame ?? Infinity)) Object.assign(known, { failure: f, seed, report });
-      }
-    }
     runs.push({ seed, steps: gestures.length, clicks: gestures.filter((g) => g.click).length, scenes, ...(report.quitFrame !== undefined ? { quitFrame: report.quitFrame } : {}), failures: failures.map((f) => f.key) });
   }
   if (runs.length < count) warnings.push(`only ${runs.length} of ${count} seeds ran: the budget of ${maxRuns} Godot runs was used up`);

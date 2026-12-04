@@ -8,7 +8,7 @@ function findingLines(f: Finding, index: number): string[] {
   for (const s of callers.slice(0, 4)) out.push(`   called from ${s.file}:${s.line} ${s.function}()`);
   out.push(`   seed${f.seeds.length === 1 ? "" : "s"} ${f.seeds.slice(0, 12).join(", ")}${f.seeds.length > 12 ? `, +${f.seeds.length - 12}` : ""}${f.frame !== undefined ? `; first on frame ${f.frame} of seed ${f.repro.seed}` : ""}${f.scene ? ` in ${f.scene}` : ""}`);
   const r = f.repro;
-  const replay = `   replay: godot_explore op replay, input "${r.input}", frames ${r.frames}, seed ${r.seed}`;
+  const replay = `   replay: godot_explore op replay, input ${JSON.stringify(r.input)}, frames ${r.frames}, seed ${r.seed}`;
   if (!r.played) out.push(`   not played again (shrink is off, or the run budget was used up); the monkey's ${r.steps} step${r.steps === 1 ? "" : "s"} up to there: ${r.input || "(no input)"}`, replay);
   else if (!r.reproduced) out.push(`   playing the recorded steps again did not fail the same way, so the game does not repeat (time, threads, randomize()): explore seed ${r.seed} again to see it`);
   else {
@@ -64,8 +64,12 @@ export function formatReplay(results: ReplayResult[]): string {
   return `${out.join("\n")}\n`;
 }
 
-/** The kept repros, one line each. */
-export function formatRepros(repros: SavedRepro[]): string {
-  if (!repros.length) return "no repros kept in .godotwright/explore (godot_explore with save keeps them)\n";
-  return `${repros.map((r) => `${r.name}: ${r.found.kind} ${where(r.found)}${r.found.message}; ${r.scene}, ${r.frames} frames, seed ${r.seed}, input ${r.input || "(none)"}`).join("\n")}\n`;
+/** The kept repros, one line each, then the files that were passed over. */
+export function formatRepros(repros: SavedRepro[], skipped: string[] = []): string {
+  const out = repros.length
+    ? repros.map((r) => `${r.name}: ${r.found.kind} ${where(r.found)}${r.found.message}; ${r.scene}, ${r.frames} frames, seed ${r.seed}, input ${r.input || "(none)"}`)
+    : ["no repros kept in .godotwright/explore (godot_explore with save keeps them)"];
+  for (const s of skipped.slice(0, 20)) out.push(`skipped ${s}`);
+  if (skipped.length > 20) out.push(`skipped +${skipped.length - 20} more`);
+  return `${out.join("\n")}\n`;
 }

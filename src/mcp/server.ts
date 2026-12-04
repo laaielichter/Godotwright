@@ -175,7 +175,7 @@ import {
 } from "../settings/edit.js";
 import { GODOT_TARGET, VERSION } from "../version.js";
 import { renderInstructions } from "./instructions.js";
-import { CheckOutput, DoctorOutput, ExploreOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, exploreData, explorePlanData, exploreReplayData, reviewData, testData } from "./structured.js";
+import { CheckOutput, DoctorOutput, ExploreOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, exploreData, exploreListData, explorePlanData, exploreReplayData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
 import { capAnswer } from "./cap.js";
 import { strictParams } from "./strict.js";
@@ -2336,11 +2336,11 @@ export function createServer(options: ServerOptions = {}): McpServer {
         "Find what no scripted run thought of: a seeded monkey plays the game in Godot 4.7 headless, pressing the input actions the scripts read and clicking the buttons on screen at random moments, through scene changes. Each different script error (with call chain), crash, hang and broken `always` claim comes back once, with the frame, the scene and the smallest input that still does it. The same seeds give the same runs. op `run` (default) explores; `save` keeps each repro in .godotwright/explore/. op `plan` needs no Godot: what would be pressed and why, actions the code reads that the Input Map lacks, claims on a missing member. op `replay` plays the kept repros again, or `input` with `frames` and `seed`: clean means fixed. op `list` shows them. An error result when something fails. For a run you script yourself use godot_play.",
       inputSchema: {
         path: pathParam,
-        op: z.enum(["run", "plan", "replay", "list"]).optional().describe("default run"),
+        op: z.enum(["run", "plan", "replay", "list"]).optional().describe("default run; replay when input or name is given"),
         scene: z.string().optional().describe("the res:// scene to start in (default: the main scene)"),
         seeds: z.number().int().min(1).max(200).optional().describe("run: how many runs, one seed each (default 4)"),
         seed: z.number().int().min(0).max(2_000_000_000).optional().describe("the first seed (default 1)"),
-        frames: z.number().int().min(1).max(100_000).optional().describe("physics frames per run (default 600)"),
+        frames: z.number().int().min(1).max(100_000).optional().describe("physics frames per run (default 600; run: 10 or more)"),
         actions: z.array(z.string()).optional().describe("press exactly these actions or events (Key:Space)"),
         exclude: z.array(z.string()).optional().describe("never press these actions"),
         always: z.array(z.string()).optional().describe('claims for every frame: "Player.health >= 0"'),
@@ -2348,7 +2348,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         clicks: z.boolean().optional().describe("click buttons (default true)"),
         shrink: z.boolean().optional().describe("shrink each failure (default true)"),
         max_findings: z.number().int().min(0).max(20).optional().describe("failures to shrink (default 3)"),
-        max_runs: z.number().int().min(1).max(2000).optional().describe("the most Godot runs in all (default 80)"),
+        max_runs: z.number().int().min(1).max(2000).optional().describe("the most Godot runs in all, at least seeds (default 80, or twice the seeds when that is more)"),
         save: z.boolean().optional().describe("keep each repro in the project (undo: godot_undo)"),
         name: z.string().optional().describe("replay: which kept repros (default all)"),
         input: z.string().optional().describe('replay: a timeline, "13 click /root/Menu/Start; 67 tap dash"'),
@@ -2366,16 +2366,19 @@ export function createServer(options: ServerOptions = {}): McpServer {
         ...(clicks === false ? { clicks: false } : {}),
       };
       const run = { godot: options.godot, ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}), ...(allow?.length ? { allow } : {}) };
+      // As in the CLI: an input or a repro name means a replay. Given with another op, it would be left out unseen.
+      const mode = op ?? (input !== undefined || name !== undefined ? "replay" : "run");
+      if (mode !== "replay" && (input !== undefined || name !== undefined)) return failure(`input and name are for op replay, not op ${mode}: pass op "replay" to play them, or leave them out`);
       try {
-        if (op === "list") {
-          const { repros } = loadRepros(where(path));
-          return result(formatRepros(repros), { ok: true, errors: 0, warnings: 0, findings: [], truncated: 0, op: "list" as const, repros: repros.map((r) => ({ name: r.name, input: r.input, frames: r.frames, seed: r.seed })) });
+        if (mode === "list") {
+          const { repros, skipped } = loadRepros(where(path));
+          return result(formatRepros(repros, skipped), exploreListData(repros, profile.findings));
         }
-        if (op === "plan") {
+        if (mode === "plan") {
           const plan = planExplore(where(path), planOptions);
-          return result(formatPlan(plan), explorePlanData(plan));
+          return result(formatPlan(plan), explorePlanData(plan, profile.findings));
         }
-        if (op === "replay") {
+        if (mode === "replay") {
           const results = await replayRepros(where(path), {
             ...run,
             ...(scene ? { scene } : {}),
