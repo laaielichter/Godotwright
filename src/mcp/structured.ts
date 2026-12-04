@@ -75,22 +75,15 @@ export const ExploreOutput = {
   scene: z.string().optional(),
   /** Inputs the monkey presses (run, plan). */
   inputs: z.array(z.string()).optional(),
-  seeds: z.array(z.number()).optional(),
-  frames: z.number().optional(),
-  godotRuns: z.number().optional(),
-  scenesReached: z.array(z.string()).optional(),
-  /** One per finding, in the same order: the timeline that makes it happen and how to play it again. */
+  /** One per finding, in the same order (run), or per repro played or kept (replay, list): the timeline and how to play it again. */
   repros: z
     .array(
       z.object({
         name: z.string().optional(),
-        scene: z.string(),
         input: z.string(),
         frames: z.number(),
         seed: z.number(),
-        frame: z.number().optional(),
-        steps: z.number().optional(),
-        reproduced: z.boolean().optional(),
+        /** False when the input is not the smallest (the run budget ended, a hang) or did not fail again. */
         minimal: z.boolean().optional(),
         saved: z.string().optional(),
       }),
@@ -229,11 +222,7 @@ export function exploreData(report: ExploreReport, cap: number): z.infer<typeof 
     op: "run",
     scene: report.scene,
     inputs: report.inputs,
-    seeds: report.seeds,
-    frames: report.frames,
-    godotRuns: report.godotRuns,
-    scenesReached: report.coverage.scenes,
-    repros: shown.map((f) => strip({ scene: f.repro.scene, input: f.repro.input, frames: f.repro.frames, seed: f.repro.seed, frame: f.frame, steps: f.repro.steps, reproduced: f.repro.reproduced, minimal: f.repro.minimal, saved: f.saved })),
+    repros: shown.map((f) => strip({ input: f.repro.input, frames: f.repro.frames, seed: f.repro.seed, minimal: f.repro.reproduced && f.repro.minimal, saved: f.saved })),
   };
 }
 
@@ -249,6 +238,6 @@ export function exploreReplayData(results: ReplayResult[], cap: number): z.infer
     ok: results.every((r) => r.ok),
     ...capped(items, cap),
     op: "replay",
-    repros: results.map((r) => ({ name: r.name, scene: r.scene, input: r.input, frames: r.frames, seed: r.seed, reproduced: !r.ok })),
+    repros: results.map((r) => ({ name: r.name, input: r.input, frames: r.frames, seed: r.seed })),
   };
 }

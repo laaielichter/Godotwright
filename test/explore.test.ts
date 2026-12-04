@@ -397,7 +397,7 @@ describe("godotwright explore (CLI) and godot_explore (MCP)", () => {
     type Result = { content: { text: string }[]; isError?: boolean; structuredContent?: unknown };
     try {
       const tool = (await client.listTools()).tools.find((t) => t.name === "godot_explore")!;
-      expect(tool.description!.length).toBeLessThanOrEqual(1200);
+      expect(tool.description!.length).toBeLessThanOrEqual(900);
       expect(tool.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false, openWorldHint: false });
       expect(Object.keys(tool.inputSchema.properties ?? {}).sort()).toEqual(
         ["actions", "allow", "always", "clicks", "exclude", "frames", "input", "max_findings", "max_runs", "name", "op", "path", "save", "scene", "seed", "seeds", "shrink", "timeout_seconds"],
