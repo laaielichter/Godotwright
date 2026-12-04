@@ -129,6 +129,12 @@ All are dry runs until `--write` (MCP `write: true`), and `godotwright undo` tak
 `godotwright new project|script|shader` (godot_new): a new Godot 4.7 project (2d, 3d or ui; `--dotnet` for C#), a typed script from a template that passes the review (.gd or .cs), or a shader.
 `godotwright preset list|add|set|remove` (godot_preset): export presets in export_presets.cfg without the editor. `godotwright translations list|add|remove|check` (godot_translations): registered translation files, and a CSV checked against the tr() keys the code uses.
 
+## API docs, UI and export-target review, prompts
+
+`godotwright docs [path] [--class <Name>] [--undocumented] [--format md|json] [--out <dir>]` (godot_docs): the API of the project's own GDScript classes from their `##` doc comments, offline: a table of the scripts with doc coverage, or one class in full (signals, enums, constants, public variables and functions with signatures; BBCode as Markdown). `--out` writes one Markdown file per class and index.md, a combined .md, or docs.json.
+The review also reads scenes for UI problems (`structure/ui-mouse-blocker`, `ui-focus-neighbor-missing`, `ui-small-touch-target`, `ui-no-initial-focus`, `ui-low-contrast`) and export_presets.cfg for what breaks on a target (`structure/web-unsupported-api`, `mobile-renderer`, `mobile-unsupported-api`, `export-feature-tag-unknown`, `export-filter-excludes-used`).
+MCP prompts (slash commands in most clients): fix-failing-check, review-and-fix, safe-rename, new-feature, port-godot3, performance-pass.
+
 ## C# projects
 
 C# scripts are read from the files: classes, [Export], [Signal], methods and what they load are in the project map (godot_scan), usages and dependencies; a scene connection to a C# method is checked. Review rules: api/csharp-not-partial, api/csharp-class-name, api/csharp-signal-name (errors), api/csharp-callback (warning). godot_check runs `dotnet build` when the project has a .csproj and dotnet is installed, and reports the compiler's errors by file and line. No C# language server, formatter, rename inside C# or migration. No real dotnet build has run in the project's own tests yet.
