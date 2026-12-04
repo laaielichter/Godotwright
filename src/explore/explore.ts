@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { compare, type Expectation } from "../ci/scenario.js";
 import type { StackFrame } from "../check/log.js";
@@ -334,18 +334,31 @@ export function loadRepros(path: string): { root: string; repros: SavedRepro[]; 
   if (names.length > MAX_REPROS) skipped.push(`${names.length - MAX_REPROS} files after the first ${MAX_REPROS} (by name)`);
   const repros: SavedRepro[] = [];
   for (const f of names.slice(0, MAX_REPROS)) {
-    const file = join(dir, f);
-    const stat = lstatSync(file, { throwIfNoEntry: false });
-    if (!stat?.isFile()) {
+    // Open once, never through a link, and check and read that same handle: the file cannot change in between.
+    let fd: number | undefined;
+    try {
+      fd = openSync(join(dir, f), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    } catch {
       skipped.push(`${f}: not a regular file`);
       continue;
     }
-    if (stat.size > MAX_REPRO_BYTES) {
-      skipped.push(`${f}: larger than ${MAX_REPRO_BYTES} bytes`);
-      continue;
+    let text: string;
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) {
+        skipped.push(`${f}: not a regular file`);
+        continue;
+      }
+      if (stat.size > MAX_REPRO_BYTES) {
+        skipped.push(`${f}: larger than ${MAX_REPRO_BYTES} bytes`);
+        continue;
+      }
+      text = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
     }
     try {
-      repros.push(parseRepro(JSON.parse(readFileSync(file, "utf8")), f.replace(/\.json$/, "")));
+      repros.push(parseRepro(JSON.parse(text), f.replace(/\.json$/, "")));
     } catch (error) {
       throw new ExploreError(`${EXPLORE_DIR}/${f}: ${(error as Error).message}`);
     }

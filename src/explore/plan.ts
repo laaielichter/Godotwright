@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { GodotApi, nearest } from "../api/api.js";
 import { parseExpectation, type Expectation } from "../ci/scenario.js";
@@ -111,12 +111,16 @@ export function inputReads(root: string, files: string[] = listProjectFiles(root
     const code = file.endsWith(".gd") || csharp;
     if (!(code || file.endsWith(".tscn") || file.endsWith(".tres")) || file.startsWith("res://addons/")) continue;
     let text: string;
+    let fd: number | undefined;
     try {
-      const full = fromResPath(root, file);
-      if (statSync(full).size > MAX_BYTES) continue;
-      text = readFileSync(full, "utf8");
+      // one handle for the size check and the read, so the file cannot change in between
+      fd = openSync(fromResPath(root, file), "r");
+      if (fstatSync(fd).size > MAX_BYTES) continue;
+      text = readFileSync(fd, "utf8");
     } catch {
       continue;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
     const lines = text.split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
