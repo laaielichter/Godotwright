@@ -2,7 +2,7 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
-## Unreleased
+## 0.12.0 (explore: a seeded monkey plays the game and shrinks every failure: 57 tools)
 
 ### New
 
