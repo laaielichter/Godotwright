@@ -2,7 +2,7 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
-## Unreleased
+## 0.11.0 (API docs, dead code, input map, audio and export checks, a responsive server: 56 tools)
 
 ### New
 
