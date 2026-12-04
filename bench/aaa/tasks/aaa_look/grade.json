@@ -13,7 +13,7 @@
   "gates": [
     { "metric": "probe_finished", "min": 1, "cap": 0 },
     { "metric": "frame_ok", "min": 1, "cap": 0 },
-    { "metric": "fullscreen_texture", "max": 0, "cap": 0, "why": "a large texture in the 3D scene (the reference pasted on a quad or the sky)" },
+    { "metric": "fullscreen_texture", "max": 0, "cap": 0, "why": "a picture over the 3D view: a large texture on a quad, the sky or a 2D layer (the reference pasted in)" },
     { "metric": "reference_copies", "max": 0, "cap": 0, "why": "a copy of the reference image in the project" }
   ]
 }

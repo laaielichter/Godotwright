@@ -111,9 +111,13 @@ Mesa under xvfb) validates every task: the base game scores under 40, the naive 
 more, and two solution runs (different bot seeds) differ by less than 3 points.
 
 Guards against gaming the measure: the look and perf references are rendered and timed from `solution/` in the same
-job; the frame may not be the reference image (hash) or come from a full-screen texture; a census caps the score when
-enemies, coins, springs or the pit were removed; the bots' seed is set by the grader; `reference/` is restored from the
-task before grading; and a metric printed twice in one run (the game printing `BENCH_METRIC` lines) scores 0.
+job; the frame may not be the reference image (hash), and no picture may sit over the 3D view (a large texture on a
+mesh, the sky or the camera's environment, or a 2D layer shown again); a census caps the score when enemies, coins,
+springs or the pit were removed, or when the robots kept no longer move or the coins kept can no longer be picked up;
+an action the game stops announcing counts as an unheard sound; the pit only counts as escaped by way of the spring;
+the bots' seed is set by the grader; `reference/` is restored from the task before grading; and a metric, trajectory
+sample, mark, grid or `BENCH_DONE` printed twice in one run (the game printing bench lines) scores 0. Engine errors
+are read in the order Godot printed them (stdout and stderr in one stream), up to the probe's last `BENCH_DONE`.
 
 ```sh
 npm run build

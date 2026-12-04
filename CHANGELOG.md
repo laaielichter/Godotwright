@@ -15,17 +15,19 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
   - `aaa_softlock`: find why players get stuck in a pit and fix the cause. A bot tries to escape, and no place may be left from which the goal cannot be reached.
 
   Each task has a reference solution and a plausible naive answer. The `grade-aaa` CI job (one shard per task, Mesa under xvfb) checks for every task that the base game scores under 40, the naive answer under 80 and the solution 90 or more, and that two solution runs differ by less than 3 points. The look and perf references are rendered and timed from the solution in the same job, so runner drift cancels out. Guards against gaming the measure:
-  - a census of enemies, coins, springs and the pit;
-  - reference-image hash and full-screen-texture checks;
+  - a census of enemies, coins, springs and the pit, plus checks that the robots counted still move and the coins can still be picked up;
+  - reference-image hash checks, and a check for pictures over the 3D view (a large texture on a mesh, the sky or the camera's environment, or a 2D layer shown again), made at the first and the last frame;
+  - an action the game stops announcing counts as an unheard sound;
+  - the pit only counts as escaped by way of the spring, not by a kill zone or a teleport;
   - a grader-set bot seed;
   - `reference/` is restored before grading;
-  - a metric printed twice scores 0.
+  - a metric, trajectory sample, mark, grid or `BENCH_DONE` printed twice scores 0, and engine errors are read in the order Godot printed them, so they count in `run_errors`.
 
   `bench/run.mjs --set aaa` gives agents 150 turns and 40 minutes. With `--godot`, both modes may run `godot` and nothing else in the shell. The tier is not comparable with rounds 1 and 2 ([bench/README.md](bench/README.md#the-aaa-tier---set-aaa)).
 - **Pure measures for game feel, looks, sound and levels**, with tests and no Godot needed. Later versions build tools on them.
   - `src/feel/analyze.ts`: jump arc, rise and fall gravity, apex hang, input latency, coyote and buffer windows, and camera jerk.
   - `src/look/metrics.ts`: luma, contrast, saturation, edge density, an OKLab palette, and SSIM.
-  - `src/sound/wav.ts` and `src/sound/loudness.ts`: WAV reading and writing, EBU R128 integrated loudness, short-term maximum and loudness range, 4x true peak, clipping runs, and onset detection.
+  - `src/sound/wav.ts` and `src/sound/loudness.ts`: WAV reading and writing, EBU R128 integrated loudness (BS.1770 channel weights, the LFE left out), short-term maximum and loudness range, 4x true peak, clipping runs, and onset detection.
   - `src/playtest/graph.ts`: reachability, traps (soft locks) and a bot path on a tile grid, from a measured jump.
 
 ### Maintainer actions

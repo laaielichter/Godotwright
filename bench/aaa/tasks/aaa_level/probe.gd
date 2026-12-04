@@ -26,7 +26,10 @@ func _bot() -> void:
 	var file := FileAccess.open(data_file, FileAccess.READ)
 	if not check("path file", file != null):
 		return
-	var path: Dictionary = JSON.parse_string(file.get_as_text())
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	if not check("path file is JSON", parsed is Dictionary):
+		return
+	var path: Dictionary = parsed
 	var level := load_scene(LEVEL)
 	await frames(3)
 	var player := _player_in(level) as CharacterBody2D

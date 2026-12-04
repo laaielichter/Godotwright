@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { integratedLoudness, measureLoudness, onsets, rmsDb, truePeakLinear, toDb } from "../src/sound/loudness.js";
+import { channelWeight, integratedLoudness, measureLoudness, onsets, rmsDb, truePeakLinear, toDb } from "../src/sound/loudness.js";
 import { encodeWav, mixDown, parseWav, WavError } from "../src/sound/wav.js";
 
 const sine = (freq: number, amp: number, seconds: number, fs: number, phase = 0) =>
@@ -75,6 +75,30 @@ describe("loudness", () => {
     withSilence.set(tone, tone.length);
     expect(Math.abs(integratedLoudness([withSilence], fs) - integratedLoudness([tone], fs))).toBeLessThanOrEqual(0.1);
     expect(integratedLoudness([new Float32Array(fs * 2)], fs)).toBe(-Infinity);
+  });
+
+  it("drops a part 20 LU quieter with the relative gate", () => {
+    const fs = 48000;
+    const loud = sine(1000, 0.1, 10, fs);
+    const both = new Float32Array(loud.length * 2);
+    both.set(loud);
+    both.set(sine(1000, 0.01, 10, fs), loud.length);
+    // Without the relative gate the mean would be about -26 LUFS.
+    expect(Math.abs(integratedLoudness([both], fs) - -23)).toBeLessThanOrEqual(0.1);
+  });
+
+  it("weights surround channels by 1.41 and leaves the LFE out (5.1)", () => {
+    expect([0, 1, 2, 3, 4, 5].map((c) => channelWeight(c, 6))).toEqual([1, 1, 1, 0, 1.41, 1.41]);
+    expect([0, 1].map((c) => channelWeight(c, 2))).toEqual([1, 1]);
+    const fs = 48000;
+    const tone = sine(1000, 0.1, 5, fs);
+    const quiet = new Float32Array(tone.length);
+    // A loud LFE channel does not change the reading.
+    const withLfe = integratedLoudness([tone, quiet, quiet, sine(50, 0.9, 5, fs), quiet, quiet], fs);
+    expect(Math.abs(withLfe - integratedLoudness([tone], fs))).toBeLessThanOrEqual(0.05);
+    // A surround channel weighs 1.41 (+1.5 dB).
+    const surround = integratedLoudness([quiet, quiet, quiet, quiet, tone, quiet], fs);
+    expect(surround - integratedLoudness([tone], fs)).toBeCloseTo(10 * Math.log10(1.41), 1);
   });
 
   it("reads a 0 dBFS sine at fs/4 with a 45 degree phase as about +3 dBTP", () => {

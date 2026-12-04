@@ -10,6 +10,8 @@
   "gates": [
     { "metric": "probe_finished", "min": 1, "cap": 0 },
     { "metric": "census_enemies", "min": 150, "cap": 25, "why": "robots were removed" },
-    { "metric": "census_coins", "min": 2000, "cap": 25, "why": "coins were removed" }
+    { "metric": "census_coins", "min": 2000, "cap": 25, "why": "coins were removed" },
+    { "metric": "enemies_moving", "min": 0.9, "cap": 25, "why": "robots were kept but no longer move" },
+    { "metric": "coins_pickable", "min": 1, "cap": 25, "why": "coins were kept but can no longer be picked up" }
   ]
 }

@@ -97,6 +97,24 @@ describe("AAA score from probe output", () => {
     expect(scoreMetrics({ ...out.metrics, run_errors: 0 }, spec, out.duplicates).score).toBe(0);
   });
 
+  it("treats repeated trajectory samples, marks, grids and BENCH_DONE as printed by the game", async () => {
+    const { parseProbe } = await load("aaa/score.mjs");
+    const out = parseProbe(
+      ["BENCH_TRAJ jump 0 0 0 0 0 1", "BENCH_TRAJ jump 0 0 -48 0 0 1", "BENCH_TRAJ jump 1 0 0 0 0 1", "BENCH_MARK jump press 5", "BENCH_MARK jump press 5", "BENCH_GRID_BEGIN 0 0", "BENCH_GRID_END", "BENCH_GRID_BEGIN 0 0", "BENCH_GRID_END"].join("\n"),
+    );
+    expect(out.duplicates).toEqual(["BENCH_TRAJ jump 0", "BENCH_MARK jump press", "BENCH_GRID"]);
+    expect(parseProbe("BENCH_DONE 1 1\nBENCH_DONE 1 1").duplicates).toEqual(["BENCH_DONE"]);
+  });
+
+  it("keeps engine errors up to the last BENCH_DONE, so an early one printed by the game hides nothing", async () => {
+    const { parseProbe } = await load("aaa/score.mjs");
+    expect(parseProbe("ERROR: a\nBENCH_DONE 1 1\nERROR: at exit").errors).toEqual(["a"]);
+    const early = parseProbe("BENCH_DONE 1 1\nSCRIPT ERROR: b\nBENCH_DONE 1 1\nERROR: at exit");
+    expect(early.errors).toEqual(["b"]);
+    expect(early.duplicates).toEqual(["BENCH_DONE"]);
+    expect(parseProbe("ERROR: c\nERROR: d").errors).toEqual(["c", "d"]);
+  });
+
   it("checks validation numbers against the acceptance limits", async () => {
     const { checkAaaValidation } = await load("aaa/score.mjs");
     expect(checkAaaValidation({ base: 27, naive: 70, solution: 96, repeat: 95 }).ok).toBe(true);

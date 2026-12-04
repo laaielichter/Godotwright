@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,9 +27,23 @@ export function gradeSpec(task) {
   return checkGradeSpec(JSON.parse(readFileSync(join(AAA_TASKS, task, "grade.json"), "utf8")), `${task}/grade.json`);
 }
 
+/**
+ * Runs a command with stdout and stderr in one file, in the order they were written: Godot prints its errors on
+ * stderr and the probe's lines on stdout, and parseProbe needs to know which errors came before BENCH_DONE.
+ */
 function run(cmd, args, cwd, timeout) {
-  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, maxBuffer: 256 * 1024 * 1024 });
-  return { code: r.status, out: `${r.stdout ?? ""}\n${r.stderr ?? ""}`, timedOut: r.error?.code === "ETIMEDOUT" };
+  const logDir = mkdtempSync(join(tmpdir(), "aaa-log-"));
+  const logFile = join(logDir, "out.txt");
+  const fd = openSync(logFile, "w");
+  let r;
+  try {
+    r = spawnSync(cmd, args, { cwd, timeout, stdio: ["ignore", fd, fd] });
+  } finally {
+    closeSync(fd);
+  }
+  const out = readFileSync(logFile, "utf8");
+  rmSync(logDir, { recursive: true, force: true });
+  return { code: r.status, out, timedOut: r.error?.code === "ETIMEDOUT" };
 }
 
 const hasXvfb = () => spawnSync("which", ["xvfb-run"]).status === 0;
@@ -192,7 +206,12 @@ function analyzeAudio(out, ctx) {
     if (found.some((o) => o >= t - 0.02 && o <= t + 0.05)) heard++;
     else missing.push(`${e.action}@${e.frame}`);
   }
-  m.onset_share = wanted.length ? round(heard / wanted.length) : 0;
+  // An action the probe makes happen but the game no longer announces counts as unheard: dropping the
+  // Events.action call for a hard sound must not raise the share.
+  const silentActions = [...sfx].filter((a) => !wanted.some((e) => e.action === a));
+  for (const a of silentActions) missing.push(`${a}@never-announced`);
+  const expected = wanted.length + silentActions.length;
+  m.onset_share = expected ? round(heard / expected) : 0;
   if (missing.length) m.info_missing = missing.join(",");
   m.event_count = wanted.length;
   const loud = measureLoudness(wav.channels, fs);

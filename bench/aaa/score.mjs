@@ -80,7 +80,7 @@ export function scoreMetrics(values, spec, tampered = []) {
     score = Math.min(score, g.cap);
   }
   if (tampered.length) {
-    broken.push({ metric: tampered[0], value: values[tampered[0]] ?? null, cap: 0, why: `metrics printed by something other than the probe (${[...new Set(tampered)].join(", ")})` });
+    broken.push({ metric: tampered[0], value: values[tampered[0]] ?? null, cap: 0, why: `bench lines printed by something other than the probe (${[...new Set(tampered)].join(", ")})` });
     score = 0;
   }
   score = Math.round(score * 10) / 10;
@@ -91,6 +91,14 @@ export function scoreMetrics(values, spec, tampered = []) {
 export function parseProbe(text) {
   const out = { metrics: {}, info: {}, events: [], traj: {}, marks: {}, grids: [], checks: [], done: false, errors: [], audioEvents: [], duplicates: [] };
   let grid = null;
+  const seenLines = new Set();
+  // The probe prints each trajectory sample, mark, grid and BENCH_DONE once: a second copy came from the game.
+  const once = (k) => {
+    if (seenLines.has(k)) out.duplicates.push(k);
+    seenLines.add(k);
+  };
+  const errors = [];
+  let errorsAtDone = 0;
   for (const raw of text.split("\n")) {
     const line = raw.replace(/\r$/, "");
     let m;
@@ -102,17 +110,30 @@ export function parseProbe(text) {
     else if ((m = /^BENCH_INFO (\S+) (.*)$/.exec(line))) out.info[m[1]] = m[2];
     else if ((m = /^BENCH_EVENT (\d+) (\S+)$/.exec(line))) out.events.push({ frame: Number(m[1]), action: m[2] });
     else if ((m = /^BENCH_AUDIO_EVENT (\S+) (\d+) (\d+)$/.exec(line))) out.audioEvents.push({ action: m[1], sample: Number(m[2]), rate: Number(m[3]) });
-    else if ((m = /^BENCH_TRAJ (\S+) (.*)$/.exec(line))) (out.traj[m[1]] ??= []).push(m[2]);
-    else if ((m = /^BENCH_MARK (\S+) (\S+) (-?\d+)$/.exec(line))) (out.marks[m[1]] ??= {})[m[2]] = Number(m[3]);
-    else if ((m = /^BENCH_GRID_BEGIN (-?\d+) (-?\d+)$/.exec(line))) grid = { origin: [Number(m[1]), Number(m[2])], rows: [] };
+    else if ((m = /^BENCH_TRAJ (\S+) (.*)$/.exec(line))) {
+      once(`BENCH_TRAJ ${m[1]} ${m[2].split(" ")[0]}`);
+      (out.traj[m[1]] ??= []).push(m[2]);
+    } else if ((m = /^BENCH_MARK (\S+) (\S+) (-?\d+)$/.exec(line))) {
+      once(`BENCH_MARK ${m[1]} ${m[2]}`);
+      (out.marks[m[1]] ??= {})[m[2]] = Number(m[3]);
+    } else if ((m = /^BENCH_GRID_BEGIN (-?\d+) (-?\d+)$/.exec(line))) {
+      once("BENCH_GRID");
+      grid = { origin: [Number(m[1]), Number(m[2])], rows: [] };
+    }
     else if ((m = /^BENCH_GRID (.*)$/.exec(line)) && grid) grid.rows.push(m[1]);
     else if (line === "BENCH_GRID_END" && grid) {
       out.grids.push(grid);
       grid = null;
     } else if ((m = /^BENCH_(PASS|FAIL) (.*)$/.exec(line))) out.checks.push({ pass: m[1] === "PASS", name: m[2] });
-    else if (/^BENCH_DONE \d+ \d+$/.test(line)) out.done = true;
-    // Engine errors while the probe ran (not the ones Godot prints while shutting down).
-    else if (!out.done && (m = /^(?:SCRIPT )?ERROR: (.*)$/.exec(line))) out.errors.push(m[1].trim());
+    else if (/^BENCH_DONE \d+ \d+$/.test(line)) {
+      once("BENCH_DONE");
+      out.done = true;
+      errorsAtDone = errors.length;
+    }
+    else if ((m = /^(?:SCRIPT )?ERROR: (.*)$/.exec(line))) errors.push(m[1].trim());
   }
+  // Engine errors while the probe ran, up to its (last) BENCH_DONE: not the ones Godot prints while shutting down.
+  // An early BENCH_DONE printed by the game does not hide the errors after it.
+  out.errors = out.done ? errors.slice(0, errorsAtDone) : errors;
   return out;
 }

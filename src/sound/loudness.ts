@@ -46,7 +46,7 @@ export function kWeighting(fs: number): [Biquad, Biquad] {
   return [shelf, highPass];
 }
 
-function filter(x: Float32Array, f: Biquad): Float64Array {
+function filter(x: ArrayLike<number>, f: Biquad): Float64Array {
   const y = new Float64Array(x.length);
   let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
   const [b0, b1, b2] = f.b;
@@ -63,8 +63,20 @@ function filter(x: Float32Array, f: Biquad): Float64Array {
   return y;
 }
 
-/** Channel weight per BS.1770: 1 for left, right and centre, 1.41 for the surround channels. */
-const weight = (c: number) => (c < 3 ? 1 : 1.41);
+/**
+ * Channel weight per BS.1770 for channel `c` of `count`, in the usual WAV order: 1 for left, right and centre, 1.41
+ * for the surround channels, 0 for the LFE (channel 4 of 5.1 and 7.1, which BS.1770 leaves out). Quad (4 channels)
+ * is left, right and two surrounds; 5 channels is left, right, centre and two surrounds.
+ */
+export function channelWeight(c: number, count: number): number {
+  if (count <= 3) return 1;
+  if (count === 4) return c < 2 ? 1 : 1.41;
+  if (count === 5) return c < 3 ? 1 : 1.41;
+  return c < 3 ? 1 : c === 3 ? 0 : 1.41;
+}
+
+/** The K-weighted version of every channel. */
+const kWeight = (channels: Float32Array[], fs: number) => channels.map((ch) => kWeighting(fs).reduce<Float64Array>((x, f) => filter(x, f), Float64Array.from(ch)));
 const lufs = (power: number) => (power > 0 ? -0.691 + 10 * Math.log10(power) : -Infinity);
 
 /** Weighted mean-square power of each block of `blockS` seconds, stepping `stepS` seconds. */
@@ -82,7 +94,7 @@ function blockPowers(weighted: Float64Array[], fs: number, blockS: number, stepS
   const out: number[] = [];
   for (let start = 0; start + block <= n; start += step) {
     let sum = 0;
-    prefix.forEach((p, c) => (sum += (weight(c) * ((p[start + block] as number) - (p[start] as number))) / block));
+    prefix.forEach((p, c) => (sum += (channelWeight(c, prefix.length) * ((p[start + block] as number) - (p[start] as number))) / block));
     out.push(sum);
   }
   return out;
@@ -90,8 +102,7 @@ function blockPowers(weighted: Float64Array[], fs: number, blockS: number, stepS
 
 /** Integrated loudness (LUFS) of K-weighted channels, gated as BS.1770-4 says. */
 export function integratedLoudness(channels: Float32Array[], fs: number): number {
-  const weighted = channels.map((ch) => kWeighting(fs).reduce<Float64Array>((x, f) => filter(Float32Array.from(x), f), Float64Array.from(ch)));
-  return gatedLoudness(blockPowers(weighted, fs, 0.4, 0.1));
+  return gatedLoudness(blockPowers(kWeight(channels, fs), fs, 0.4, 0.1));
 }
 
 function gatedLoudness(powers: number[]): number {
@@ -147,7 +158,7 @@ export const toDb = (linear: number) => (linear > 0 ? 20 * Math.log10(linear) : 
 
 /** Every level measure at once. */
 export function measureLoudness(channels: Float32Array[], fs: number): Loudness {
-  const weighted = channels.map((ch) => kWeighting(fs).reduce<Float64Array>((x, f) => filter(Float32Array.from(x), f), Float64Array.from(ch)));
+  const weighted = kWeight(channels, fs);
   const integrated = gatedLoudness(blockPowers(weighted, fs, 0.4, 0.1));
   const short = blockPowers(weighted, fs, 3, 0.1);
   const shortTermMax = short.length ? Math.max(...short.map(lufs)) : integrated;

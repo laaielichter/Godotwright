@@ -57,10 +57,12 @@ func _escape(player: CharacterBody2D, cell: Vector2i, spring_x: float, side: int
 	var feet0 := player.global_position.y + _half_height(player)
 	var start := player.global_position
 	var launched := 0
+	var ever_launched := false
 	var jump_held := 0
 	for f: int in ESCAPE_FRAMES:
 		if player.velocity.y < -430.0:
 			launched = 60
+			ever_launched = true
 		if launched > 0:
 			launched -= 1
 			hold("move_right", side > 0)
@@ -74,7 +76,9 @@ func _escape(player: CharacterBody2D, cell: Vector2i, spring_x: float, side: int
 		hold("jump", jump_held > 0)
 		jump_held = maxi(jump_held - 1, 0)
 		await physics_frame
-		if _out(player, feet0, start):
+		# Only the spring is a way out: a courier that never went up faster than its own jump was moved out of the
+		# pit some other way (a kill zone that respawns it, a teleport), which is the workaround the task rules out.
+		if ever_launched and _out(player, feet0, start):
 			release_all()
 			return true
 	release_all()
