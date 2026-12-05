@@ -43,6 +43,8 @@ export const TOOLSETS = {
   // How the game looks, feels and sounds: judged frames, values tried live, recordings; and the game the user runs (F5).
   look: ["godot_look", "godot_tune", "godot_capture"],
   live: ["godot_live"],
+  // How the game plays and sounds: controller feel in numbers, the sound pass and an SFX maker, a level played to its goal.
+  playfeel: ["godot_feel", "godot_sound", "godot_playtest"],
   export: ["godot_export", "godot_export_run", "godot_deps"],
   model: [
     "godot_model_brief",
@@ -68,7 +70,7 @@ export class ToolsetError extends Error {
 }
 
 /**
- * The tools a `--tools` list enables: set names (core, edit, verify, run, game, look, live, export, model, all) and single tool names
+ * The tools a `--tools` list enables: set names (core, edit, verify, run, game, look, live, playfeel, export, model, all) and single tool names
  * (`godot_play`), separated by commas or spaces. Empty or unset means all. Unknown names throw, naming the valid ones.
  */
 export function enabledTools(list?: string | readonly string[]): Set<string> {
@@ -109,6 +111,9 @@ export function readOnlyRefusal(tool: string, args: Record<string, unknown>): st
   // Trying a value changes the running game; save with write changes the project.
   if (tool === "godot_tune" && (["set", "reset"].includes(String(args["op"])) || args["write"] === true)) return no(args["write"] === true ? "with write: true" : `op ${String(args["op"])}`);
   if (tool === "godot_look" && args["update_baseline"] === true) return no("with update_baseline (it writes the baseline into the project)");
+  if (tool === "godot_feel" && args["save"] !== undefined) return no("with save") + " Leave save out to measure.";
+  if (tool === "godot_playtest" && args["save"] !== undefined) return no("with save") + " Leave save out: the report holds the recorded input.";
+  if (tool === "godot_sound" && args["write"] === true) return no("with write: true") + " Leave write out to see what it would do.";
   if (tool === "godot_live" && ["install", "uninstall", "input"].includes(String(args["op"]))) return no(`op ${String(args["op"])}`);
   // update_baseline alone writes the "auto" baseline (.godotwright/baselines/) into the project too.
   if (tool === "godot_screenshot" && (args["model"] !== undefined || args["baseline"] !== undefined || args["update_baseline"] === true))

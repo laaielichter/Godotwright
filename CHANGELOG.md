@@ -2,6 +2,33 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## 0.15.0 (feel, sound and playtest: 64 tools)
+
+### New
+
+- **`godot_feel` and `godotwright feel`: how a character controller feels, in numbers.** The actor's scene is put in an arena (a floor with a ledge and a lower floor, written to `.godot/godotwright/feel/` and removed after the run) and played headless at a fixed frame rate with one input sweep per cycle, so every number is the same on every run and machine: input latency, frames to top speed, to a stop and to turn, top speed, the jump (apex in units and tiles, time to apex, airtime, fall/rise gravity ratio, hang at the apex, variable jump height), coyote time and jump buffer in frames (counted as the AAA bench grades them), camera lag and jerk, and hit-stop. Each is judged against a genre (`precision-platformer`, `platformer`, `action`, `fps`, `topdown`, `racing`) or the project's own targets in `.godotwright/feel.json`, with a hint that names what to change; every frame goes to `curves.csv`. `display: true` also measures frame pacing and GPU time on a screen with the project's renderer (never a failure). `save` keeps the jump as a scenario for `godotwright ci`. 2D and 3D character bodies.
+- **`godot_sound` and `godotwright sound`: the sound pass.** `scan` (no Godot) finds gameplay events whose code plays no sound (a jump or shoot input, damage, death, explosion and landing functions, pickups that free themselves), players nothing plays and everything on Master, next to the review's sound rules. `measure` reads WAV files as game sounds (loudness, true peak above -1 dBTP, clipping, silence before the start, sounds of one kind more than 3 LU apart) and Ogg files from their headers, or their loudness through a Godot render with `render: true`. `generate` makes a sound effect with a seeded sfxr-style synthesizer (presets `jump`, `shoot`, `hit`, `pickup`, `explosion`, `powerup`, `blip`, `land`, `step`, any parameter overridable), normalized to -3 dBTP, the same bytes for the same preset and seed. `wire` adds an audio player with the stream to a scene and a `play()` line to a function of its script. `generate` and `wire` are dry runs unless `write: true`, and journaled.
+- **`godot_playtest` and `godotwright playtest`: can the level be finished?** Godot prints the level as data (TileMapLayer cells, static bodies, hazards, springs, moving platforms, the player and the goals), the player's jump is measured with `godot_feel`, a path is found on the grid, and a pilot drives the player along it with the real input actions. The report: completable and in how many frames, or which goal cannot be reached with the nearest reachable place and a map; where the player got stuck; soft locks (places the player can get into but not out of toward the goal); respawns. Goals `reach:`, `collect:`, `signal:` and `until:`. `op plan` needs no Godot, `op replay` plays a recorded run, `save` (with `shrink`) keeps it as a scenario. 3D levels get a navigation-path check.
+- **Three review rules:** `structure/audio-player-no-stream` (a player with no stream that no code gives one), `performance/audio-play-every-frame` (`play()` at the top of `_process`, so the sound restarts every frame) and `structure/audio-3d-no-attenuation`.
+- `godot_play` takes one input timeline per cycle, a probe node whose position, velocity, floor contact and camera are printed every frame, and a driver (GDScript that presses inputs while the scene runs); these power the three tools above.
+- The new tool set `playfeel` holds the three tools. In read-only mode `godot_feel` and `godot_playtest` with `save` and `godot_sound` with `write: true` are refused.
+
+### Changed
+
+- The server instructions tell agents to run `godot_feel` after movement or combat changes, `godot_sound` op `scan` after audio changes and `godot_playtest` after level changes.
+- The tool-list sizes in the reference are measured again: all 64 tools are about 143,000 characters; the `playfeel` set about 9,300.
+
+### Maintainer actions
+
+Tested with Godot 4.7.2 on Linux, headless and under xvfb (CI and locally): the feel fixture measures coyote 6, buffer 4, time to apex 0.3 s and gravity ratio 1.8 exactly; the maze, the sealed room, the high wall and the pit give the expected verdicts; a generated and wired jump sound imports and loads; an Ogg file is rendered and measured. Not yet checked:
+
+- Rerun the AAA bench tasks `aaa_feel`, `aaa_level`, `aaa_softlock` and `aaa_audio` with an agent that has these tools, against the 0.14.0 scores (paid agent runs: `node bench/run.mjs --set aaa --tasks aaa_feel,aaa_level,aaa_softlock,aaa_audio --model <model> --godot <bin>`, then `node bench/grade.mjs --set aaa --runs bench/runs-aaa`).
+- `godotwright feel --display` on a real GPU with the Forward+ renderer: the pacing numbers should match the editor's Monitors, and GPU time should be above 0.
+- `godot_feel` on a 3D project (a CharacterBody3D) and with `actions.hit` on a game with hit-stop.
+- `godotwright playtest` on a real 2D platformer with moving platforms, springs and hazards; and on a 3D level with a NavigationRegion3D.
+- Listen to each `godotwright sound generate` preset with a few seeds and say which ones sound wrong.
+- Windows and macOS: none of the three tools has been run there.
+
 ## 0.14.0 (eyes and the live game: look, tune, capture and live: 61 tools)
 
 ### New

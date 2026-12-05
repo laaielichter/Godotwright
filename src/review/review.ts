@@ -33,6 +33,7 @@ import { checkCognitiveComplexity, checkDuplicateCode } from "./checks/metrics.j
 import { checkScriptStyle } from "./checks/style.js";
 import { checkInputMap } from "./checks/inputmap.js";
 import { checkAudioBuses } from "./checks/audiobus.js";
+import { checkSfx } from "./checks/sfx.js";
 import { checkAnimationTracks } from "./checks/animtracks.js";
 import { checkAddons } from "./checks/addons.js";
 import { checkRpc } from "./checks/rpc.js";
@@ -240,6 +241,8 @@ function* reviewSteps(path: string, options: ReviewOptions): Generator<undefined
   findings.push(...checkInputMap(pm, { overrides: options.overrides }).filter(project));
   yield;
   findings.push(...checkAudioBuses(pm).filter(project));
+  yield;
+  findings.push(...checkSfx(pm).filter(project));
   yield;
   findings.push(...checkAnimationTracks(pm).filter(project));
   yield;

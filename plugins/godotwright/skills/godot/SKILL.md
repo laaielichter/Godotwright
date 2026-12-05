@@ -79,6 +79,13 @@ too complex and signals nobody emits or hears.
   pops, loudness and clipping.
 - `godot_live` reaches the game the user runs with F5 (op `install` once): status, tree and values, frame and GPU
   times with spikes, the real frame, input.
+- After you change movement or combat code, run `godot_feel`: latency, the jump arc, coyote time and jump buffer in
+  frames, camera and hit-stop against a genre's ranges, with the value to change. Judge feel by these numbers.
+- After you change audio or add a gameplay event, run `godot_sound` op `scan`: it names the jump, hit or pickup that
+  makes no sound. Make one with op `generate` (a preset and a seed; `write: true`) and put it on the event with op
+  `wire`. Op `measure` checks loudness, peaks and clipping of the sound files.
+- After you change a level, run `godot_playtest`: it plays the level to its goal with the real controls and says
+  whether it can be finished, where the player gets stuck and where a soft lock is, with a map.
 - When the user ran the game from the editor (F5/F6), `godot_logs` reads the errors of that run from the log file the
   game writes, with `file:line` and the call chain; its `since` cursor gives only what is new on the next call.
 

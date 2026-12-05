@@ -19,7 +19,7 @@ const GET_BUS_INDEX = /\bAudioServer\s*\.\s*get_bus_index\s*\(\s*&?"([^"\n]{0,20
 const BUS_ASSIGN = /^(?:(self|[A-Za-z_]\w*|\$[A-Za-z_][\w/]*|%[A-Za-z_]\w*)\s*\.\s*)?bus\s*=\s*&?"([^"\n]{0,200})"$/;
 const MAX_LINE = 4000;
 
-interface Layout {
+export interface Layout {
   file: string;
   /** False when the project has no layout file: Godot then starts with the master bus alone. */
   exists: boolean;
@@ -29,7 +29,7 @@ interface Layout {
 }
 
 /** The project's bus layout; undefined when it cannot be known (a binary or missing custom layout, another resource type). */
-function readLayout(pm: ProjectModel): Layout | undefined {
+export function readLayout(pm: ProjectModel): Layout | undefined {
   const { data } = pm;
   let path = asString(data.map.settings["audio/buses/default_bus_layout"]) ?? DEFAULT_LAYOUT;
   if (path.startsWith("uid://")) {

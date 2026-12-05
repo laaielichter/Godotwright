@@ -16,6 +16,7 @@ import { resolveScenePath } from "../src/project/scene-path.js";
 import { screenshotScript, takeScreenshot } from "../src/screenshot/screenshot.js";
 import { commonScript } from "../src/common/scripts.js";
 import { sessionScript } from "../src/session/script.js";
+import { pilotDriver, surveyDriver } from "../src/playtest/pilot.js";
 import { startSession } from "../src/session/session.js";
 import { DEMO, makeProject, tempFolder } from "./helpers.js";
 
@@ -112,6 +113,11 @@ describe("the scripts Godotwright runs in a project", () => {
   const scripts: Record<string, string> = {
     play: playScript("res://main.tscn", [], ["Hero.position"], 60, 10, { until: "Hero.position.y > 3", signals: ["Hero.landed"], perfFrom: 0 }),
     leaks: playScript("res://main.tscn", [], [], 60, 61, { cycles: { count: 3, frames: 20 } }),
+    feel: playScript("res://arena.tscn", [], [], 240, 241, { cycles: { count: 2, frames: 240, timelines: ["40 press jump", "40 hold move_left 60"] }, probe: { node: "Actor" } }),
+    survey: playScript("res://level.tscn", [], [], 3, 4, { driver: surveyDriver({ goals: [{ kind: "reach", target: "Goal" }] }) }),
+    pilot: playScript("res://level.tscn", [], [], 600, 601, {
+      driver: pilotDriver({ actor: "Player", left: "move_left", right: "move_right", jump: "jump", cell: [16, 16], waypoints: [{ kind: "walk", cell: [3, 4], goal: 0 }], goalPoints: [{ goal: 0, x: 56, y: 72 }], stuckFrames: 90, jumpHold: 18, drive: true }),
+    }),
     session: sessionScript(),
     screenshot: screenshotScript({ scene: "res://main.tscn", views: ["iso"], frames: 5, out: "/o/s.png", width: 320, height: 240 }),
     check: checkerSource({ instantiate: true, exclude: ["addons"] }),
