@@ -1,0 +1,18 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://level.gd" id="1_level"]
+[ext_resource type="TileSet" path="res://tiles.tres" id="2_tiles"]
+[ext_resource type="PackedScene" path="res://player.tscn" id="3_player"]
+
+[node name="Level" type="Node2D"]
+script = ExtResource("1_level")
+layout = "........................................\n............................#######.....\n............................#.....#.....\n............................#.....#.....\n............................#..S..#.....\n............................#######.....\n........................................\n...................................G....\n.........................###############\n.P.......................###############\n##########...###########################\n##########...###########################"
+
+[node name="Tiles" type="TileMapLayer" parent="."]
+tile_set = ExtResource("2_tiles")
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+
+[node name="Goal" type="Area2D" parent="." groups=["goal"]]
+
+[node name="Secret" type="Node2D" parent="."]

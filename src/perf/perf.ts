@@ -60,7 +60,8 @@ export interface PerfReport {
   run: PlayReport;
 }
 
-function stats(values: number[]): Stats {
+/** Percentiles, max and mean of times in microseconds, in milliseconds with two decimals. */
+export function stats(values: number[]): Stats {
   if (!values.length) return { p50: 0, p95: 0, p99: 0, max: 0, mean: 0 };
   const sorted = [...values].sort((a, b) => a - b);
   const at = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1)))]!;

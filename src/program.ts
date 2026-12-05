@@ -15,6 +15,7 @@ import { impactCommand } from "./commands/impact.js";
 import { animationCommand } from "./commands/animation.js";
 import { editorCommand } from "./commands/editor.js";
 import { captureCommand, liveCommand, lookCommand } from "./commands/live.js";
+import { feelCommand, playtestCommand, soundCommand } from "./commands/playfeel.js";
 import { formatCommand } from "./commands/format.js";
 import { mergeCommand } from "./commands/merge.js";
 import { metricsCommand } from "./commands/metrics.js";
@@ -93,6 +94,9 @@ export function createProgram(): Command {
     .addCommand(liveCommand())
     .addCommand(lookCommand())
     .addCommand(captureCommand())
+    .addCommand(feelCommand())
+    .addCommand(soundCommand())
+    .addCommand(playtestCommand())
     .addCommand(formatCommand())
     .addCommand(metricsCommand())
     .addCommand(tilemapCommand())

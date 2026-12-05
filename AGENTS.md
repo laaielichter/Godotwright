@@ -152,6 +152,15 @@ node dist/cli.js --help
   is saved). `src/capture/`: `godot_capture` (Movie Maker). `src/live/`: `godot_live`: `discovery.ts` finds games by
   their port files, `client.ts` speaks the line protocol of `src/editor/bridge.ts`, `live.ts` the ops. Their Godot
   tests are `test/integration/{look,tune,capture,live}-godot.test.ts` (xvfb on Linux).
+- `src/feel/`: `godot_feel`. `probe.ts` writes the arena scene and the input sweeps, `analyze.ts` reads trajectories
+  (shared with the AAA bench graders), `targets.ts` holds the genre ranges and reads `.godotwright/feel.json`, `feel.ts`
+  runs the sweeps through `playScene` (its `cycles.timelines` and `probe` options) and judges. `src/sound/`:
+  `godot_sound`: `scan.ts` (silent events, never-played players; the review's sound rules are in
+  `src/review/checks/sfx.ts`), `synth.ts` (the seeded SFX synthesizer), `ogg.ts` (Ogg headers), `wire.ts` and
+  `sound.ts` (ops and measure). `src/playtest/`: `godot_playtest`: `pilot.ts` writes the survey and pilot drivers that
+  run inside the play script (`driver` option), `graph.ts` is the grid and jump-reach search, `playtest.ts` the run.
+  Fixtures: `test/fixtures/{feel-platformer,playtest-maze,sfx-silent}`; Godot tests:
+  `test/integration/playfeel-godot.test.ts`.
 - `src/metrics/`: `godot_metrics`: `complexity.ts`, `signals.ts` (signal flow and its three bug lists), `stats.ts`.
 - `src/tilemap/`: `godot_tilemap`: `codec.ts` reads and writes `tile_map_data`, `plan.ts` is the plan, journal and
   `load_steps` code that `src/animation/` shares. `src/animation/`: `godot_animation`.

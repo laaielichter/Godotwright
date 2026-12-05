@@ -119,6 +119,19 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.15.0
+
+See [0.15.0 in the changelog](CHANGELOG.md#0150-feel-sound-and-playtest-64-tools) for the full list.
+
+- **Feel in numbers.** `godot_feel` puts the player's scene in an arena and plays input sweeps headless, frame-exact:
+  input latency, acceleration, the jump arc, coyote time and jump buffer in frames, the camera and hit-stop, judged
+  against a genre or your own targets, with the value to change. [More](docs/feel-sound-playtest.md)
+- **Sound that is there.** `godot_sound` finds the jump, hit and pickup that make no sound and the players that cannot
+  play, measures sound files as game sounds (loudness, peaks, clipping, a late start), makes seeded sound effects from
+  presets and wires them to the event.
+- **A playtester for levels.** `godot_playtest` plays a 2D level to its goal with the real controls and says whether it
+  can be finished, where the player gets stuck and where a pit becomes a soft lock, with a map.
+
 ### New in 0.14.0
 
 See [0.14.0 in the changelog](CHANGELOG.md#0140-eyes-and-the-live-game-look-tune-capture-and-live-61-tools) for the full list.
@@ -495,7 +508,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.14.0
+      - uses: laaielichter/godotwright@v0.15.0
         with: { comment: "true" }
 ```
 
@@ -570,7 +583,7 @@ godotwright model library furniture/dining-chair-oak-ladder --spec > my-chair.js
 `godotwright model brief <thing>` names the library assets of that thing too. Browse all of them with their Godot
 renders on the [asset library page](https://laaielichter.github.io/Godotwright/library.html); the full list is also in [LIBRARY.md](LIBRARY.md).
 
-## The 61 tools
+## The 64 tools
 
 <details>
 <summary>All MCP tools (most are also CLI commands; <code>--tools core</code> loads 13)</summary>
@@ -625,6 +638,9 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_look` | Judge how a scene looks, like an art director: exposure, contrast, palette drift, and per object hidden, blends in, floating or sunk, contact shadow, believable size, texture detail; an ID pass, silhouettes and a shadowless render say which pixel is which object; a 0-100 score, an annotated PNG and `expect` claims (`"Crate grounded"`, `"score >= 70"`). Renders the scene, a session started with `render`, or the live game |
 | `godot_tune` | Try a value in the running game (a session, or the live game) and see what it does to the frame, then save the values you keep into the scene or resource they come from (dry run first, journaled); values set by code, animations or imported models are refused with the reason |
 | `godot_capture` | Record a scene with Movie Maker at a fixed frame rate with an input timeline: a contact sheet, motion and pops, sound loudness (LUFS), true peak and clipping, and an mp4 with sound when ffmpeg is installed |
+| `godot_feel` | Measure how a character controller feels, headless and frame-exact: input latency, acceleration, stop and turn, the jump arc (apex, time to apex, gravity ratio, variable height), coyote time and jump buffer in frames, camera lag, hit-stop; judged against a genre or `.godotwright/feel.json`, with the value to change; `save` keeps the jump as a scenario |
+| `godot_sound` | Find silent gameplay events (jump, shoot, damage, pickup) and broken audio players, measure sound files as game sounds (loudness, true peak, clipping, late start, kinds out of balance), generate seeded sound effects from presets and wire them to an event |
+| `godot_playtest` | Play a 2D level to its goals with the real controls: completable or not, frames to the goal, unreachable goals with a map, stuck spots and soft locks; replay and save the run |
 | `godot_live` | The game the user runs with F5, through an optional addon (localhost, token, never in a release export): status, tree, values, layout, monitors, frame and GPU times with spikes, the real frame from the real GPU, input timelines |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
@@ -676,7 +692,7 @@ agent round has been recorded on it yet.
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
 | Visual regression | screenshot baselines in scenarios and CI | screenshot diffs in one fork (grinry) | no | no |
 | Random-input playtest that shrinks a failure | yes, headless (`godot_explore`): seeded input and button clicks, the smallest input that still fails, kept as a test | playtests you script or record, in some | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 61), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 64), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 

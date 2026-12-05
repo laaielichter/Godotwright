@@ -213,6 +213,18 @@ Godotwright gets better with every use, without collecting anything personal.
     *Not yet:* typing, dragging, sliders, mouse aiming and clicks on things that are not buttons; a step in
     `godotwright ci`; shrinking a hang.
 
+38. **How the game plays and sounds.** An agent can make the code compile and still ship a floaty jump, a silent hit
+    and a level nobody can finish: none of that is in the code as text. `godot_feel` measures a controller in an arena
+    (latency, the jump arc, coyote time and jump buffer in frames, camera, hit-stop) against a genre's ranges,
+    `godot_sound` finds silent gameplay events and broken players, measures sound files and makes and wires seeded sound
+    effects, and `godot_playtest` drives the player to the level's goal with the real controls and reports stuck spots
+    and soft locks. ([docs/feel-sound-playtest.md](docs/feel-sound-playtest.md))
+    *Done when:* real Godot measures the fixture's coyote 6 and buffer 4 exactly, the silent jump, damage and pickup of a
+    fixture are found and a generated sound is wired and loads, and a maze is finished while a sealed room, a high wall
+    and a pit are reported, with tests.
+    *Not yet:* the AAA bench tasks rerun with these tools; pacing and hit-stop on a real GPU; 3D playtests beyond
+    navigation paths.
+
 ## After layer 1
 
 - Release on npm and the MCP Registry.
@@ -259,6 +271,7 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 35: C# finished: a real `dotnet build` behind the check and the templates, the C# language server (csharp-ls) in `godot_code`, rename of C# symbols, `dotnet format` with a guard, and migration of Godot 3 C#
 - [x] Step 33: What competitors have, from the files (scene structure, tilemap cells, animations, formatter, metrics, new projects and scripts, export presets, translations), checked on a real project
 - [x] Step 36: Outside the tools: uid sync and check (`godot_uid`, `godotwright uid sync|check`), the errors of a game the user ran (`godot_logs`, `godotwright logs`), review ignores in code and `godotwright.json` (#150) and filters by rule, category and severity (#220), null flow, orphaned overrides, unset exports and missing returns (#190)
+- [x] Step 38: How the game plays and sounds (`godot_feel`, `godot_sound`, `godot_playtest`)
 - [x] Step 37: What nobody scripted (`godot_explore`, `godotwright explore`: a seeded monkey with shrinking, kept repros, the `click` step)
 - [x] Step 21, part 4: recipes placed inside a model spec (#149)
 - [ ] Step 19: Recipes for most archetypes

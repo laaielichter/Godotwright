@@ -1,0 +1,18 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="Sfx Silent"
+run/main_scene="res://hero.tscn"
+
+[input]
+
+jump={
+"deadzone": 0.5,
+"events": []
+}
+shoot={
+"deadzone": 0.5,
+"events": []
+}

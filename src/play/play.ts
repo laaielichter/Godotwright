@@ -60,7 +60,24 @@ export interface PlayOptions {
    * (godot_leaks). With `reload` (default true) the scene is freed at the end of a cycle and made again for the next;
    * the input timeline replays inside every cycle. `frames`, `every`, `watch`, `until` and `signals` are not used.
    */
-  cycles?: { count: number; frames: number; reload?: boolean };
+  cycles?: { count: number; frames: number; reload?: boolean; timelines?: string[] };
+  /**
+   * Print the state of this node on every frame (godot_feel): position, velocity, floor contact, the active camera,
+   * Engine.time_scale, pause and the clock, as `probe` samples. With `cycles` the samples carry the cycle they are of.
+   */
+  probe?: { node: string };
+  /**
+   * GDScript that plays the game itself (godot_playtest's pilot): `vars` are members of the runner script, `funcs` must
+   * define `func _drive(frame: int) -> void`, which runs on every frame after the timeline. It presses input actions
+   * through `_press(action, down)` (Input.action_press, recorded as `recorded`), prints data with `_data(value)` (the report's `data`) and ends the
+   * run with `_end_run()`.
+   */
+  driver?: { vars: string; funcs: string };
+  /**
+   * Run on a screen with the project's own renderer and in real time (no fixed frame rate), and let the probe read the
+   * GPU time of each frame (godot_feel display). Physics is then not frame-exact.
+   */
+  display?: boolean;
   /** Run Godot with --verbose, so it lists the objects and resources still alive at exit (godot_leaks). */
   verbose?: boolean;
   /**
@@ -199,8 +216,48 @@ export interface PlayReport {
   quitFrame?: number;
   /** Traced runs: the last frame that started. */
   lastFrame?: number;
+  /** The probe's samples (see PlayOptions.probe). */
+  probe?: ProbeSample[];
+  /** What the driver printed with _data(). */
+  data?: unknown[];
   /** How the Godot process ended. */
   exit?: { code: number | null; signal?: string; timedOut: boolean };
+}
+
+/**
+ * One frame of the probed node, after that frame's physics step. 3D is mapped onto the 2D convention: x is the world x,
+ * y is minus the height (so up is negative, as in 2D) and vy minus the vertical speed.
+ */
+export interface ProbeSample {
+  cycle: number;
+  frame: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  onFloor: boolean;
+  /** The active camera's position (2D: the screen centre), when there is one. */
+  camX?: number;
+  camY?: number;
+  timeScale: number;
+  paused: boolean;
+  /** Time.get_ticks_usec() at the sample. */
+  usec: number;
+  /** GPU time of the frame in ms (display runs). */
+  gpuMs?: number;
+}
+
+/** Reads a GODOTWRIGHT_FEEL line's array. */
+export function probeSample(a: unknown[]): ProbeSample | undefined {
+  if (!Array.isArray(a) || a.length < 12) return undefined;
+  const n = (v: unknown) => (typeof v === "number" ? v : Number.NaN);
+  const s: ProbeSample = { cycle: n(a[0]), frame: n(a[1]), x: n(a[2]), y: n(a[3]), vx: n(a[4]), vy: n(a[5]), onFloor: a[6] === 1, timeScale: n(a[9]), paused: a[10] === 1, usec: n(a[11]) };
+  if (typeof a[7] === "number" && typeof a[8] === "number") {
+    s.camX = a[7];
+    s.camY = a[8];
+  }
+  if (typeof a[12] === "number" && a[12] > 0) s.gpuMs = a[12];
+  return [s.cycle, s.frame, s.x, s.y, s.vx, s.vy].every(Number.isFinite) ? s : undefined;
 }
 
 const UNTIL = /^\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*$/;
@@ -268,6 +325,7 @@ func _cycle_step() -> void:
 		root.add_child(_scene)
 		current_scene = _scene
 		_cycle_frame = 0
+		_new_cycle()
 		_apply(0)
 		return
 	if _cycle_frame < CYCLE_FRAMES - 1:
@@ -289,7 +347,17 @@ func _cycle_step() -> void:
 		_finish()
 		return
 	_cycle_frame = 0
+	_new_cycle()
 	_apply(0)
+
+
+## A sweep starts each cycle with nothing held: what the cycle before pressed is released.
+func _new_cycle() -> void:
+	if SNAPSHOTS:
+		return
+	for action: StringName in InputMap.get_actions():
+		if Input.is_action_pressed(action):
+			Input.action_release(action)
 
 
 ## Frees the scene the game switched to (change_scene_to_file/_packed, reload_current_scene): the harness only
@@ -343,6 +411,9 @@ func _walk(node: Node, out: Dictionary) -> void:
 
 
 func _snapshot() -> void:
+	if not SNAPSHOTS:
+		print("${MARK}_CYCLE ", _cycle)
+		return
 	var orphans := {}
 	var kept := {}
 	var root_id := root.get_instance_id()
@@ -375,6 +446,68 @@ func _snapshot() -> void:
 		"tree": tree,
 	}))
 `;
+/** The probe (godot_feel): one line per frame with the node's state, the camera, time scale, pause and the clock. */
+function probeFuncs(cycles: boolean): string {
+  return `
+
+## The probed node's state after this frame's physics step. 3D is written as 2D: x, minus the height, and their speeds.
+func _probe() -> void:
+${cycles ? "\tif _settle:\n\t\treturn\n" : ""}\tvar node := _node(PROBE)
+\tif node == null:
+\t\treturn
+\tvar p := Vector2.ZERO
+\tvar v := Vector2.ZERO
+\tvar floor_contact := false
+\tvar speed: Variant = node.get("velocity") if "velocity" in node else (node.get("linear_velocity") if "linear_velocity" in node else null)
+\tif node is Node2D:
+\t\tp = (node as Node2D).global_position
+\t\tif speed is Vector2:
+\t\t\tv = speed
+\t\tfloor_contact = node is CharacterBody2D and (node as CharacterBody2D).is_on_floor()
+\telif node is Node3D:
+\t\tvar p3 := (node as Node3D).global_position
+\t\tp = Vector2(p3.x, -p3.y)
+\t\tif speed is Vector3:
+\t\t\tv = Vector2((speed as Vector3).x, -(speed as Vector3).y)
+\t\tfloor_contact = node is CharacterBody3D and (node as CharacterBody3D).is_on_floor()
+\telse:
+\t\treturn
+\tvar cam: Variant = null
+\tvar camera_2d := root.get_camera_2d()
+\tvar camera_3d := root.get_camera_3d()
+\tif camera_2d != null:
+\t\tcam = camera_2d.get_screen_center_position()
+\telif camera_3d != null:
+\t\tcam = Vector2(camera_3d.global_position.x, -camera_3d.global_position.y)
+\tvar gpu := RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()) if PROBE_GPU else 0.0
+\tprint("GODOTWRIGHT_FEEL ", JSON.stringify([${cycles ? "_cycle, _cycle_frame" : "0, _frame"}, p.x, p.y, v.x, v.y, 1 if floor_contact else 0, (cam as Vector2).x if cam != null else null, (cam as Vector2).y if cam != null else null, Engine.time_scale, 1 if paused else 0, Time.get_ticks_usec(), gpu]))
+`;
+}
+
+/** What a driver (godot_playtest's pilot) may call: press inputs (recorded), print data, end the run. */
+const DRIVER_FUNCS = `
+
+## Presses or releases an input action, as a timeline does, and records the step: the recorded timeline plays the
+## same run again without the driver.
+func _press(input: String, down: bool) -> void:
+	if down:
+		Input.action_press(input)
+	else:
+		Input.action_release(input)
+	print("${MARK}_STEP ", JSON.stringify([_frame, "press" if down else "release", input]))
+
+
+func _data(value: Variant) -> void:
+	print("${MARK}_DATA ", JSON.stringify(value))
+
+
+func _end_run() -> void:
+	if _done:
+		return
+	_done = true
+	print("${MARK}_DONE")
+	quit()`;
+
 const PLAY_DIR = ".godot/godotwright";
 
 /** How a timeline step that clicks a node is kept in an InputStep: "Click:" and the node path. */
@@ -570,21 +703,48 @@ function eventCode(input: string): string {
 const gdString = (s: string): string => JSON.stringify(s);
 
 /** The SceneTree script that runs the scene, plays the timeline and prints the samples. */
-export function playScript(scene: string, steps: InputStep[], watch: string[], frames: number, every: number, extra: { until?: string; signals?: string[]; perfFrom?: number; captures?: { frame: number; out: string }[]; cycles?: PlayOptions["cycles"]; monkey?: MonkeyOptions; rngSeed?: number; trace?: boolean; screen?: { width: number; height: number }; actionEvents?: boolean } = {}): string {
-  const byFrame = new Map<number, string[]>();
-  for (const s of steps) {
-    const call = s.input.startsWith(CLICK)
+export interface PlayScriptExtra {
+  until?: string;
+  signals?: string[];
+  perfFrom?: number;
+  captures?: { frame: number; out: string }[];
+  cycles?: PlayOptions["cycles"];
+  monkey?: MonkeyOptions;
+  rngSeed?: number;
+  trace?: boolean;
+  screen?: { width: number; height: number };
+  actionEvents?: boolean;
+  probe?: PlayOptions["probe"];
+  driver?: PlayOptions["driver"];
+  /** Measure the GPU time of each frame for the probe (display runs). */
+  gpu?: boolean;
+}
+
+export function playScript(scene: string, steps: InputStep[], watch: string[], frames: number, every: number, extra: PlayScriptExtra = {}): string {
+  const stepCall = (s: InputStep): string =>
+    s.input.startsWith(CLICK)
       ? `_click(${gdString(s.input.slice(CLICK.length))}, ${s.down})`
       : /^[A-Za-z]+:/.test(s.input)
-      ? eventCode(s.input).replace(/\bdown\)$/, `${s.down})`)
-      : extra.actionEvents
-        ? `_action(${gdString(s.input)}, ${s.down})`
-        : s.down
-          ? `Input.action_press(${gdString(s.input)})`
-          : `Input.action_release(${gdString(s.input)})`;
-    byFrame.set(s.frame, [...(byFrame.get(s.frame) ?? []), call]);
-  }
-  const cases = [...byFrame.entries()].map(([f, calls]) => `\t\t${f}:\n${calls.map((c) => `\t\t\t${c}`).join("\n")}`).join("\n");
+        ? eventCode(s.input).replace(/\bdown\)$/, `${s.down})`)
+        : extra.actionEvents
+          ? `_action(${gdString(s.input)}, ${s.down})`
+          : s.down
+            ? `Input.action_press(${gdString(s.input)})`
+            : `Input.action_release(${gdString(s.input)})`;
+  const caseTable = (list: InputStep[], indent: string): string => {
+    const byFrame = new Map<number, string[]>();
+    for (const s of list) byFrame.set(s.frame, [...(byFrame.get(s.frame) ?? []), stepCall(s)]);
+    return [...byFrame.entries()].map(([f, calls]) => `${indent}${f}:\n${calls.map((c) => `${indent}\t${c}`).join("\n")}`).join("\n");
+  };
+  const byFrame = new Map<number, InputStep[]>();
+  for (const s of steps) byFrame.set(s.frame, [...(byFrame.get(s.frame) ?? []), s]);
+  const cases = caseTable(steps, "\t\t");
+  // One timeline per cycle (godot_feel's sweeps): a match on the cycle, then on the frame.
+  const timelines = extra.cycles?.timelines?.map((t) => parseTimeline(t));
+  const timelineCases = timelines
+    ?.map((list, i) => (list.length ? `\t\t${i}:\n\t\t\tmatch frame:\n${caseTable(list, "\t\t\t\t")}` : ""))
+    .filter(Boolean)
+    .join("\n");
   const watchList = watch.map((w) => {
     const [node, prop] = splitWatch(w);
     return `[${gdString(node)}, ${gdString(prop)}, ${gdString(w)}]`;
@@ -599,6 +759,8 @@ export function playScript(scene: string, steps: InputStep[], watch: string[], f
   const cycles = extra.cycles;
   const monkey = extra.monkey;
   const trace = extra.trace === true;
+  const probe = extra.probe;
+  const driver = extra.driver;
   return `extends SceneTree
 # Written by godotwright play; removed after the run.
 # Godot compiles this script with the project's warning settings, and one set to error would stop the run.
@@ -613,7 +775,7 @@ var UNTIL: Array = ${untilList}
 const SIGNALS: Array = [${signalList.join(", ")}]
 const PERF_FROM := ${extra.perfFrom ?? -1}
 var CAPTURES: Dictionary = {${(extra.captures ?? []).map((c) => `${c.frame}: ${gdString(c.out)}`).join(", ")}}
-${cycles ? `const CYCLES := ${cycles.count}\nconst CYCLE_FRAMES := ${cycles.frames}\nconst RELOAD := ${cycles.reload !== false}\n` : ""}
+${cycles ? `const CYCLES := ${timelines ? timelines.length : cycles.count}\nconst CYCLE_FRAMES := ${cycles.frames}\nconst RELOAD := ${cycles.reload !== false}\n# Leak snapshots after each cycle (godot_leaks); a sweep of timelines (godot_feel) only marks the cycle.\nconst SNAPSHOTS := ${!timelines}\n` : ""}${probe ? `const PROBE := ${gdString(probe.node)}\nconst PROBE_GPU := ${extra.gpu === true}\n` : ""}
 var _frame := 0
 var _drawn := -1
 var _scene: Node
@@ -625,10 +787,10 @@ var _perf := {"frame": [], "physics": [], "process": [], "nodes": [], "orphans":
 var _click_at := {}
 var _done := false
 var _scene_path := ""
-${cycles ? CYCLE_VARS : ""}${monkey ? monkeyVars(monkey) : ""}
+${cycles ? CYCLE_VARS : ""}${monkey ? monkeyVars(monkey) : ""}${driver ? `${driver.vars}\n` : ""}
 
 func _initialize() -> void:
-${extra.rngSeed !== undefined ? `\tseed(${extra.rngSeed})\n` : ""}${
+${extra.rngSeed !== undefined ? `\tseed(${extra.rngSeed})\n` : ""}${extra.gpu ? "\tRenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)\n" : ""}${
     extra.screen
       ? `\t# A headless window is 64x64 and cannot be resized: lay the game out at its own size, so its buttons are on screen.
 \tif DisplayServer.get_name() == "headless":
@@ -678,8 +840,10 @@ func _on_physics_start() -> void:
 
 ## Runs once per frame, after the physics step: sample frame _frame, then give the input for the next one.
 func _on_frame_done() -> void:
+	if _done:
+		return
 	_drawn = _frame
-${cycles ? "\t_cycle_step()\n\treturn\n" : ""}	if PERF_FROM >= 0:
+${probe ? "\t_probe()\n" : ""}${cycles ? "\t_cycle_step()\n\treturn\n" : ""}	if PERF_FROM >= 0:
 		_t_process = Time.get_ticks_usec()
 		if _frame >= PERF_FROM:
 			_perf.physics.append(_t_process - _t_physics)
@@ -717,7 +881,17 @@ func _on_post_draw() -> void:
 func _apply(frame: int) -> void:
 ${trace ? `\t# Errors of this frame follow this line on stderr.\n\tprinterr("${MARK}_F ", frame)\n\tvar now := current_scene.scene_file_path if current_scene != null and is_instance_valid(current_scene) else ""\n\tif now != _scene_path:\n\t\t_scene_path = now\n\t\tprint("${MARK}_SCENE ", JSON.stringify([frame, now]))\n` : ""}	match frame:
 ${cases || "\t\t_:\n\t\t\tpass"}
-${monkey ? "\t_monkey(frame)\n" : ""}${cycles ? CYCLE_FUNCS : ""}${monkey ? MONKEY_FUNCS : ""}
+${timelines ? `\t_timeline(frame)\n` : ""}${monkey ? "\t_monkey(frame)\n" : ""}${driver ? "\t_drive(frame)\n" : ""}${
+    timelines
+      ? `
+
+## The timeline of the current cycle.
+func _timeline(frame: int) -> void:
+\tmatch _cycle:
+${timelineCases || "\t\t_:\n\t\t\tpass"}
+`
+      : ""
+  }${cycles ? CYCLE_FUNCS : ""}${monkey ? MONKEY_FUNCS : ""}${probe ? probeFuncs(Boolean(cycles)) : ""}${driver ? `${DRIVER_FUNCS}\n\n${driver.funcs}\n` : ""}
 
 ${trace ? `## The main loop ends here: after the last frame, or when the game itself called quit().
 func _finalize() -> void:
@@ -892,7 +1066,8 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
 
   // Catch the usual mistakes before Godot runs: an action that is not in the input map, a node that is not in the scene.
   const actions = new Set(settings.inputActions.map((a) => a.name));
-  for (const input of new Set([...steps.map((s) => s.input), ...(options.monkey?.actions ?? [])])) {
+  const sweep = (options.cycles?.timelines ?? []).flatMap((t) => parseTimeline(t).map((s) => s.input));
+  for (const input of new Set([...steps.map((s) => s.input), ...(options.monkey?.actions ?? []), ...sweep])) {
     if (/^[A-Za-z]+:/.test(input)) continue;
     if (!actions.has(input) && !input.startsWith("ui_")) warnings.push(`"${input}" is not an input action in project.godot, so pressing it does nothing (add it with godotwright project input add)`);
   }
@@ -909,7 +1084,8 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
   const width = options.size?.width ?? 640;
   const height = options.size?.height ?? 360;
   if (!(width >= 16 && width <= 3840 && height >= 16 && height <= 2160)) throw new PlayError("size must be from 16x16 to 3840x2160");
-  const how = captures.length ? screen() : { command: "", prefix: [] };
+  const display = options.display === true;
+  const how = captures.length || display ? screen() : { command: "", prefix: [] };
   if ("error" in how) throw new PlayError(how.error);
 
   const bin = findGodot(options.godot);
@@ -932,6 +1108,9 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ...(options.rngSeed !== undefined ? { rngSeed: options.rngSeed } : {}),
       ...(options.trace ? { trace: true } : {}),
       ...(options.actionEvents ? { actionEvents: true } : {}),
+      ...(options.probe ? { probe: options.probe } : {}),
+      ...(options.driver ? { driver: options.driver } : {}),
+      ...(display && options.probe ? { gpu: true } : {}),
       // Clicks need the game laid out at its own size; a run without them stays as it always was.
       ...(options.monkey || options.trace || steps.some((s) => s.input.startsWith(CLICK))
         ? { screen: { width: Number(settings.values["display/window/size/viewport_width"] ?? 1152) || 1152, height: Number(settings.values["display/window/size/viewport_height"] ?? 648) || 648 } }
@@ -948,10 +1127,13 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
   try {
     // A fixed frame rate makes every run the same: one physics step per frame, whatever the machine.
     // Captures need a picture, so that run draws (Compatibility renderer, a window of the given size) instead of --headless.
-    const run = captures.length
-      ? ["--path", root, "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", `${width}x${height}`, "--audio-driver", "Dummy"]
-      : base;
-    const args = [...run, ...(options.verbose ? ["--verbose"] : []), "--fixed-fps", String(fps), "-s", `res://${PLAY_DIR}/play.gd`];
+    // A display run draws with the project's own renderer in real time, so frame pacing and GPU time are the real ones.
+    const run = display
+      ? ["--path", root, "--resolution", `${width}x${height}`]
+      : captures.length
+        ? ["--path", root, "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", `${width}x${height}`, "--audio-driver", "Dummy"]
+        : base;
+    const args = [...run, ...(options.verbose ? ["--verbose"] : []), ...(display ? [] : ["--fixed-fps", String(fps)]), "-s", `res://${PLAY_DIR}/play.gd`];
     const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, ...(env ? { env } : {}) });
     // Godot's own clean-up at exit comes after the exit mark: with --verbose it lists what was still alive.
     const exitAt = result.stderr.indexOf(`${MARK}_EXIT`);
@@ -967,8 +1149,17 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
     const scenes: { frame: number; scene: string }[] = [];
     let quitFrame: number | undefined;
     const rest: string[] = [];
+    const probe: ProbeSample[] = [];
+    const data: unknown[] = [];
     for (const line of result.stdout.split(/\r?\n/)) {
-      if (line.startsWith(`${MARK} `)) {
+      if (line.startsWith("GODOTWRIGHT_FEEL ")) {
+        const sample = probeSample(JSON.parse(line.slice(17)) as unknown[]);
+        if (sample) probe.push(sample);
+      } else if (line.startsWith(`${MARK}_DATA `)) {
+        data.push(JSON.parse(line.slice(MARK.length + 6)));
+      } else if (line.startsWith(`${MARK}_CYCLE `)) {
+        // A sweep's cycle mark: nothing to keep.
+      } else if (line.startsWith(`${MARK} `)) {
         const [frame, values] = JSON.parse(line.slice(MARK.length + 1)) as [number, Record<string, string>];
         samples.push({ frame, values });
       } else if (line.startsWith(`${MARK}_SIGNAL `)) {
@@ -1001,7 +1192,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
     }
     for (const m of result.stderr.matchAll(new RegExp(`${MARK}_NOSIGNAL (\\S+)`, "g"))) warnings.push(`${m[1]} is not a signal of a node in the scene, so it was not recorded`);
     const diagnostics = parseGodotLog(options.verbose ? runErr : result.stderr, "play")
-      .filter((d) => (d.file !== `res://${PLAY_DIR}/play.gd` || d.severity === "error") && !(captures.length && /V-Sync|ALSA|audio/i.test(d.message)))
+      .filter((d) => (d.file !== `res://${PLAY_DIR}/play.gd` || d.severity === "error") && !((captures.length || options.display) && /V-Sync|ALSA|audio/i.test(d.message)))
       // What Godot reports as leaked when it exits, after the last frame, is not an error of the run (as in godot_check).
       .map((d) => (EXIT_LEAK.test(d.message) ? { ...d, severity: "warning" as const, message: `at exit: ${d.message}` } : d));
     const loadFailed = result.stderr.includes(`${MARK}_FAILED`);
@@ -1025,7 +1216,9 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ...(machine.adapter ? { adapter: machine.adapter } : {}),
       ...(options.cycles ? { snapshots } : {}),
       ...(options.verbose ? { atExit: parseExitLeaks(`${result.stdout}\n${result.stderr}`) } : {}),
-      ...(options.monkey ? { recorded: recorded.join("; ") } : {}),
+      ...(options.monkey || options.driver ? { recorded: recorded.join("; ") } : {}),
+      ...(options.probe ? { probe } : {}),
+      ...(options.driver ? { data } : {}),
       ...(options.trace ? { ...traceOf(runErr, diagnostics), scenes, ...(quitFrame !== undefined ? { quitFrame } : {}) } : {}),
       exit: { code: result.code, ...(result.signal ? { signal: result.signal } : {}), timedOut: result.timedOut },
     };

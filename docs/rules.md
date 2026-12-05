@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-160 rules used by `godotwright review`, including checks for shaders and C# scripts.
+163 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -74,6 +74,7 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `performance/audio-play-every-frame` | warning | Sound restarted every frame | Call play() once on the event (is_action_just_pressed, a signal, a state change) or only when the player is not playing (if not player.playing). |
 | `performance/empty-callback` | info | Empty per-frame callback | Delete the empty function; Godot calls it every frame. |
 | `performance/get-image-in-loop` | warning | Texture read back from the GPU in a loop | Keep the Image you uploaded, or call get_image() once outside the loop. |
 | `performance/huge-scene` | info | Very large scene | Split the scene into sub-scenes, or use MultiMesh/GridMap for repeated objects. |
@@ -140,6 +141,8 @@ to preview available mechanical fixes.
 | --- | --- | --- | --- |
 | `structure/animation-missing-node` | warning | Animation track on a missing node | Fix the track path (relative to the AnimationPlayer's root_node), or remove the track. |
 | `structure/animation-unknown-property` | warning | Animation track on a misspelled property | Use the property the node has (the message names the nearest), or remove the track. |
+| `structure/audio-3d-no-attenuation` | info | 3D sound without distance attenuation | Set attenuation_model to inverse, inverse square or log (and max_distance), or use a plain AudioStreamPlayer for a sound that is not in the world. |
+| `structure/audio-player-no-stream` | warning | Audio player without a stream | Set the player's stream to a sound file (godot_sound generate makes one), or give it one in code before play(). |
 | `structure/bad-connection` | error | Broken signal connection | Fix the connection in the scene, or add the missing method or signal. |
 | `structure/broken-reference` | error | Broken reference | Fix the path or uid, or restore the missing file. |
 | `structure/connection-arguments` | error | Connected method takes the wrong number of arguments | Give the method the signal's parameters (defaults for the ones it may skip), or use binds/unbinds in the connection. |

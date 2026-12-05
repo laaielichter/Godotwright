@@ -121,6 +121,14 @@ import { formatFormatReport, formatProjectAll } from "../format/project.js";
 import { formatUidSync, syncUids } from "../uid/sync.js";
 import { addonState, editorCall, EditorBridgeError, EditorInstallError, EDITOR_OP_NAMES, formatAddonState, formatEditorOps, formatEditorResult, formatInstall, formatUninstall, installAddon, LIVE_ADDON, uninstallAddon } from "../editor/index.js";
 import { capture, formatCapture } from "../capture/capture.js";
+import { feel, FEEL_PROBES, FeelError } from "../feel/feel.js";
+import { formatFeel } from "../feel/format.js";
+import { GENRES, FeelConfigError } from "../feel/targets.js";
+import { formatSound, sound, SoundError } from "../sound/sound.js";
+import { PRESETS } from "../sound/synth.js";
+import { WireError } from "../sound/wire.js";
+import { playtest, PlaytestError } from "../playtest/playtest.js";
+import { formatPlaytest } from "../playtest/format.js";
 import { formatLive, live } from "../live/live.js";
 import { formatLook, look } from "../look/look.js";
 import { formatTune, tune } from "../tune/tune.js";
@@ -1841,6 +1849,162 @@ export function createServer(options: ServerOptions = {}): McpServer {
       } catch (error) {
         if (error instanceof GodotNotFoundError) return failure(error.message);
         return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  tool(
+    "godot_feel",
+    {
+      title: "Measure how a character controller feels",
+      description:
+        "Put the actor's scene in an arena and play input sweeps headless at a fixed frame rate, so the numbers are the same on every run: input latency, frames to top speed and to stop, turn-around, top speed, the jump (apex height and in tiles, time to apex, airtime, fall/rise gravity ratio, hang at the apex, variable jump height), coyote time and jump buffer in frames, camera lag and jerk, and hit-stop. Each number is judged against a genre's ranges (or .godotwright/feel.json) with a hint naming the value to change; curves.csv holds every frame. display: true also runs it on a screen in real time for frame pacing and GPU time (never a failure). save keeps the jump as a regression scenario for godotwright ci. An error result when a metric is outside its target. Run it after every change to movement or combat code.",
+      inputSchema: {
+        path: pathParam,
+        actor: z.string().optional().describe("the actor: a res:// scene, or a node in scene (default: found from the project)"),
+        scene: z.string().optional().describe("the level the actor is in (default the main scene)"),
+        genre: z.enum(GENRES).optional().describe("the targets to judge against (default platformer, or feel.json)"),
+        probes: z.array(z.enum(FEEL_PROBES as [string, ...string[]])).optional().describe("what to measure (default all but pacing)"),
+        actions: z.object({ left: z.string().optional(), right: z.string().optional(), jump: z.string().optional(), hit: z.string().optional() }).optional().describe("input actions (default: the ones the actor's script reads)"),
+        tile: z.number().positive().optional().describe("tile size, for the apex in tiles"),
+        display: z.boolean().optional().describe("also measure frame pacing and GPU time on a screen"),
+        save: z.string().optional().describe("save the jump as a scenario of this name"),
+        overwrite: z.boolean().optional().describe("replace a saved scenario of that name"),
+        timeout_seconds: z.number().int().min(10).max(3600).optional().describe("timeout per Godot run (default 300)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        const r = await feel(where(a.path), {
+          godot: options.godot,
+          ...(a.actor ? { actor: a.actor } : {}),
+          ...(a.scene ? { scene: a.scene } : {}),
+          ...(a.genre ? { genre: a.genre } : {}),
+          ...(a.probes ? { probes: a.probes as typeof FEEL_PROBES } : {}),
+          ...(a.actions ? { actions: a.actions } : {}),
+          ...(a.tile ? { tile: a.tile } : {}),
+          ...(a.display ? { display: true } : {}),
+          ...(a.save ? { save: a.save } : {}),
+          ...(a.overwrite ? { overwrite: true } : {}),
+          ...(a.timeout_seconds ? { timeoutMs: a.timeout_seconds * 1000 } : {}),
+        });
+        return r.failed ? failure(formatFeel(r)) : text(formatFeel(r));
+      } catch (error) {
+        if (error instanceof GodotNotFoundError) return failure(`${error.message}\nWithout Godot, godot_review checks the movement code statically.`);
+        if (error instanceof FeelError || error instanceof FeelConfigError || error instanceof PlayError || error instanceof ProjectNotFoundError) return failure(error.message);
+        throw error;
+      }
+    },
+  );
+
+  tool(
+    "godot_sound",
+    {
+      title: "Find, measure, make and wire game sounds",
+      description:
+        "The sound of a game. op scan (no Godot): audio players without a stream, play() every frame, 3D players without attenuation, unknown or unused buses, gameplay events (jump, shoot, damage, death, pickup, explosion, land) whose code plays no sound, players nothing plays, everything on Master. op measure: each .wav (and .ogg header, or .ogg loudness with render: true through Godot) as a game sound: loudness (LUFS), true peak (keep under -1 dBTP), clipping, silence before it starts, and sounds of one kind more than 3 LU apart. op generate: a seeded sound effect from a preset (jump, shoot, hit, pickup, explosion, powerup, blip, land, step) with optional params, normalized to -3 dBTP, as 44.1 kHz WAV; the same preset and seed give the same bytes. Dry run unless write (default file res://audio/sfx/<preset>_<seed>.wav). op wire: adds an AudioStreamPlayer with the stream to a scene and a .play() line in a function of the parent's script (dry run unless write; godot_undo takes it back). After changing audio, run op scan.",
+      inputSchema: {
+        path: pathParam,
+        op: z.enum(["scan", "measure", "generate", "wire"]).describe("what to do"),
+        files: z.array(z.string()).optional().describe("measure: res:// files or folders (default every .wav and .ogg)"),
+        render: z.boolean().optional().describe("measure: render .ogg files with Godot to measure their loudness"),
+        preset: z.enum(PRESETS).optional().describe("generate: the kind of sound"),
+        seed: z.number().int().optional().describe("generate: the variation (default 1)"),
+        params: z.record(z.string(), z.union([z.number(), z.string()])).optional().describe("generate: synth parameters over the preset (freq, slide, sustain, decay, wave, ...)"),
+        peak: z.number().max(-0.5).optional().describe("generate: true-peak target in dBTP (default -3)"),
+        out: z.string().optional().describe("generate: the res:// .wav to write"),
+        overwrite: z.boolean().optional().describe("generate: replace an existing file"),
+        scene: z.string().optional().describe("wire: the res:// scene"),
+        parent: z.string().optional().describe("wire: the node the player goes under (default the root)"),
+        name: z.string().optional().describe("wire: the player's name, e.g. JumpSound"),
+        stream: z.string().optional().describe("wire: the res:// sound"),
+        type: z.enum(["AudioStreamPlayer", "AudioStreamPlayer2D", "AudioStreamPlayer3D"]).optional().describe("wire: the player type (default AudioStreamPlayer)"),
+        bus: z.string().optional().describe("wire: the bus"),
+        function: z.string().optional().describe("wire: the function of the parent's script that plays it"),
+        after: z.string().optional().describe("wire: put the play() after the first line of the function that contains this text"),
+        write: z.boolean().optional().describe("generate and wire: write the files (default: dry run)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        if (a.op === "wire" && (!a.scene || !a.name || !a.stream)) return failure("op wire needs scene, name and stream");
+        const r = await sound(where(a.path), {
+          op: a.op,
+          godot: options.godot,
+          ...(a.files ? { files: a.files } : {}),
+          ...(a.render ? { render: true } : {}),
+          ...(a.preset ? { preset: a.preset } : {}),
+          ...(a.seed !== undefined ? { seed: a.seed } : {}),
+          ...(a.params ? { params: a.params as never } : {}),
+          ...(a.peak !== undefined ? { peak: a.peak } : {}),
+          ...(a.out ? { out: a.out } : {}),
+          ...(a.overwrite ? { overwrite: true } : {}),
+          ...(a.write ? { write: true } : {}),
+          ...(a.op === "wire"
+            ? { wire: { scene: a.scene!, name: a.name!, stream: a.stream!, ...(a.parent ? { parent: a.parent } : {}), ...(a.type ? { type: a.type } : {}), ...(a.bus ? { bus: a.bus } : {}), ...(a.function ? { function: a.function } : {}), ...(a.after ? { after: a.after } : {}) } }
+            : {}),
+        });
+        const body = formatSound(r);
+        const bad = (r.op === "scan" && r.scan.issues.some((i) => i.severity !== "info")) || (r.op === "measure" && (r.measure.sounds.some((s) => s.problems.length) || r.measure.spread.length > 0));
+        return bad ? failure(body) : text(body);
+      } catch (error) {
+        if (error instanceof GodotNotFoundError) return failure(`${error.message}\nWithout Godot, measure reads .wav files and .ogg headers; leave render out.`);
+        if (error instanceof SoundError || error instanceof WireError || error instanceof ProjectNotFoundError) return failure(error.message);
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  );
+
+  tool(
+    "godot_playtest",
+    {
+      title: "Play a level to its goal: completable, stuck or soft-locked",
+      description:
+        "Play a 2D platformer level to its goals the way a player would, headless. It reads the level (TileMapLayers, static bodies, hazards, springs, moving platforms, goals), measures the actor's jump with godot_feel, finds a path on the grid and drives the actor along it with the real controls, then says whether the level is completable and in how many frames, which goal cannot be reached and the nearest place the player can get to (with a map), where the player got stuck, places the player can fall into but never leave (soft locks), and deaths or respawns. Goals: reach:<node>, reach:group:<group>, collect:<group>, signal:<Node>.<signal>, until:<GDScript condition> (default: a goal group or a node named Goal, Exit, Finish or Flag). op plan says what it would do without Godot; op replay plays a recorded timeline. save keeps the run as a scenario (shrink first to keep only the presses that matter). 3D levels need a NavigationRegion3D and get a navigation-path check. An error result when the level is not completable or the player gets stuck.",
+      inputSchema: {
+        path: pathParam,
+        op: z.enum(["run", "plan", "replay"]).optional().describe("run (default), plan (no Godot) or replay"),
+        scene: z.string().optional().describe("the level (default the main scene)"),
+        actor: z.string().optional().describe("the player's node (default: group player, else the first CharacterBody)"),
+        goals: z.array(z.string()).optional().describe('goals, e.g. ["reach:Exit", "collect:coins"]'),
+        frames: z.number().int().min(60).max(36_000).optional().describe("frames to play at most (default 3600)"),
+        seed: z.number().int().optional().describe("seed for the choices the pilot makes"),
+        reach: z.object({ up: z.number().int().min(0), across: z.number().int().min(0), springUp: z.number().int().min(0).optional() }).optional().describe("jump reach in cells (default measured)"),
+        actions: z.object({ left: z.string().optional(), right: z.string().optional(), jump: z.string().optional() }).optional().describe("input actions"),
+        input: z.string().optional().describe("replay: the timeline (a run's recorded)"),
+        save: z.string().optional().describe("save the run as a scenario of this name"),
+        shrink: z.boolean().optional().describe("shrink the recording before saving"),
+        overwrite: z.boolean().optional().describe("replace a saved scenario"),
+        timeout_seconds: z.number().int().min(10).max(3600).optional().describe("timeout per Godot run (default 300)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        const r = await playtest(where(a.path), {
+          godot: options.godot,
+          ...(a.op ? { op: a.op } : {}),
+          ...(a.scene ? { scene: a.scene } : {}),
+          ...(a.actor ? { actor: a.actor } : {}),
+          ...(a.goals ? { goals: a.goals } : {}),
+          ...(a.frames ? { frames: a.frames } : {}),
+          ...(a.seed !== undefined ? { seed: a.seed } : {}),
+          ...(a.reach ? { reach: a.reach } : {}),
+          ...(a.actions ? { actions: a.actions } : {}),
+          ...(a.input ? { input: a.input } : {}),
+          ...(a.save ? { save: a.save } : {}),
+          ...(a.shrink ? { shrink: true } : {}),
+          ...(a.overwrite ? { overwrite: true } : {}),
+          ...(a.timeout_seconds ? { timeoutMs: a.timeout_seconds * 1000 } : {}),
+        });
+        const body = formatPlaytest(r);
+        return r.verdict === "not completable" || r.verdict === "blocked" || r.softlocks.length || (r.saved && !r.saved.ok) ? failure(body) : text(body);
+      } catch (error) {
+        if (error instanceof GodotNotFoundError) return failure(`${error.message}\nop plan works without Godot.`);
+        if (error instanceof PlaytestError || error instanceof FeelError || error instanceof PlayError || error instanceof ProjectNotFoundError) return failure(error.message);
+        throw error;
       }
     },
   );
