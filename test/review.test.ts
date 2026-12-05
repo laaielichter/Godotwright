@@ -1661,6 +1661,39 @@ describe("runtime pitfalls from real projects", () => {
     ]);
   });
 
+  it("api/other-language-syntax: keeps physical lines inside a compacted array", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "extends Node",
+        "func probe(flag: bool) -> void:",
+        "\tvar values := [",
+        '\t\t"' + "x".repeat(21_000) + '? this is a string",',
+        "\t\tflag ? 1 : 0,",
+        "\t]",
+      ].join("\n"),
+    });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    expect(findings.map((f) => [f.line, f.severity, f.message])).toEqual([
+      [5, "error", 'GDScript has no "a ? b : c". Write: a if condition else b'],
+    ]);
+  });
+
+  it("api/other-language-syntax: gives generic advice for a long ternary operand", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "extends Node",
+        "func probe(flag: bool) -> void:",
+        '\tvar label := flag ? 1 : "' + "x".repeat(21_000) + '"',
+      ].join("\n"),
+    });
+    const findings = reviewProject(root).findings.filter((f) => f.rule === "api/other-language-syntax");
+    expect(findings.map((f) => [f.line, f.severity, f.message])).toEqual([
+      [3, "error", 'GDScript has no "a ? b : c". Write: a if condition else b'],
+    ]);
+  });
+
   it("quality/find-children-unowned: find_children() in a script that adds nodes", () => {
     const code = 'extends Node\n\n\nfunc _ready() -> void:\n\tadd_child(Node3D.new())\n\tprint(find_children("*", "Node3D"))\n';
     expect(run(code, "quality/find-children-unowned")).toEqual([6]);

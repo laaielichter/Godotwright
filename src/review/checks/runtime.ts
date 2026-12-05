@@ -1,4 +1,5 @@
 import { IDENT, splitAnnotations, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
+import { uncollapsed } from "../long-lines.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
 import { splitStatements, statementSpans } from "./api.js";
@@ -23,6 +24,7 @@ const MATCH_HEADER = /^match(?!\p{XID_Continue}).+:$/u;
 const POSTFIX_STEP = new RegExp(String.raw`^(${IDENT}(?:\s*\.\s*${IDENT})*)\s*(\+\+|--)$`, "u");
 const ELSE_IF = /^else\s+if(?!\p{XID_Continue})/u;
 const TERNARY_KEYWORD = /(?<!\p{XID_Continue})(?:if|else)(?!\p{XID_Continue})/u;
+const MAX_TERNARY_SOURCE_LENGTH = 200;
 
 /** Index of the `=` in the first assignment token in bracket-masked code, or -1. */
 function assignmentAt(top: string): number {
@@ -35,9 +37,10 @@ function assignmentAt(top: string): number {
 
 function ternarySuggestion(code: string, text: string, question: number): string {
   const generic = "a if condition else b";
+  if (text.length > MAX_TERNARY_SOURCE_LENGTH || code.indexOf("?", question + 1) >= 0) return generic;
   const top = topLevel(code);
   const assignment = assignmentAt(top);
-  if (assignment > question || code.lastIndexOf("?") !== question) return generic;
+  if (assignment > question) return generic;
   // A whole expression, optionally after an assignment or return. Leave nested and ambiguous cases generic.
   const start = assignment >= 0 ? assignment + 1 : (/^return(?!\p{XID_Continue})\s*/u.exec(code)?.[0].length ?? 0);
   const expression = top.slice(start);
@@ -54,12 +57,12 @@ function ternarySuggestion(code: string, text: string, question: number): string
 function checkOtherLanguageSyntax(lines: LogicalLine[], path: string): Finding[] {
   const out: Finding[] = [];
   const reported = new Set<number>();
+  let nextLineStart = 0;
   const report = (logical: LogicalLine, offset: number, message: string) => {
-    let line = logical.line;
-    for (const start of logical.lineStarts ?? []) {
-      if (start.offset > offset) break;
-      line = start.line;
-    }
+    // Candidates arrive in source order, so each physical line boundary is visited once.
+    const starts = logical.lineStarts;
+    while ((starts?.[nextLineStart]?.offset ?? Infinity) <= offset) nextLineStart++;
+    const line = starts?.[nextLineStart - 1]?.line ?? logical.line;
     if (reported.has(line)) return;
     reported.add(line);
     out.push(finding("api/other-language-syntax", path, line, message));
@@ -67,9 +70,11 @@ function checkOtherLanguageSyntax(lines: LogicalLine[], path: string): Finding[]
 
   const parents: LogicalLine[] = [];
   let previous: LogicalLine | undefined;
-  for (const { line, start, end } of statementSpans(lines)) {
+  // Compaction can hide a question mark inside an array or erase the contents of a ternary operand.
+  for (const { line, start, end } of statementSpans(lines.map(uncollapsed))) {
     const first = line !== previous;
     if (first) {
+      nextLineStart = 0;
       if (previous && previous.indent < line.indent) parents.push(previous);
       while ((parents.at(-1)?.indent ?? -1) >= line.indent) parents.pop();
       previous = line;
@@ -81,9 +86,12 @@ function checkOtherLanguageSyntax(lines: LogicalLine[], path: string): Finding[]
       const replacement = !tail || tail.startsWith(":") ? "elif condition:" : `elif ${tail}`;
       report(line, start, `GDScript has no "else if". Write: ${replacement}`);
     }
-    for (const question of code.matchAll(/\?/g)) {
-      const replacement = ternarySuggestion(code, line.text.slice(start, end), question.index);
-      report(line, start + question.index, `GDScript has no "a ? b : c". Write: ${replacement}`);
+    const firstQuestion = code.indexOf("?");
+    if (firstQuestion >= 0) {
+      const replacement = ternarySuggestion(code, line.text.slice(start, end), firstQuestion);
+      for (let question = firstQuestion; question >= 0; question = code.indexOf("?", question + 1)) {
+        report(line, start + question, `GDScript has no "a ? b : c". Write: ${replacement}`);
+      }
     }
     // A postfix step ends the statement and comes after any finding in its header.
     if (!code.endsWith("++") && !code.endsWith("--")) continue;
