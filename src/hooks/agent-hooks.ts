@@ -84,7 +84,7 @@ function stateDir(context: HookContext): string {
 }
 
 function statePath(context: HookContext, session: string): string {
-  const id = createHash("sha1").update(session).digest("hex").slice(0, 16);
+  const id = createHash("sha256").update(session).digest("hex").slice(0, 16);
   return join(stateDir(context), `${id}.json`);
 }
 
