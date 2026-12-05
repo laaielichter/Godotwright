@@ -1,7 +1,7 @@
 # Traducción del README de Godotwright
 
-Esta es una traducción al español de la parte inicial del [README.md](../../README.md) en inglés, para la versión de
-Godotwright **0.13.0**. El README en inglés sigue siendo la fuente de verdad.
+Esta es una traducción al español de la parte inicial del [README.md](../../README.md) en inglés, escrita para la versión
+0.13.0 de Godotwright; la versión actual es la **0.16.0**. El README en inglés sigue siendo la fuente de verdad.
 
 Los agentes de código aprendieron Godot con años de tutoriales de Godot 3. Escriben `yield`, `export var` y
 `KinematicBody2D`, inventan métodos y conectan señales a nodos que no están en la escena. Godotwright es el control entre

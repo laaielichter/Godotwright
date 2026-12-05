@@ -1847,10 +1847,12 @@ The Claude Code plugin puts Godotwright in Claude's loop, so it does not depend 
 - **Skills Claude uses on its own:** the Godot workflow, and `debug`, `perf`, `vehicles`, `world`, `model` and `patch`
   (changes to a shipped game with preflight, receipts and rollback).
 - **Skills you start:** `/godotwright:review` (review the project and fix what it finds), `/godotwright:port` (port
-  Godot 3 code to Godot 4) and `/godotwright:learn` (teach Godotwright what the session learned).
-- **Seven subagents:** `godot-reviewer` (verified review), `godot-debugger` (root cause), `godot-migrator` (Godot 3 to 4),
-  `godot-performance` (measurements), `godot-shader-specialist` (shaders and materials), `godot-model-builder` (3D assets)
-  and `godot-test-engineer` (unit, gameplay and visual regressions). Delegate a focused task; edits require an
+  Godot 3 code to Godot 4), `/godotwright:learn` (teach Godotwright what the session learned) and `/godotwright:dream`
+  (look back at past sessions and apply the proposals you approve).
+- **Eight subagents:** `godot-reviewer` (verified review), `godot-debugger` (root cause), `godot-migrator` (Godot 3 to 4),
+  `godot-performance` (measurements), `godot-shader-specialist` (shaders and materials), `godot-model-builder` (3D assets),
+  `godot-test-engineer` (unit, gameplay and visual regressions) and `godot-dreamer` (turns what past sessions learned
+  into lessons, applying only what you approve). Delegate a focused task; edits require an
   implementation request. Missing engine and renderer checks are reported, not counted as passes.
 On Claude Code older than 2.1.275, run `/plugin marketplace add laaielichter/Godotwright` and then
 `/plugin install godotwright@godotwright`. Only the MCP server, without the skills:
