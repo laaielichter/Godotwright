@@ -1,0 +1,13 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://box.gd" id="1_box"]
+
+[node name="Main" type="Node2D"]
+
+[node name="Box" type="ColorRect" parent="."]
+offset_left = 40.0
+offset_top = 30.0
+offset_right = 140.0
+offset_bottom = 90.0
+color = Color(1, 0, 0, 1)
+script = ExtResource("1_box")

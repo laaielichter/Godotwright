@@ -436,6 +436,20 @@ export function contactShadow(beauty: RgbaImage, noshadow: RgbaImage, idm: Int8A
 const r1 = (v: number) => Math.round(v * 10) / 10;
 
 /** The text of a look: score, frame, verdicts, one line per object, claims. */
+/**
+ * What godot_check look adds after a check: one render of the scene (default the main scene), its score and the
+ * problems seen, in a few lines. A look that cannot run (no Godot, no display or xvfb-run) says why instead.
+ */
+export async function checkLook(path: string, options: { godot?: string; scene?: string; timeoutMs?: number } = {}): Promise<string[]> {
+  try {
+    const r = await look(path, { ...(options.godot ? { godot: options.godot } : {}), ...(options.scene ? { scene: options.scene } : {}), ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) });
+    const bad = r.verdicts.filter((v) => v.severity !== "info");
+    return [`look of ${r.scene}: score ${r.score}/100${bad.length ? `, ${bad.length} problem${bad.length === 1 ? "" : "s"}:` : ", nothing wrong seen"}`, ...bad.slice(0, 6).map((v) => `  ${v.severity}: ${v.message} [${v.rule}]`), ...(bad.length ? ["  godot_look shows every object and the annotated picture"] : [])];
+  } catch (error) {
+    return [`look: skipped (${error instanceof Error ? error.message.split("\n")[0] : String(error)})`];
+  }
+}
+
 export function formatLook(r: LookReport & { diagnostics?: Diagnostic[] }): string {
   const out: string[] = [];
   const parts = Object.entries(r.parts).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(", ");

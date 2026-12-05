@@ -61,6 +61,12 @@ const list: ModelRule[] = [
   { id: "archetype/size", category: "archetype", severity: "warning", title: "Size far from what this kind of thing is", fix: "Check the unit: this is probably a scale mistake. Rescale to metres." },
   { id: "archetype/orientation", category: "archetype", severity: "warning", title: "The model points sideways", fix: "Turn the model so its front faces +Z and its length runs along z." },
   { id: "archetype/optional-part", category: "archetype", severity: "info", title: "Usual parts this model does not have", fix: "Add the parts you want; they are optional." },
+  { id: "asset/scale", category: "geometry", severity: "warning", title: "Imported at the wrong scale", fix: "Set the import's root scale (godot_asset op fix writes nodes/root_scale into the .import), or re-export in metres; a centimetre export is 100 times too big." },
+  { id: "asset/pivot", category: "rig", severity: "warning", title: "Origin far from the bottom centre", fix: "Move the origin to the bottom centre (godot_asset op fix shifts the root translation in the glTF), so the model stands on the point it is placed at and turns about its middle." },
+  { id: "asset/forward-axis", category: "rig", severity: "info", title: "Which way the front faces", fix: "Know the front: glTF and Vector3.MODEL_FRONT use +Z, look_at() and -basis.z use -Z; pass use_model_front to look_at() or turn the model 180 degrees in the scene that instances it." },
+  { id: "asset/no-collision", category: "rig", severity: "info", title: "No collision on import", fix: "Name a collision mesh with a -col or -colonly suffix, or turn on generate/physics for the mesh in the .import (godot_asset op fix with rules asset/no-collision)." },
+  { id: "asset/no-lod", category: "performance", severity: "warning", title: "Heavy mesh with LOD generation off", fix: "Turn meshes/generate_lods back on in the .import (godot_asset op fix), so Godot draws fewer triangles far away." },
+  { id: "asset/draw-calls", category: "performance", severity: "warning", title: "Many surfaces or duplicate materials", fix: "Merge materials that are the same and meshes that share one, so each instance costs fewer draw calls." },
   { id: "model/empty-geometry", category: "rig", severity: "warning", title: "No geometry in the file", fix: "Check the export: the file holds no triangles." },
 ];
 

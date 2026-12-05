@@ -32,6 +32,7 @@ import { learnCommand } from "./commands/learn.js";
 import { lessonsCommand } from "./commands/lessons.js";
 import { mcpCommand } from "./commands/mcp.js";
 import { modelCommand } from "./commands/model.js";
+import { assetCommand } from "./commands/asset.js";
 import { reviewCommand } from "./commands/review.js";
 import { migrateCommand } from "./commands/migrate.js";
 import { usagesCommand } from "./commands/usages.js";
@@ -112,6 +113,7 @@ export function createProgram(): Command {
     .addCommand(sceneCommand())
     .addCommand(resourceCommand())
     .addCommand(modelCommand())
+    .addCommand(assetCommand())
     .addCommand(mcpCommand())
     .addCommand(learnCommand())
     .addCommand(lessonsCommand())

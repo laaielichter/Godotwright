@@ -4,6 +4,7 @@ import { compareGodot, formatCompare } from "../check/compare.js";
 import { GodotNotFoundError } from "../check/godot.js";
 import { formatDiagnostic } from "../check/log.js";
 import { shaderSummary } from "../shaders/shaders.js";
+import { checkLook } from "../look/look.js";
 import { lessonHintsForMessages } from "../lessons/hints.js";
 import { plural } from "../scan/format.js";
 import { collect, parseNumber, writeOut } from "./output.js";
@@ -17,6 +18,7 @@ interface Options {
   exclude: string[];
   includeAddons?: boolean;
   shaders?: boolean;
+  look?: boolean;
   timeout: number;
   json?: boolean;
   verbose?: boolean;
@@ -50,6 +52,7 @@ export function checkCommand(): Command {
     .option("--exclude <dir>", "directory to skip, e.g. levels/old (repeatable); res://addons/ is skipped already", collect, [])
     .option("--include-addons", "also load res://addons/ (third-party code; its errors are not your project's)")
     .option("--shaders", "also draw every shader on the GPU, for what only the driver rejects (every .gdshader is compiled headless anyway; needs a display or xvfb-run)")
+    .option("--look", "also render the scene (or the main scene) once and judge how it looks, as godotwright look does (needs a display or xvfb-run)")
     .option("--timeout <seconds>", "timeout per Godot run", parseSeconds, 600)
     .option("--json", "print the result as JSON")
     .option("--verbose", "also print the raw Godot output")
@@ -111,6 +114,7 @@ export function checkCommand(): Command {
           if (result.overlay) lines.push(`overlay: ${result.overlay.note}`);
           if (result.csharp) lines.push(`C#: ${result.csharp.note}`);
           lines.push(...lessonHintsForMessages(result.diagnostics.map((d) => d.message)));
+          if (options.look) lines.push(...(await checkLook(path, { ...(options.godot ? { godot: options.godot } : {}), ...(options.scene ? { scene: options.scene } : {}), timeoutMs: options.timeout * 1000 })));
           writeOut(command, `${lines.join("\n")}\n`);
         }
         if (result.errors > 0) process.exitCode = 1;

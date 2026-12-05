@@ -224,6 +224,16 @@ Godotwright gets better with every use, without collecting anything personal.
     and a pit are reported, with tests.
     *Not yet:* the AAA bench tasks rerun with these tools; pacing and hit-stop on a real GPU; 3D playtests beyond
     navigation paths.
+39. **Models that import right, and the running game in the loop.** A model can be fine as a mesh and still arrive in
+    Godot 100 times too big, standing beside its origin, without collision or LODs; and an agent that edits a running
+    game never sees what its edit did there. `godot_asset` checks a `.glb` as Godot imports it and fixes it in the
+    `.import` (or moves the origin in the file, keeping its binary data); the edit hooks freeze the live game before an
+    edit and report what changed after it (errors, pixels and where, frame time, draw calls, memory), without a tool
+    call. ([docs/assets-and-loop.md](docs/assets-and-loop.md))
+    *Done when:* Godot 4.7.2 keeps a root scale fix and imports a model with a moved origin, and in a running game an
+    edited script's colour is reported in the right box while a script that prints errors blocks, with tests.
+    *Not yet:* the full AAA round with the hooks on (does tool data reach models that never call a tool?); the loop on a
+    real GPU and on Windows and macOS; `godot_asset` on real exported models (Blender, Sketchfab).
 
 ## After layer 1
 
@@ -272,6 +282,7 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 33: What competitors have, from the files (scene structure, tilemap cells, animations, formatter, metrics, new projects and scripts, export presets, translations), checked on a real project
 - [x] Step 36: Outside the tools: uid sync and check (`godot_uid`, `godotwright uid sync|check`), the errors of a game the user ran (`godot_logs`, `godotwright logs`), review ignores in code and `godotwright.json` (#150) and filters by rule, category and severity (#220), null flow, orphaned overrides, unset exports and missing returns (#190)
 - [x] Step 38: How the game plays and sounds (`godot_feel`, `godot_sound`, `godot_playtest`)
+- [x] Step 39: Models that import right (`godot_asset`) and the running game in the edit loop (the auto-loop hooks)
 - [x] Step 37: What nobody scripted (`godot_explore`, `godotwright explore`: a seeded monkey with shrinking, kept repros, the `click` step)
 - [x] Step 21, part 4: recipes placed inside a model spec (#149)
 - [ ] Step 19: Recipes for most archetypes

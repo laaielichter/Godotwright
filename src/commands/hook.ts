@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { Command, Option } from "commander";
-import { HOOK_EVENTS, runHook, type HookEvent, type HookInput } from "../hooks/agent-hooks.js";
+import { HOOK_EVENTS, runHookAsync, type HookEvent, type HookInput } from "../hooks/agent-hooks.js";
 import { writeOut } from "./output.js";
 
 /** Reads all of stdin; an empty string when nothing is piped in. */
@@ -31,6 +31,7 @@ export function hookCommand(): Command {
   return new Command("hook")
     .description(
       "run as a coding-agent hook (Claude Code hook JSON on stdin, hook JSON on stdout): pre-edit denies a write into a protected path, post-edit reviews an edited Godot file, " +
+        "both follow the edit into a game running with the live addon (the auto-loop: what changed, new errors block; off with GODOTWRIGHT_LIVE=0), " +
         "post-bash adds lessons under Godot errors in a command's output, stop names review errors left in changed files, " +
         "session-start describes the project. Says nothing when it has nothing to add or anything fails; GODOTWRIGHT_HOOKS=0 turns it off",
     )
@@ -44,7 +45,7 @@ export function hookCommand(): Command {
         const input = (raw.trim() ? JSON.parse(raw) : {}) as HookInput;
         // A plugin's own data folder keeps the per-session state when Claude Code gives one.
         const data = process.env["CLAUDE_PLUGIN_DATA"];
-        const output = runHook(event, input, data ? { stateDir: join(data, "hook-state") } : {});
+        const output = await runHookAsync(event, input, data ? { stateDir: join(data, "hook-state") } : {});
         if (output) writeOut(command, `${JSON.stringify(output)}\n`);
       } catch (error) {
         // A hook must never stand in the agent's way.

@@ -2,6 +2,31 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## 0.16.0 (assets and the auto-loop: 65 tools)
+
+### New
+
+- **`godot_asset` and `godotwright asset`: a 3D model as Godot imports it.** `check` (no Godot) reads a `.glb` or `.gltf` with its `.import` and finds: `asset/scale`, the size after the import's root scale against an archetype (`car`), a `model.contract.json` or what a game object can be, naming a centimetre export (100 times too big) or a millimetre one; `asset/pivot`, an origin far from the bottom centre; `asset/forward-axis` (info), which way the front faces from parts named front, nose, headlight or rear, against glTF's +Z and `look_at()`'s -Z; `asset/no-collision` (info), no `-col`/`-colonly` node and no `generate/physics`; `asset/no-lod`, a heavy mesh with LOD generation off; and `asset/draw-calls`, many surfaces per instance or materials that are the same under different names. `fix` writes the `.import` (`nodes/root_scale`, `meshes/generate_lods`, `generate/physics` per mesh node, each key checked as `godot_resource_edit` checks it) and moves the origin by rewriting the root translation in the glTF JSON, copying the binary chunk byte for byte. A dry run unless `write: true`; a write is one journal entry (`godot_undo` takes it back) and Godot reimports the asset and says whether it kept each value. Errors and warnings are fixed by default, info fixes (collision) only when named in `rules`. In the `model` set; read-only mode refuses `write: true`. See [docs/assets-and-loop.md](docs/assets-and-loop.md).
+- **The auto-loop: the running game in the agent's edit loop.** With the hooks, an edit of a `.gd`, `.tscn`, `.tres` or `.gdshader` file while the game runs with the live addon (F5) is followed into the game. Pre-edit (after the protect check) keeps the last second of frame times and the monitors, freezes the game and takes a half-size picture. Post-edit (after the review passed) reloads the script (a script that does not compile blocks with Godot's message), or restarts the game through the editor bridge for a scene, resource or shader (else it says "restart needed"), unfreezes, lets it run and compares: new errors in the game's log (they block), the share of pixels that changed and where in game pixels with a diff picture, p95 frame time, draw calls, video memory, nodes and orphan nodes, and after an edit of lights, environment or 3D nodes the look score and verdicts. At most 12 lines go back as `additionalContext`, nothing when nothing changed. A running `godot_session` stands in without a live game (no pixels or GPU). Budget 3 s in all; every step fails open. Off with `"live": {"loop": "off"}` in `godotwright.json` or `GODOTWRIGHT_LIVE=0`.
+- The post-edit hook also names gameplay events in the edited script or scene that make no sound (the `godot_sound` scan), once per change.
+- `godot_check` with `look: true` (`godotwright check --look`) renders the scene once after the check and adds `godot_look`'s score and problems.
+
+### Changed
+
+- `godotwright hook` runs the hooks through `runHookAsync` (the auto-loop); `runHook` is unchanged for other callers.
+- The server instructions tell agents to run `godot_asset` on models made elsewhere.
+- The tool-list sizes in the reference are measured again: all 65 tools are about 145,800 characters; the `model` set about 14,500. The `godot_check` description is shorter so the `core` set stays under 25,000.
+
+### Maintainer actions
+
+Tested with Godot 4.7.2 on Linux, Compatibility renderer on Mesa llvmpipe under xvfb (CI and locally): a centimetre export fixed through the `.import` (Godot keeps `root_scale=0.01`; undo restores the file), a `.glb` with a moved origin that Godot imports without errors, LOD generation and collision turned on and kept, an edited script colour in a running game reported in its box to the pixel, and a script that makes the game print errors blocking the edit. Not yet checked:
+
+- The acceptance round of the plan: the full AAA bench (Haiku and Sonnet, 3 reps) with the hooks on, to see whether tool data reaches models that never call a tool, and RESULTS.md with M1 to M4 side by side (paid agent runs: `node bench/run.mjs --set aaa --model <model> --reps 3 --godot <bin>` with the plugin's hooks enabled, then `node bench/grade.mjs --set aaa --runs bench/runs-aaa`).
+- On a real GPU with F5 in the editor: edit a script through the agent and check the hook answers within 3 s with pixels, p95 and draw calls, without a visible hitch; make a runtime error on purpose and check the hook blocks with the real message; stop the game in the debugger and check the hook says nothing and does not hang; check `GODOTWRIGHT_LIVE=0` and `"loop": "off"` turn it all off.
+- `godotwright asset check` on your own exported models (Blender, Sketchfab, Response Helicopter models): do the scale and pivot findings match; then `fix --write`, the reimport in the editor and `godotwright undo`.
+- After `fix` with LODs: compare draw calls and fps with `godot_live perf` before and after.
+- Windows and macOS: neither the asset tool nor the loop has been run there.
+
 ## 0.15.0 (feel, sound and playtest: 64 tools)
 
 ### New

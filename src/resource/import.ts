@@ -129,11 +129,31 @@ const nodeName = (name: string) => name.replace(/[.:@/"%]/g, "_");
  * (seen with Godot 4.7.2: body in car.glb is car_body, body under the scene "Vehicle" is Vehicle_body, my.body in
  * dotted.gltf is dotted_my_body). Names that would clash get suffixes Godotwright does not predict.
  */
-function meshNames(full: string, json: Gltf): string[] | undefined {
+export function meshNames(full: string, json: Gltf): string[] | undefined {
   const own = json.scenes?.[json.scene ?? 0]?.name;
   const scene = own && !own.startsWith("Scene") ? own : basename(full).replace(/\.[^.]+$/, "");
   const names = (json.meshes ?? []).map((m) => nodeName(`${scene}_${m.name || "mesh"}`));
   return new Set(names).size === names.length ? names : undefined;
+}
+
+/**
+ * The nodes of a glTF file as `_subresources` names them (PATH:Car/Wheel), with their index in the file. The scene root
+ * is a new node, with the glTF root nodes under it. Only a file written with the GODOT_single_root extension has its one
+ * root node become the scene root, so its paths start below it.
+ */
+export function sceneNodePaths(json: Gltf): { index: number; path: string }[] {
+  const out: { index: number; path: string }[] = [];
+  const walk = (index: number, prefix: string, depth: number) => {
+    const node = json.nodes?.[index];
+    if (!node || depth > 64) return;
+    const name = `${prefix}${nodeName(node.name ?? `Node${index}`)}`;
+    out.push({ index, path: `PATH:${name}` });
+    for (const child of node.children ?? []) walk(child, `${name}/`, depth + 1);
+  };
+  const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
+  if (roots.length === 1 && json.extensionsUsed?.includes("GODOT_single_root")) for (const child of json.nodes?.[roots[0] as number]?.children ?? []) walk(child, "", 0);
+  else for (const root of roots) walk(root, "", 0);
+  return out;
 }
 
 /** Names of the animations, meshes, materials and nodes in a glTF asset, as the scene importer names them. */
@@ -141,19 +161,7 @@ function assetNames(full: string): Record<SubKind, string[] | undefined> | undef
   if (![".glb", ".gltf"].includes(extname(full).toLowerCase()) || !existsSync(full)) return undefined;
   try {
     const json = loadGltf(full).json;
-    const nodes: string[] = [];
-    const walk = (index: number, prefix: string, depth: number) => {
-      const node = json.nodes?.[index];
-      if (!node || depth > 64) return;
-      const name = `${prefix}${nodeName(node.name ?? `Node${index}`)}`;
-      nodes.push(`PATH:${name}`);
-      for (const child of node.children ?? []) walk(child, `${name}/`, depth + 1);
-    };
-    // The scene root is a new node, with the glTF root nodes under it. Only a file written with the
-    // GODOT_single_root extension has its one root node become the scene root, so its paths start below it.
-    const roots = json.scenes?.[json.scene ?? 0]?.nodes ?? [];
-    if (roots.length === 1 && json.extensionsUsed?.includes("GODOT_single_root")) for (const child of json.nodes?.[roots[0] as number]?.children ?? []) walk(child, "", 0);
-    else for (const root of roots) walk(root, "", 0);
+    const nodes = sceneNodePaths(json).map((n) => n.path);
     // Godot makes up names for unnamed items; a list with a gap is not used to refuse a name.
     const named = (list: { name?: string }[] | undefined) => ((list ?? []).every((x) => x.name) ? (list ?? []).map((x) => x.name as string) : undefined);
     return {

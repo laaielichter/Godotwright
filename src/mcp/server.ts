@@ -79,6 +79,7 @@ import { formatModelInfo, formatModelReport } from "../model/format.js";
 import { ModelError } from "../model/gltf.js";
 import { inspectModel } from "../model/inspect.js";
 import { lintModelFile } from "../model/lint.js";
+import { ASSET_RULES, checkAsset, fixAsset, formatAssetCheck, formatAssetFix } from "../model/asset.js";
 import { viewModel } from "../model/view.js";
 import { compareGodot, formatCompare } from "../check/compare.js";
 import { GodotNotFoundError } from "../check/godot.js";
@@ -130,7 +131,7 @@ import { WireError } from "../sound/wire.js";
 import { playtest, PlaytestError } from "../playtest/playtest.js";
 import { formatPlaytest } from "../playtest/format.js";
 import { formatLive, live } from "../live/live.js";
-import { formatLook, look } from "../look/look.js";
+import { checkLook, formatLook, look } from "../look/look.js";
 import { formatTune, tune } from "../tune/tune.js";
 import { AnimationError, editAnimation, formatAnimationPlan, formatAnimationReport, readAnimations, type AnimationEditArgs } from "../animation/animation.js";
 import { complexityReport, formatComplexity } from "../metrics/complexity.js";
@@ -2256,7 +2257,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "Check with real Godot",
       description:
-        "Run Godot 4.7 headless on the project: import, load and instantiate every script and scene, compile every .gdshader, and optionally run the main scene (or `scene`) for `run_frames` frames and return what it printed (put print() calls in the code you test). Returns the errors and warnings as res://file:line, the totals and the printed output; an error result when Godot reports an error or is not installed. `shaders: true` also draws every shader on the GPU (needs a display or xvfb-run), for what only the driver rejects. Scenes and scripts are not changed: Godot updates its cache in .godot/, where the checker script also goes. Sends progress when the client asks for it; cancelling the call stops Godot. Slower than godot_review, so review first. `compare_godot` (a second Godot binary, or `next` for $GODOT_NEXT) runs the same check on a temporary copy and returns only the errors and warnings that differ, e.g. what breaks in a 4.8 beta. To drive input use godot_play; for unit tests godot_test.",
+        "Run Godot 4.7 headless on the project: import, load and instantiate every script and scene, compile every .gdshader, and optionally run the main scene (or `scene`) for `run_frames` frames and return what it printed (put print() calls in the code you test). Returns the errors and warnings as res://file:line, the totals and the printed output; an error result when Godot reports an error or is not installed. Scenes and scripts are not changed: Godot updates its cache in .godot/, where the checker script also goes. Sends progress when the client asks for it; cancelling the call stops Godot. Slower than godot_review, so review first. `compare_godot` (a second Godot binary, or `next` for $GODOT_NEXT) runs the same check on a temporary copy and returns only the errors and warnings that differ (what breaks in a 4.8 beta). Input: godot_play; unit tests: godot_test.",
       inputSchema: {
         path: pathParam,
         run_frames: z
@@ -2286,7 +2287,11 @@ export function createServer(options: ServerOptions = {}): McpServer {
         shaders: z
           .boolean()
           .optional()
-          .describe("also draw every shader on the Compatibility renderer, for what only the GPU driver rejects (needs a display or xvfb-run)"),
+          .describe("also draw every shader on the GPU, for what only the driver rejects (needs a display or xvfb-run)"),
+        look: z
+          .boolean()
+          .optional()
+          .describe("also judge how the scene looks, as godot_look (needs a display or xvfb-run)"),
       },
       outputSchema: CheckOutput,
       annotations: {
@@ -2296,7 +2301,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         openWorldHint: false,
       },
     },
-    async ({ path, run_frames, scene, timeout_seconds, compare_godot, shaders }) => {
+    async ({ path, run_frames, scene, timeout_seconds, compare_godot, shaders, look: withLook }) => {
       try {
         if (compare_godot) {
           const compared = await compareGodot(where(path), {
@@ -2326,6 +2331,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         if (checked.csharp) lines.push(`C#: ${checked.csharp.note}`);
         if (checked.shaders) lines.push(shaderSummary(checked.shaders));
         lines.push(...lessonHintsForMessages(checked.diagnostics.map((d) => d.message)));
+        if (withLook) lines.push(...(await checkLook(where(path), { godot: options.godot, ...(scene ? { scene } : {}), timeoutMs: (timeout_seconds ?? 600) * 1000 })));
         if (checked.output !== undefined)
           lines.push(
             `output of the run (${checked.ran ? `${checked.ran.frames} frames = ${checked.ran.seconds} s of game time, ` : ""}what the game printed):\n${checked.output || "(nothing)"}`,
@@ -3267,6 +3273,46 @@ export function createServer(options: ServerOptions = {}): McpServer {
         const errors = report.categories.reduce((n, c) => n + c.errors, 0);
         const body = `${head}${formatModelReport(report, detail ?? profile.detail)}`;
         return errors > 0 ? failure(body) : text(body);
+      }),
+  );
+
+  tool(
+    "godot_asset",
+    {
+      title: "Check and fix a 3D asset as Godot imports it",
+      description:
+        "A .glb or .gltf as Godot imports it, no Godot needed. op check: asset/scale (size after the root scale against an archetype, a contract or what a game object can be; a centimetre export is 100x too big), asset/pivot (origin against the bottom centre), asset/forward-axis (info: +Z is glTF's front, look_at() uses -Z), asset/no-collision (info: no -col node, no generate/physics), asset/no-lod (heavy mesh, meshes/generate_lods off), asset/draw-calls (surfaces, duplicate materials). op fix: a dry run unless write. It edits the .import (nodes/root_scale, meshes/generate_lods, generate/physics per mesh node; keys checked) and moves the origin in the glTF JSON (binary chunk kept byte for byte). It fixes errors and warnings by default; name rules to choose (info fixes only when named). Writes are journaled (godot_undo) and reimported. Error result on errors or warnings, or a failed reimport. Mesh quality: godot_model_lint.",
+      inputSchema: {
+        file: fileParam,
+        op: z.enum(["check", "fix"]).optional().describe("check (default) or fix"),
+        archetype: z.string().optional().describe("what the model is, e.g. car or helikopter, for the size check"),
+        contract: z.string().optional().describe("a model.contract.json inside the project, for the size check"),
+        rules: z.array(z.enum(ASSET_RULES)).optional().describe("fix: only these rules"),
+        lod_triangles: z.number().int().min(100).optional().describe("a mesh with more triangles needs LODs (default 5000)"),
+        max_surfaces: z.number().int().min(1).optional().describe("more surfaces than this is a draw-call warning (default 32)"),
+        write: z.boolean().optional().describe("fix: apply the changes (default: dry run)"),
+        reimport: z.boolean().optional().describe("fix with write: run Godot's import afterwards (default true)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (a) =>
+      guardAsync(async () => {
+        const full = inside(a.file);
+        const root = findProjectRoot(dirname(full)) ?? findProjectRoot(base) ?? base;
+        const opts = {
+          ...(a.archetype ? { archetype: chooseArchetype(a.archetype).archetype } : {}),
+          ...(a.contract ? { contract: loadContractIn(a.contract) } : {}),
+          ...(a.lod_triangles ? { lodTriangles: a.lod_triangles } : {}),
+          ...(a.max_surfaces ? { maxSurfaces: a.max_surfaces } : {}),
+        };
+        if ((a.op ?? "check") === "check") {
+          const c = checkAsset(root, full, opts);
+          const body = formatAssetCheck(c);
+          return c.findings.some((f) => f.severity !== "info") ? failure(body) : text(body);
+        }
+        const r = await fixAsset(root, full, { ...opts, godot: options.godot, ...(a.rules?.length ? { rules: a.rules } : {}), ...(a.write ? { write: true } : {}), ...(a.reimport === false ? { reimport: false } : {}) });
+        const body = formatAssetFix(r);
+        return r.reimport && ["dropped", "failed", "not_reimported"].includes(r.reimport.status) ? failure(body) : text(body);
       }),
   );
 
