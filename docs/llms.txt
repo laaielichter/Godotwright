@@ -9,7 +9,7 @@ Install and connect: `npx -y godotwright mcp --tier cheap` (short output, strict
 - [README](https://github.com/laaielichter/Godotwright#readme): what it does, install, MCP tools, FAQ
 - [Reference](https://github.com/laaielichter/Godotwright/blob/main/docs/reference.md): every command, option, rule and tool
 - [Explore](https://github.com/laaielichter/Godotwright/blob/main/docs/explore.md): a seeded monkey plays the game and shrinks each failure to the smallest input
-- [Review rules](https://github.com/laaielichter/Godotwright/blob/main/docs/rules.md): all 160 review rule IDs by category, with the default severity and how to fix each
+- [Review rules](https://github.com/laaielichter/Godotwright/blob/main/docs/rules.md): all 163 review rule IDs by category, with the default severity and how to fix each
 - [Claude Code plugin](https://laaielichter.github.io/Godotwright/claude-code.html): hooks, eleven skills and eight subagents
 - [GDScript review in CI](https://laaielichter.github.io/Godotwright/ci.html): the GitHub Action that posts a review, check and test receipt on pull requests, SARIF and plain CI
 - [Godot workflow skill](https://github.com/laaielichter/Godotwright/blob/main/plugins/godotwright/skills/godot/SKILL.md): how an agent should work in a Godot project with Godotwright
@@ -193,6 +193,11 @@ The auto-loop: while the game runs with F5 and the live addon (`godotwright live
 
 Conventions: units are metres, +Y is up, the front of a model faces +Z, the model stands on y = 0, every moving part is its own node with its pivot at its origin.
 Looks: built models carry seamless textures with normal maps for brick, roof tiles, slate, wood, bark, leaves, grass, stone, concrete, asphalt, plaster, sand and water (inside the .glb), and PBR presets for glass, tinted glass, chrome, steel, aluminium, brass, paint, plastic, canvas and glowing lights. In a spec, use `bevel` on boxes and cylinders for rounded edges, `lumps` on ellipsoids for organic shapes, the `tube` shape for frames, rails and pipes, and `"texture": "<pattern>"` on a custom material to draw a pattern in its own colour.
+
+## Look, the live game, feel, sound and playtest (0.14.0, 0.15.0)
+
+`godotwright look` (godot_look) renders a scene and judges the frame and each object (hidden, blending in, floating or sunk, no contact shadow, wrong size), with a 0-100 score, an annotated PNG and `expect` claims. godot_tune changes a value in a running session or the live game and saves the values you keep into the scene or resource (journaled). `godotwright capture` (godot_capture) records a scene with Movie Maker: a contact sheet, pops, loudness and an mp4 when ffmpeg is installed. `godotwright live` (godot_live) talks to the game the user runs with F5 through an optional addon: tree and values, frame and GPU times, the real frame as a screenshot, and input. See [Look and the live game](https://github.com/laaielichter/Godotwright/blob/main/docs/look-and-live.md).
+`godotwright feel` (godot_feel) measures how a character controller feels (input latency, acceleration, jump, coyote time, jump buffer, camera) against a genre. `godotwright sound` (godot_sound) finds gameplay events without a sound, measures WAV and Ogg loudness, generates seeded sound effects and wires them into a scene. `godotwright playtest` (godot_playtest) finds a path through a level with the measured jump and drives the player along it: completable or not, where it got stuck, soft locks. See [Feel, sound and playtest](https://github.com/laaielichter/Godotwright/blob/main/docs/feel-sound-playtest.md).
 
 ## Optional
 

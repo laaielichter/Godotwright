@@ -35,7 +35,7 @@ Add this entry to the MCP settings (for Cline: `cline_mcp_settings.json`, under 
 - `--tier premium` gives full detail for large models; `--tier cheap` gives short output and step-by-step instructions
   for small models.
 - If Godot is not found, add `"env": { "GODOT": "/path/to/godot" }`.
-- The server has 57 tools. For a client with a tool limit or a small context window, add `"--lean"` (two tools that run
+- The server has 65 tools. For a client with a tool limit or a small context window, add `"--lean"` (two tools that run
   all of them) or `"--tools", "core"` (13 tools).
 - The first start downloads the package from npm, which can take up to 30 seconds.
 
