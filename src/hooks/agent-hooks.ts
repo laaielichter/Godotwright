@@ -12,6 +12,8 @@ import { lessonHintsForMessages, lessonHintsForRules } from "../lessons/hints.js
 import { bundledLessons } from "../lessons/library.js";
 import { applyDream, autoApplyConsented, dream, dreamDue, markDreamed, readAgentNotes, readDreamConfig, recordSession } from "../dream/dream.js";
 import { findProjectRoot, listProjectFiles, toResPath } from "../project/files.js";
+import { loopAfter, loopBefore, loopMode, type LoopOptions, type LoopSnapshot } from "../live/loop.js";
+import { scanSound } from "../sound/scan.js";
 import { ProtectedPathError, protectionOf } from "../project/protect.js";
 import { reviewProject } from "../review/review.js";
 import type { Finding } from "../review/rules.js";
@@ -63,12 +65,18 @@ interface SessionState {
   files: Record<string, { root: string; errors: number }>;
   /** The open errors the stop hook last asked about, so it asks only once about the same ones. */
   stopAsked?: string;
+  /** The auto-loop's picture of the running game before an edit, per file. */
+  loop?: Record<string, LoopSnapshot>;
+  /** The silent gameplay events last named per file, so the same ones are named once. */
+  sound?: Record<string, string>;
 }
 
 export interface HookContext {
   /** Folder for the per-session state (default: a folder in the system temp dir). */
   stateDir?: string;
   env?: NodeJS.ProcessEnv;
+  /** The auto-loop's options (tests give a stand-in game). */
+  loop?: LoopOptions;
 }
 
 function stateDir(context: HookContext): string {
@@ -324,6 +332,119 @@ export function dreamNotice(root: string, sessionId: string | undefined, now = n
   } catch {
     return undefined;
   }
+}
+
+/** Files the auto-loop follows into the running game. */
+const LOOP_FILE = /\.(gd|tscn|tres|gdshader|gdshaderinc)$/;
+/** State without a session id still has to reach the post-edit hook of the same edit. */
+const loopKey = (input: HookInput) => input.session_id ?? "godotwright-no-session";
+
+/** The project and res:// path of an edited file the loop follows, or undefined. */
+function loopFile(input: HookInput, context: HookContext): { file: string; root: string; res: string } | undefined {
+  const file = editedFile(input);
+  if (!file || !LOOP_FILE.test(file)) return undefined;
+  const root = findProjectRoot(dirname(file));
+  if (!root || loopMode(root, context.env ?? process.env) === "off") return undefined;
+  const res = toResPath(root, file);
+  return res.startsWith("res://addons/") ? undefined : { file, root, res };
+}
+
+/** Pre-edit, after the protect check let the write through: freeze the running game and keep how it is now. */
+export async function loopPreEdit(input: HookInput, context: HookContext = {}): Promise<void> {
+  const at = loopFile(input, context);
+  if (!at || !existsSync(at.file)) return;
+  const snap = await loopBefore(at.root, at.res, context.loop);
+  if (!snap) return;
+  const state = readState(context, loopKey(input));
+  state.loop = { ...state.loop, [at.file]: snap };
+  writeState(context, loopKey(input), state);
+}
+
+/** Post-edit: what the edit did to the running game (nothing when nothing changed); unfreezes it in any case. */
+export async function loopPostEdit(input: HookInput, context: HookContext = {}, reviewFailed = false): Promise<{ lines: string[]; block: boolean } | undefined> {
+  const at = loopFile(input, context);
+  if (!at) return undefined;
+  const state = readState(context, loopKey(input));
+  const snap = state.loop?.[at.file];
+  if (snap && state.loop) {
+    delete state.loop[at.file];
+    writeState(context, loopKey(input), state);
+  }
+  // A snapshot from long ago belongs to an edit that never finished.
+  const fresh = snap && Date.now() - snap.at < 10 * 60_000 ? snap : undefined;
+  return loopAfter(at.root, at.res, fresh, { ...context.loop, reviewFailed });
+}
+
+/** Gameplay events in the edited file whose code plays no sound, named when they are new. */
+export function soundLines(input: HookInput, context: HookContext = {}): string[] {
+  const file = editedFile(input);
+  if (!file || !/\.(gd|tscn)$/.test(file) || !existsSync(file)) return [];
+  const root = findProjectRoot(dirname(file));
+  if (!root) return [];
+  const res = toResPath(root, file);
+  if (res.startsWith("res://addons/")) return [];
+  const silent = scanSound(root).issues.filter((i) => i.file === res && i.rule === "sound/silent-event");
+  const state = readState(context, loopKey(input));
+  const signature = silent.map((i) => i.message).join("\n");
+  const before = state.sound?.[file];
+  if (before !== signature) {
+    state.sound = { ...state.sound, [file]: signature };
+    writeState(context, loopKey(input), state);
+  }
+  if (!silent.length || before === signature) return [];
+  return [`Sound: ${silent.length} gameplay event${silent.length === 1 ? "" : "s"} in ${res} make${silent.length === 1 ? "s" : ""} no sound:`, ...silent.slice(0, 3).map((i) => `  ${res}${i.line ? `:${i.line}` : ""} ${i.message}`)];
+}
+
+/** Puts the loop's and the sound scan's lines into the review's answer. */
+function withLoop(out: HookOutput | undefined, lines: string[], block: boolean): HookOutput | undefined {
+  if (!lines.length) return out;
+  if (out?.decision === "block") return { ...out, reason: `${out.reason ?? ""}\n${lines.join("\n")}` };
+  const before = out?.hookSpecificOutput?.additionalContext;
+  if (block) {
+    return {
+      decision: "block",
+      reason: [...lines, "Next: the running game reports these after your edit: fix them, then check the game again (godot_live, godot_logs).", ...(before ? [before] : [])].join("\n"),
+    };
+  }
+  return context_("PostToolUse", [...(before ? [before] : []), ...lines]);
+}
+
+/**
+ * The hooks with the auto-loop: pre-edit and post-edit also talk to the running game (budget 3 s, fail open); the
+ * others are runHook. This is what `godotwright hook` runs.
+ */
+export async function runHookAsync(event: HookEvent, input: HookInput, context: HookContext = {}): Promise<HookOutput | undefined> {
+  if (event === "pre-edit") {
+    const out = preEdit(input, context);
+    if (out) return out;
+    try {
+      await loopPreEdit(input, context);
+    } catch {
+      // The loop never stands in the way.
+    }
+    return undefined;
+  }
+  if (event === "post-edit") {
+    const out = postEdit(input, context);
+    const lines: string[] = [];
+    let block = false;
+    try {
+      const r = await loopPostEdit(input, context, out?.decision === "block");
+      if (r) {
+        lines.push(...r.lines);
+        block = r.block;
+      }
+    } catch {
+      // As above.
+    }
+    try {
+      lines.push(...soundLines(input, context));
+    } catch {
+      // A project the sound scan cannot read: no sound lines.
+    }
+    return withLoop(out, lines, block);
+  }
+  return runHook(event, input, context);
 }
 
 export function runHook(event: HookEvent, input: HookInput, context: HookContext = {}): HookOutput | undefined {

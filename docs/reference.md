@@ -20,6 +20,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [The errors of a game the user ran (F5/F6)](#the-errors-of-a-game-the-user-ran-f5f6)
 - [Look, tune, capture and the live game](#look-tune-capture-and-the-live-game)
 - [Feel, sound and playtest](#feel-sound-and-playtest)
+- [Assets and the auto-loop](#assets-and-the-auto-loop)
 - [Port Godot 3 scripts to Godot 4](#port-godot-3-scripts-to-godot-4)
 - [Shaders](#shaders)
 - [Null flow and return paths](#null-flow-and-return-paths)
@@ -36,7 +37,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [MCP prompts](#mcp-prompts)
 - [Answer size, unknown arguments and failed writes](#answer-size-unknown-arguments-and-failed-writes)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
-- [Lean mode](#lean-mode-two-tools-instead-of-64)
+- [Lean mode](#lean-mode-two-tools-instead-of-65)
 - [Structured results](#structured-results)
 - [Progress and cancel](#progress-and-cancel)
 - [Protected paths](#protected-paths)
@@ -1048,6 +1049,29 @@ level to its goals with the real controls and reports completable, stuck spots a
 when a metric is off target, a sound problem is found or a level cannot be finished. Everything, with what is tested,
 is in [feel-sound-playtest.md](feel-sound-playtest.md).
 
+## Assets and the auto-loop
+
+```sh
+godotwright asset check <file.glb> [--archetype <text>] [--contract <file>] [--lod-triangles <n>] [--max-surfaces <n>] [--json]
+godotwright asset fix <file.glb> [--rule <id>]... [--write] [--no-reimport] [same options as check]
+godotwright check [path] --look        # after the check, render the scene once and add godot_look's score
+```
+
+MCP: `godot_asset` (in the `model` set). `op check` (no Godot) finds a model Godot will import at the wrong scale
+(`asset/scale`, a centimetre export is 100 times too big), with the origin off the bottom centre (`asset/pivot`), facing
++Z or -Z (`asset/forward-axis`, info), without collision (`asset/no-collision`, info), with LOD generation off on a heavy
+mesh (`asset/no-lod`) and with many surfaces or duplicate materials (`asset/draw-calls`). `op fix` writes the `.import`
+(`nodes/root_scale`, `meshes/generate_lods`, `generate/physics` per mesh node) and moves the origin in the glTF JSON,
+keeping the binary chunk byte for byte: a dry run unless `write: true`, journaled, then reimported. Exit code 1 on
+errors or warnings.
+
+The auto-loop: with the hooks, an edit of a `.gd`, `.tscn`, `.tres` or `.gdshader` file while the game runs with the
+live addon freezes the game before the edit and, after it, reloads the script (or names the restart a scene needs),
+lets the game run and sends back what changed: new errors (they block), the pixels that changed and where, p95 frame
+time, draw calls, video memory and nodes. Silent when nothing changed; 3 s budget; fails open. A running
+`godot_session` stands in without pixels. Off with `"live": {"loop": "off"}` in `godotwright.json` or
+`GODOTWRIGHT_LIVE=0`. Rules, thresholds and what was tested: [assets-and-loop.md](assets-and-loop.md).
+
 ## The errors of a game the user ran (F5/F6)
 
 ```sh
@@ -1811,6 +1835,8 @@ The Claude Code plugin puts Godotwright in Claude's loop, so it does not depend 
 - **Hooks:** every Godot file Claude edits is reviewed right after the edit and its errors go straight back to
   Claude; Godot errors in a command's output come with the lessons that explain them; before Claude stops, review
   errors left in files it changed are named once; and a session in a Godot project starts with a few lines about it.
+  While a game runs with the live addon, the edit hooks also follow each edit into it (the
+  [auto-loop](#assets-and-the-auto-loop)): what the edit changed on screen, in frame time and in errors comes back too.
   `GODOTWRIGHT_HOOKS=0` turns them off. Any agent can use them: `godotwright hook <event>` reads Claude Code's hook
   JSON on stdin (`pre-edit`, `post-edit`, `post-bash`, `stop`, `session-start`). `pre-edit` refuses edits into
   [protected paths](#protected-paths).
@@ -1851,7 +1877,7 @@ Pick a profile with `--tier`:
 
 CI connects both Claude Code and Codex to the server on every push.
 
-### The 64 tools
+### The 65 tools
 
 | Tool | What it does |
 | --- | --- |
@@ -1918,6 +1944,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_model_lint` | Score a `.glb`; with `archetype` also check it is what it should be |
 | `godot_model_view` | See a `.glb` as text: front, side and top views, parts with sizes, parts that do not touch |
 | `godot_model_inspect` | What is in a `.glb`: nodes, triangles, textures, size |
+| `godot_asset` | A `.glb` as Godot imports it: scale (centimetre exports), origin, front axis, collision, LODs, draw calls; `op fix` writes the `.import` or moves the origin in the file (dry run, journaled, reimported) |
 | `godot_docs` | API docs of the project's own classes from their `##` doc comments: a table of the scripts with doc coverage, or one class in full (signals, enums, constants, public variables and functions with signatures and descriptions as Markdown); `undocumented` lists the gaps |
 
 ## API docs from doc comments
@@ -2059,8 +2086,8 @@ missing is left out, and a prompt that cannot work without it is not offered.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 64 cost about 143,000 characters (about
-35,800 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
+Every tool definition goes into the agent's context on every turn. All 65 cost about 145,800 characters (about
+36,500 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
 godotwright mcp --tools core            # or GODOTWRIGHT_TOOLS=core
@@ -2080,8 +2107,8 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 | `live` | live | 1 tool, ~3,000 |
 | `playfeel` | feel, sound, playtest | 3 tools, ~9,300 |
 | `export` | export, export_run, deps | 3 tools, ~5,900 |
-| `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect | 8 tools, ~12,100 |
-| `all` (default) | everything | 64 tools, ~143,000 |
+| `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect, asset | 9 tools, ~14,500 |
+| `all` (default) | everything | 65 tools, ~145,800 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -2095,7 +2122,7 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
 - left out: `godot_undo`, `godot_model_build` and `godot_export_run`, which always write;
 - kept, but `write: true` is refused, so they show their dry run: `godot_fix`, `godot_rename`, `godot_scene_edit`,
   `godot_project_edit`, `godot_resource_edit`, `godot_migrate`, `godot_merge`, `godot_format`, `godot_uid`,
-  `godot_tilemap`, `godot_animation`, `godot_preset`, `godot_translations`;
+  `godot_tilemap`, `godot_animation`, `godot_preset`, `godot_translations`, `godot_asset`;
 - refused: `godot_scenario` op `save`, `godot_explore` with `save`, `godot_game` ops `set`, `call` and `eval`, `godot_tune` ops `set` and `reset` and `write: true`, `godot_look` with `update_baseline`, `godot_live` ops `install`, `uninstall` and `input`, `godot_feel` and `godot_playtest` with `save`, `godot_sound` with `write: true`, `godot_dream` with `apply`,
   `godot_screenshot` with `model`, `baseline` or `update_baseline` (they write the picture into the project),
   `godot_new` (a new project always; a script or shader unless `write: false`), and every `godot_editor` op except `status`, `selection`, `inspect`, `tree`, `is_scanning`, `errors` and `ops`.
@@ -2110,7 +2137,7 @@ scripts, and Godot rewrites its cache in `.godot/`. For a project you do not tru
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
 
-## Lean mode: two tools instead of 64
+## Lean mode: two tools instead of 65
 
 ```sh
 godotwright mcp --lean                  # or GODOTWRIGHT_LEAN=1
@@ -2128,7 +2155,7 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 64 | ~143,000 characters (~35,800 tokens) |
+| full (default) | 65 | ~145,800 characters (~36,500 tokens) |
 | `--tools core` | 13 | ~25,000 (~6,200 tokens) |
 | `--lean` | 2 | ~2,200 (~550 tokens): 98% less |
 | `--lean --tools core` | 2 | ~1,700 |

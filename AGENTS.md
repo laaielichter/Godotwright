@@ -88,7 +88,10 @@ node dist/cli.js --help
   official demo projects (`test/integration/review-demos.test.ts`).
 - `src/model/`: checks `.glb` and `.gltf` files without Godot. `inspect.ts` reads what
   is in a model, `lint.ts` and `rules.ts` hold the AAA model review, `contract.ts` reads
-  and checks `model.contract.json`, and `gltf.ts` is the glTF reader.
+  and checks `model.contract.json`, and `gltf.ts` is the glTF reader. `asset.ts` is `godot_asset` (`godotwright
+  asset`): the model as Godot imports it (its rules are the `asset/*` entries in `rules.ts`), fixed through the
+  `.import` with `planImport` and `reimport` from `src/resource/`, and the origin moved in the glTF JSON only
+  (`shiftRoots`, the binary chunk is copied byte for byte).
 - `src/build/`: makes models from code. `mesh.ts` and `shapes.ts` are the mesh kit, `glb.ts`
   writes the GLB, `generators/` holds the ready-made kinds (`house`, `terrain`, `sea`),
   `spec.ts` builds a JSON model spec, `recipes.ts` loads `data/recipes/`, and `run.ts`
@@ -150,8 +153,11 @@ node dist/cli.js --help
 - `src/look/`: `godot_look`. `look.ts` runs the passes and reads the pictures (`analyzeLook`), `verdicts.ts` judges and
   scores, `palette.ts` and `annotate.ts` are pixel helpers. `src/tune/`: `godot_tune` (`save.ts` decides where a value
   is saved). `src/capture/`: `godot_capture` (Movie Maker). `src/live/`: `godot_live`: `discovery.ts` finds games by
-  their port files, `client.ts` speaks the line protocol of `src/editor/bridge.ts`, `live.ts` the ops. Their Godot
-  tests are `test/integration/{look,tune,capture,live}-godot.test.ts` (xvfb on Linux).
+  their port files, `client.ts` speaks the line protocol of `src/editor/bridge.ts`, `live.ts` the ops, `loop.ts` the
+  auto-loop the edit hooks run (`loopBefore`/`loopAfter`: freeze, picture and frames before an edit; reload or restart,
+  then errors, pixels, frame time and monitors after it; 3 s budget, fails open; `"live": {"loop": "off"}` and
+  `GODOTWRIGHT_LIVE=0` turn it off). Their Godot tests are `test/integration/{look,tune,capture,live,asset-loop}-godot.test.ts`
+  (xvfb on Linux).
 - `src/feel/`: `godot_feel`. `probe.ts` writes the arena scene and the input sweeps, `analyze.ts` reads trajectories
   (shared with the AAA bench graders), `targets.ts` holds the genre ranges and reads `.godotwright/feel.json`, `feel.ts`
   runs the sweeps through `playScene` (its `cycles.timelines` and `probe` options) and judges. `src/sound/`:
@@ -194,7 +200,8 @@ node dist/cli.js --help
   Godotwright makes to a project goes through `JournalWriter` or calls `assertWritable` itself.
 - `src/hooks/agent-hooks.ts`: hooks for coding agents (`godotwright hook <event>`, Claude Code hook JSON on stdin):
   review after an edit, lessons under Godot errors in command output, open errors before the agent stops, a project
-  brief at the start. A hook must never fail the agent: on any problem it prints nothing. The plugin calls it through
+  brief at the start. `runHookAsync` (what `godotwright hook` runs) adds the auto-loop of `src/live/loop.ts` to
+  pre-edit and post-edit, and the sound scan's silent events of the edited file; `runHook` stays synchronous without them. A hook must never fail the agent: on any problem it prints nothing. The plugin calls it through
   `plugins/godotwright/hooks/run.mjs`, which starts the same godotwright version as the plugin's MCP server.
 - `src/learn/`: local learning. `store.ts` reads and writes the learning file,
   `learn.ts` turns reviews, checks, lookups and feedback into counters and applies

@@ -55,6 +55,7 @@ export const TOOLSETS = {
     "godot_model_view",
     "godot_model_lint",
     "godot_model_inspect",
+    "godot_asset",
   ],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -90,7 +91,7 @@ export function enabledTools(list?: string | readonly string[]): Set<string> {
 /** Tools a read-only server leaves out: they always change project files. */
 export const WRITE_ONLY_TOOLS: readonly string[] = ["godot_undo", "godot_model_build", "godot_export_run"];
 
-const DRY_RUN_TOOLS = new Set(["godot_format", "godot_uid", "godot_tilemap", "godot_animation", "godot_preset", "godot_translations", "godot_merge", "godot_fix", "godot_rename", "godot_scene_edit", "godot_project_edit", "godot_resource_edit", "godot_migrate"]);
+const DRY_RUN_TOOLS = new Set(["godot_format", "godot_uid", "godot_tilemap", "godot_animation", "godot_preset", "godot_translations", "godot_merge", "godot_fix", "godot_rename", "godot_scene_edit", "godot_project_edit", "godot_resource_edit", "godot_migrate", "godot_asset"]);
 
 /**
  * Why a read-only server refuses this call, or undefined when it may run. Edit tools still show their dry run;

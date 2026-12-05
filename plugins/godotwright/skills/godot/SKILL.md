@@ -79,6 +79,13 @@ too complex and signals nobody emits or hears.
   pops, loudness and clipping.
 - `godot_live` reaches the game the user runs with F5 (op `install` once): status, tree and values, frame and GPU
   times with spikes, the real frame, input.
+- While that game runs, every edit of a `.gd`, `.tscn`, `.tres` or `.gdshader` comes back with a `Live (...)` line
+  from the game when something changed: errors (fix them, the hook blocks on them), the pixels that changed and where,
+  frame time and draw calls. Read it: it is what your edit did in the real game. "restart needed" means press F5
+  again (or ask the user to).
+- Before you place a `.glb` or `.gltf` made elsewhere, run `godot_asset` (with `archetype` when you know what it is):
+  scale (a centimetre export is 100 times too big), origin, collision, LODs. Op `fix` with `write: true` sets it right
+  in the `.import`; `godot_undo` takes it back.
 - After you change movement or combat code, run `godot_feel`: latency, the jump arc, coyote time and jump buffer in
   frames, camera and hit-stop against a genre's ranges, with the value to change. Judge feel by these numbers.
 - After you change audio or add a gameplay event, run `godot_sound` op `scan`: it names the jump, hit or pickup that

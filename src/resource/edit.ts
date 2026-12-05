@@ -135,7 +135,7 @@ export async function markChanged(file: string): Promise<void> {
 }
 
 /** Runs `godot --headless --import` and checks what became of the edit. */
-async function reimport(root: string, importFull: string, expect: Expectation[], options: ResourceEditOptions, before: ReturnType<typeof destMd5>): Promise<ReimportResult> {
+export async function reimport(root: string, importFull: string, expect: Expectation[], options: ResourceEditOptions, before: ReturnType<typeof destMd5>): Promise<ReimportResult> {
   let bin: string;
   try {
     bin = findGodot(options.godot);

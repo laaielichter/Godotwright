@@ -119,6 +119,20 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.16.0
+
+See [0.16.0 in the changelog](CHANGELOG.md#0160-assets-and-the-auto-loop-65-tools) for the full list.
+
+- **Models that import right.** `godot_asset` checks a `.glb` as Godot will import it: a centimetre export (100 times
+  too big), the origin off the bottom centre, which way the front faces, no collision, LODs off on a heavy mesh, too
+  many draw calls. `op fix` sets it right in the `.import` (or moves the origin in the file, keeping its binary data),
+  journaled and reimported. [More](docs/assets-and-loop.md)
+- **The running game in the edit loop.** While the game runs with F5 and the live addon, the edit hooks freeze it
+  before an edit and, after it, reload the script and say what changed: new errors (they block), the pixels that
+  changed and where, frame time, draw calls, video memory. Silent when nothing changed, 3 s budget, off with
+  `"live": {"loop": "off"}`. The agent gets this without calling a tool.
+- `godot_check` with `look: true` adds how the scene looks to the check.
+
 ### New in 0.15.0
 
 See [0.15.0 in the changelog](CHANGELOG.md#0150-feel-sound-and-playtest-64-tools) for the full list.
@@ -508,7 +522,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.15.0
+      - uses: laaielichter/godotwright@v0.16.0
         with: { comment: "true" }
 ```
 
@@ -583,7 +597,7 @@ godotwright model library furniture/dining-chair-oak-ladder --spec > my-chair.js
 `godotwright model brief <thing>` names the library assets of that thing too. Browse all of them with their Godot
 renders on the [asset library page](https://laaielichter.github.io/Godotwright/library.html); the full list is also in [LIBRARY.md](LIBRARY.md).
 
-## The 64 tools
+## The 65 tools
 
 <details>
 <summary>All MCP tools (most are also CLI commands; <code>--tools core</code> loads 13)</summary>
@@ -653,6 +667,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_model_lint` | Score a `.glb`; with `archetype` also check it is what it should be |
 | `godot_model_view` | See a `.glb` as text: front, side and top views, parts with sizes, parts that do not touch |
 | `godot_model_inspect` | What is in a `.glb`: nodes, triangles, textures, size |
+| `godot_asset` | A `.glb` as Godot imports it: scale (centimetre exports), origin, front axis, collision, LODs, draw calls; `op fix` writes the `.import` or moves the origin in the file (dry run, journaled, reimported) |
 | `godot_docs` | API docs of the project's own classes from their `##` doc comments: a table of the scripts with doc coverage, or one class in full (signals, enums, constants, public variables and functions with signatures and descriptions as Markdown); `undocumented` lists the gaps |
 
 </details>
@@ -692,7 +707,7 @@ agent round has been recorded on it yet.
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
 | Visual regression | screenshot baselines in scenarios and CI | screenshot diffs in one fork (grinry) | no | no |
 | Random-input playtest that shrinks a failure | yes, headless (`godot_explore`): seeded input and button clicks, the smallest input that still fails, kept as a test | playtests you script or record, in some | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 64), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 65), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 
