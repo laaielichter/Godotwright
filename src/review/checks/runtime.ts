@@ -1,7 +1,8 @@
-import type { FunctionInfo, LogicalLine } from "../../godot/gdscript.js";
+import { IDENT, splitAnnotations, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
+import { uncollapsed } from "../long-lines.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
-import { splitStatements } from "./api.js";
+import { splitStatements, statementSpans } from "./api.js";
 import { bodyOf } from "./performance.js";
 import { opensMultilineLambda, withoutInlineLambdaBodies } from "./pitfalls.js";
 
@@ -16,18 +17,103 @@ const KEYWORD_START = /^(?:if|elif|else|for|while|match|return|var|const|func|st
 const DEBUG_ONLY_MONITORS = ["OBJECT_ORPHAN_NODE_COUNT", "MEMORY_STATIC", "MEMORY_STATIC_MAX"];
 /** The start of a lambda, also a named one: `func(`, `func name(`. */
 const LAMBDA = /\bfunc\b(?:\s+[A-Za-z_]\w*)?\s*\(/;
+const FUNCTION_HEADER = new RegExp(String.raw`^(?:static\s+)?func\s+${IDENT}\s*\(`, "u");
+const ACCESSOR_HEADER = new RegExp(String.raw`^(?:get(?:\s*\(\s*\))?|set\s*\(\s*${IDENT}\s*\))$`, "u");
+const TYPED_FOR = new RegExp(String.raw`^for\s+${IDENT}\s*:`, "u");
+const MATCH_HEADER = /^match(?!\p{XID_Continue}).+:$/u;
+const POSTFIX_STEP = new RegExp(String.raw`^(${IDENT}(?:\s*\.\s*${IDENT})*)\s*(\+\+|--)$`, "u");
+const ELSE_IF = /^else\s+if(?!\p{XID_Continue})/u;
+const TERNARY_KEYWORD = /(?<!\p{XID_Continue})(?:if|else)(?!\p{XID_Continue})/u;
+const MAX_TERNARY_SOURCE_LENGTH = 200;
 
-/** The index of a top-level assignment in a statement (`=`, `:=`, `+=`, ...; not `==`, `!=`, `<=`, `>=`), or -1. */
-function assignmentAt(code: string): number {
-  let depth = 0;
-  for (let i = 0; i < code.length; i++) {
-    const c = code[i]!;
-    if (c === "(" || c === "[" || c === "{") depth++;
-    else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
-    // `=`, `:=` and compound assignments such as `+=` assign; `==`, `!=`, `<=` and `>=` compare.
-    else if (c === "=" && depth === 0 && code[i + 1] !== "=" && !"=!<>".includes(code[i - 1] ?? "")) return i;
+/** Index of the `=` in the first assignment token in bracket-masked code, or -1. */
+function assignmentAt(top: string): number {
+  // Consume complete operators, so `<<=` and `>>=` are not mistaken for comparisons.
+  for (const op of top.matchAll(/[=!<>]=|((?:<<|>>|\*\*|[-+*/%&|^:])?=)/g)) {
+    if (op[1]) return op.index + op[0].length - 1;
   }
   return -1;
+}
+
+function ternarySuggestion(code: string, text: string, question: number): string {
+  const generic = "a if condition else b";
+  if (text.length > MAX_TERNARY_SOURCE_LENGTH || code.indexOf("?", question + 1) >= 0) return generic;
+  const top = topLevel(code);
+  const assignment = assignmentAt(top);
+  if (assignment > question) return generic;
+  // A whole expression, optionally after an assignment or return. Leave nested and ambiguous cases generic.
+  const start = assignment >= 0 ? assignment + 1 : (/^return(?!\p{XID_Continue})\s*/u.exec(code)?.[0].length ?? 0);
+  const expression = top.slice(start);
+  if (top[question] !== "?" || !/^[^?:,;]+\?[^?:,;]+:[^?:,;]+$/.test(expression)) return generic;
+  // Reordering an unparenthesized GDScript conditional can change how its branches group.
+  if (TERNARY_KEYWORD.test(expression)) return generic;
+  const colon = start + expression.indexOf(":");
+  const condition = text.slice(start, question).trim();
+  const yes = text.slice(question + 1, colon).trim();
+  const no = text.slice(colon + 1).trim();
+  return condition && yes && no ? `${yes} if ${condition} else ${no}` : generic;
+}
+
+function checkOtherLanguageSyntax(lines: LogicalLine[], path: string): Finding[] {
+  const out: Finding[] = [];
+  const reported = new Set<number>();
+  let nextLineStart = 0;
+  const report = (logical: LogicalLine, offset: number, message: string) => {
+    // Candidates arrive in source order, so each physical line boundary is visited once.
+    const starts = logical.lineStarts;
+    while ((starts?.[nextLineStart]?.offset ?? Infinity) <= offset) nextLineStart++;
+    const line = starts?.[nextLineStart - 1]?.line ?? logical.line;
+    if (reported.has(line)) return;
+    reported.add(line);
+    out.push(finding("api/other-language-syntax", path, line, message));
+  };
+
+  const parents: LogicalLine[] = [];
+  let previous: LogicalLine | undefined;
+  // Compaction can hide a question mark inside an array or erase the contents of a ternary operand.
+  for (const { line, start, end } of statementSpans(lines.map(uncollapsed))) {
+    const first = line !== previous;
+    if (first) {
+      nextLineStart = 0;
+      if (previous && previous.indent < line.indent) parents.push(previous);
+      while ((parents.at(-1)?.indent ?? -1) >= line.indent) parents.pop();
+      previous = line;
+    }
+    const code = line.code.slice(start, end);
+    const elseIf = ELSE_IF.exec(code);
+    if (elseIf) {
+      const tail = line.text.slice(start + elseIf[0].length, end).trimStart();
+      const replacement = !tail || tail.startsWith(":") ? "elif condition:" : `elif ${tail}`;
+      report(line, start, `GDScript has no "else if". Write: ${replacement}`);
+    }
+    const firstQuestion = code.indexOf("?");
+    if (firstQuestion >= 0) {
+      const replacement = ternarySuggestion(code, line.text.slice(start, end), firstQuestion);
+      for (let question = firstQuestion; question >= 0; question = code.indexOf("?", question + 1)) {
+        report(line, start + question, `GDScript has no "a ? b : c". Write: ${replacement}`);
+      }
+    }
+    // A postfix step ends the statement and comes after any finding in its header.
+    if (!code.endsWith("++") && !code.endsWith("--")) continue;
+    // Only a direct child of a match header can start with a pattern and an optional guard.
+    const parent = parents.at(-1)?.code ?? "";
+    let matchArm = first && MATCH_HEADER.test(parent.startsWith("@") ? splitAnnotations(parent).rest : parent);
+    let body = code;
+    while (body.includes(":")) {
+      const rest = afterHeader(body, { matchArm });
+      if (rest === body) break;
+      body = rest;
+      matchArm = false;
+    }
+    const postfix = POSTFIX_STEP.exec(body);
+    if (postfix) {
+      const targetStart = end - body.length;
+      const target = line.text.slice(targetStart, targetStart + postfix[1]!.length);
+      const op = postfix[2]!;
+      report(line, end - op.length, `GDScript has no ${op} operator. Write: ${target} ${op[0]}= 1`);
+    }
+  }
+  return out;
 }
 
 /**
@@ -69,8 +155,8 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
   const script = pm.data.scripts.get(path);
   const source = pm.data.sources.get(path) ?? "";
   if (!script) return [];
-  const out: Finding[] = [];
   const lines = script.logicalLines;
+  const out = checkOtherLanguageSyntax(lines, path);
   const functions = functionsOf(pm, path);
 
   // A coroutine whose result is used without await: Godot stops with an error when it loads the script.
@@ -186,8 +272,9 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
     for (const st of body) {
       if (!/\sif\s/.test(st.code) || !/\selse\s/.test(st.code)) continue;
       const code = afterHeader(st.code.trim());
-      if (!code || KEYWORD_START.test(code) || assignmentAt(code) >= 0 || /:\s*$/.test(code)) continue;
-      if (!/\S\s+if\s+\S.*\s+else\s+\S/.test(topLevel(code)) || LAMBDA.test(code)) continue;
+      if (!code || KEYWORD_START.test(code) || /:\s*$/.test(code)) continue;
+      const top = topLevel(code);
+      if (assignmentAt(top) >= 0 || !/\S\s+if\s+\S.*\s+else\s+\S/.test(top) || LAMBDA.test(code)) continue;
       out.push(
         finding(
           "quality/standalone-ternary",
@@ -286,16 +373,21 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
 
 /**
  * The statement after a header on the same line: the body of a match branch (`"key": body`), of `if x: body` or of
- * `else: body`. A line without such a header comes back as it is; a header without a body comes back empty.
+ * `else: body`. With indentation context, recognize match arms at their actual nesting level and accept function
+ * and property accessor headers. Without that context, only recognize simple match patterns.
+ * A line without a header comes back as it is.
  */
-function afterHeader(code: string): string {
-  const top = topLevel(code);
-  for (let i = 0; i < top.length; i++) {
+function afterHeader(code: string, inline?: { matchArm: boolean }): string {
+  const statement = inline && code.startsWith("@") ? splitAnnotations(code).rest : code;
+  const top = topLevel(statement);
+  const start = TYPED_FOR.exec(top)?.[0].length ?? 0;
+  for (let i = start; i < top.length; i++) {
     if (top[i] !== ":" || top[i + 1] === "=") continue;
-    const head = code.slice(0, i).trim();
-    // A match pattern (a literal, a name, an enum value, `_`, several of them) or a block keyword ends at this colon.
-    if (/^(?:if|elif|else|for|while|match)\b/.test(head) || /^(?:&?"[^"]*"|'[^']*'|-?[\d.]+|[A-Za-z_][\w.]*|_)(?:\s*,\s*(?:&?"[^"]*"|'[^']*'|-?[\d.]+|[A-Za-z_][\w.]*))*$/.test(head)) {
-      return code.slice(i + 1).trim();
+    const head = statement.slice(0, i).trim();
+    const block = /^(?:if|elif|else|for|while|match)(?!\p{XID_Continue})/u.test(head);
+    const pattern = inline?.matchArm ?? /^(?:&?"[^"]*"|'[^']*'|-?[\d.]+|[A-Za-z_][\w.]*|_)(?:\s*,\s*(?:&?"[^"]*"|'[^']*'|-?[\d.]+|[A-Za-z_][\w.]*))*$/.test(head);
+    if (block || pattern || (inline && (FUNCTION_HEADER.test(head) || ACCESSOR_HEADER.test(head)))) {
+      return statement.slice(i + 1).trim();
     }
     return code;
   }
@@ -306,7 +398,8 @@ function afterHeader(code: string): string {
 function topLevel(code: string): string {
   let depth = 0;
   let out = "";
-  for (const c of code) {
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]!;
     if ("([{".includes(c)) depth++;
     out += depth > 0 ? " " : c;
     if (")]}".includes(c)) depth = Math.max(0, depth - 1);

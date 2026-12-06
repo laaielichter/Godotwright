@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-163 rules used by `godotwright review`, including checks for shaders and C# scripts.
+164 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -35,6 +35,7 @@ to preview available mechanical fixes.
 | `api/multimesh-format-after-count` | warning | MultiMesh format set after instance_count | Set use_custom_data, use_colors and transform_format while instance_count is 0, then set instance_count. |
 | `api/node-only-member` | error | @onready or node export outside a Node | Remove @onready or the node export: only classes that inherit Node can use them. |
 | `api/open-compressed-gzip` | error | Plain .gz file opened with open_compressed() | Read the bytes and unpack them: FileAccess.get_file_as_bytes(path).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP). |
+| `api/other-language-syntax` | error | Syntax from another language | Use `+= 1` or `-= 1`, `elif`, or `a if condition else b` as shown in the message. |
 | `api/override-missing-return` | error | Override that returns no value | Return a value of the parent method's type on every path: Godot 4.7 gives an override without a return type the parent's. |
 | `api/override-signature` | error | Override does not match its parent | Give the override the parent's parameters; parameters it adds need a default value. |
 | `api/packed-element-write` | error | Packed array element written through an engine property | Copy the array, change the copy and assign it back (var p := line.points; p[0] = v; line.points = p): in Godot 4.7 the element write is lost. |

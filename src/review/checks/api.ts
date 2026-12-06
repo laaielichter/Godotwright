@@ -135,31 +135,39 @@ export interface ApiCheckOptions {
  * after a `;` is known. `code` has string contents blanked, so a `;` inside a string does not split.
  */
 export function splitStatements(lines: LogicalLine[]): LogicalLine[] {
-  const out: LogicalLine[] = [];
+  return Array.from(statementSpans(lines), ({ line, start, end }) => {
+    if (start === 0 && end === line.code.length) return line;
+    return {
+      text: line.text.slice(start, end),
+      code: line.code.slice(start, end),
+      line: line.line,
+      endLine: line.endLine,
+      indent: line.indent,
+    };
+  });
+}
+
+/** The trimmed statement spans in each original logical line. */
+export function* statementSpans(lines: LogicalLine[]): Iterable<{ line: LogicalLine; start: number; end: number }> {
   for (const ll of lines) {
     if (!ll.code.includes(";")) {
-      out.push(ll);
+      yield { line: ll, start: 0, end: ll.code.length };
       continue;
     }
     let depth = 0;
     let start = 0;
-    const cut = (end: number) => {
-      const lead = ll.code.slice(start, end).length - ll.code.slice(start, end).trimStart().length;
-      const text = ll.text.slice(start + lead, end).trimEnd();
-      if (text) out.push({ ...ll, text, code: ll.code.slice(start + lead, start + lead + text.length) });
-    };
-    for (let i = 0; i < ll.code.length; i++) {
-      const c = ll.code[i]!;
-      if (c === "(" || c === "[" || c === "{") depth++;
-      else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
-      else if (c === ";" && depth === 0) {
-        cut(i);
+    for (let i = 0; i <= ll.code.length; i++) {
+      const c = ll.code[i];
+      if (i === ll.code.length || (c === ";" && depth === 0)) {
+        const code = ll.code.slice(start, i);
+        const offset = i - code.trimStart().length;
+        const text = ll.text.slice(offset, i).trimEnd();
+        if (text) yield { line: ll, start: offset, end: offset + text.length };
         start = i + 1;
-      }
+      } else if (c === "(" || c === "[" || c === "{") depth++;
+      else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
     }
-    cut(ll.code.length);
   }
-  return out;
 }
 
 export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheckOptions): Finding[] {

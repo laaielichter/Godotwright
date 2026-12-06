@@ -23,6 +23,7 @@ export const CATEGORY_WEIGHTS: Record<Category, number> = {
 const list: Rule[] = [
   // API correctness: things that do not exist in Godot 4.7 or will fail at runtime.
   { id: "api/godot3-syntax", category: "api", severity: "error", title: "Godot 3 syntax", fix: "Use the Godot 4 form shown in the message." },
+  { id: "api/other-language-syntax", category: "api", severity: "error", title: "Syntax from another language", fix: "Use `+= 1` or `-= 1`, `elif`, or `a if condition else b` as shown in the message." },
   { id: "api/unknown-type", category: "api", severity: "error", title: "Unknown type", fix: "Use a class that exists in Godot 4.7 or a class_name from this project." },
   { id: "api/unknown-function", category: "api", severity: "error", title: "Unknown function", fix: "Call a function that exists on this class, its parents or the global scope." },
   { id: "api/unknown-member", category: "api", severity: "error", title: "Unknown member", fix: "Use a member that exists on this type in Godot 4.7 (check with godotwright api)." },
