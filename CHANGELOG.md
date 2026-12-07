@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## Unreleased
+
+### Fixed
+
+- The GDScript review now flags postfix increment and decrement, `else if`, and C-style ternaries, with GDScript alternatives and physical-line diagnostics. Thanks to @FLYING-SNUFALUF (#308, #191).
+
 ## 0.16.0 (assets and the auto-loop: 65 tools)
 
 ### New
