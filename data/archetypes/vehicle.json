@@ -113,7 +113,10 @@
    "coupe",
    "cabriolet",
    "automobile",
-   "wagen"
+   "wagen",
+   "coche",
+   "coches",
+   "automóvil"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -345,7 +348,9 @@
    "semi-trailer",
    "pickup truck",
    "bakwagen",
-   "tractor unit"
+   "tractor unit",
+   "camión",
+   "camiones"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -473,7 +478,10 @@
    "streekbus",
    "double decker",
    "dubbeldekker",
-   "tram bus"
+   "tram bus",
+   "autobús",
+   "autobuses",
+   "guagua"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -581,7 +589,9 @@
    "scooter",
    "bike",
    "brommer",
-   "moped"
+   "moped",
+   "motocicleta",
+   "moto"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -696,7 +706,10 @@
    "mtb",
    "cycle",
    "e-bike",
-   "ebike"
+   "ebike",
+   "bicicleta",
+   "bici",
+   "bicis"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -801,7 +814,8 @@
    "trekker",
    "landbouwtractor",
    "farm tractor",
-   "boerentrekker"
+   "boerentrekker",
+   "tractores"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -1171,7 +1185,10 @@
    "subway",
    "sneltrein",
    "intercity",
-   "treinstel"
+   "treinstel",
+   "tren",
+   "trenes",
+   "locomotora"
   ],
   "extends": "vehicle.rail",
   "scale": {

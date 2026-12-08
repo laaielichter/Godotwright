@@ -68,7 +68,11 @@
    "terraced house",
    "farmhouse",
    "boerderij",
-   "hut"
+   "hut",
+   "casa",
+   "hogar",
+   "cabaña",
+   "chalet"
   ],
   "extends": "building",
   "parts": [
@@ -310,7 +314,10 @@
    "lighthouse",
    "vuurtoren",
    "water tower",
-   "watertoren"
+   "watertoren",
+   "torre",
+   "rascacielos",
+   "faro"
   ],
   "extends": "building",
   "scale": {
@@ -416,7 +423,10 @@
    "hangar",
    "silo",
    "farm building",
-   "boerenschuur"
+   "boerenschuur",
+   "granero",
+   "establo",
+   "cobertizo"
   ],
   "extends": "building",
   "scale": {
@@ -513,7 +523,13 @@
    "tempel",
    "synagogue",
    "abbey",
-   "abdij"
+   "abdij",
+   "iglesia",
+   "capilla",
+   "catedral",
+   "mezquita",
+   "templo",
+   "abadía"
   ],
   "extends": "building",
   "parts": [
@@ -823,7 +839,10 @@
    "fortification",
    "versterking",
    "curtain wall",
-   "ringmuur"
+   "ringmuur",
+   "castillo",
+   "fortaleza",
+   "ciudadela"
   ],
   "extends": "building",
   "hints": [

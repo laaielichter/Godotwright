@@ -51,7 +51,9 @@
    "trees",
    "boom",
    "bomen",
-   "treetop"
+   "treetop",
+   "árbol",
+   "árboles"
   ],
   "extends": "plant",
   "parts": [
@@ -294,7 +296,10 @@
    "haag",
    "heg",
    "bosje",
-   "heester"
+   "heester",
+   "arbusto",
+   "arbustos",
+   "seto"
   ],
   "extends": "plant",
   "scale": {
@@ -423,7 +428,14 @@
    "daisy",
    "madelief",
    "orchid",
-   "orchidee"
+   "orchidee",
+   "flor",
+   "flores",
+   "rosa",
+   "tulipán",
+   "girasol",
+   "margarita",
+   "orquídea"
   ],
   "extends": "plant",
   "scale": {

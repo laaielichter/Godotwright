@@ -125,7 +125,20 @@
    "lion",
    "leeuw",
    "tiger",
-   "tijger"
+   "tijger",
+   "caballo",
+   "caballos",
+   "vaca",
+   "oveja",
+   "cerdo",
+   "perro",
+   "gato",
+   "lobo",
+   "zorro",
+   "oso",
+   "león",
+   "tigre",
+   "ciervo"
   ],
   "extends": "creature",
   "hints": [

@@ -52,7 +52,12 @@
    "roundabout",
    "rotonde",
    "junction",
-   "intersection"
+   "intersection",
+   "carretera",
+   "calle",
+   "camino",
+   "autopista",
+   "avenida"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -131,7 +136,10 @@
    "arch bridge",
    "boogbrug",
    "footbridge",
-   "voetgangersbrug"
+   "voetgangersbrug",
+   "puente",
+   "viaducto",
+   "pasarela"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -353,7 +361,11 @@
    "barrier",
    "slagboom",
    "garden fence",
-   "tuinhek"
+   "tuinhek",
+   "valla",
+   "cerca",
+   "verja",
+   "muro"
   ],
   "extends": "infrastructure",
   "scale": {

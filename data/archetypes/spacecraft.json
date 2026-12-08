@@ -69,7 +69,9 @@
    "booster",
    "space rocket",
    "ruimteraket",
-   "lanceerraket"
+   "lanceerraket",
+   "cohete",
+   "cohetes"
   ],
   "extends": "spacecraft",
   "hints": [

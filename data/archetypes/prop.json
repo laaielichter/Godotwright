@@ -47,7 +47,10 @@
    "chest",
    "container box",
    "pallet box",
-   "palletbox"
+   "palletbox",
+   "caja",
+   "cajas",
+   "cajón"
   ],
   "extends": "prop",
   "scale": {
@@ -129,7 +132,10 @@
    "fuel tank",
    "water tank",
    "cask",
-   "fust"
+   "fust",
+   "barril",
+   "barriles",
+   "tonel"
   ],
   "extends": "prop",
   "parts": [
@@ -252,7 +258,10 @@
    "stool",
    "kruk",
    "armchair",
-   "fauteuil"
+   "fauteuil",
+   "silla",
+   "sillón",
+   "taburete"
   ],
   "extends": "prop",
   "scale": {
@@ -333,7 +342,10 @@
    "workbench",
    "werkbank",
    "shelf",
-   "plank"
+   "plank",
+   "mesa",
+   "escritorio",
+   "mostrador"
   ],
   "extends": "prop",
   "scale": {
@@ -543,7 +555,9 @@
    "front door",
    "interior door",
    "doorway",
-   "hinged door"
+   "hinged door",
+   "puerta",
+   "portón"
   ],
   "extends": "prop",
   "parts": [
@@ -871,7 +885,9 @@
    "single bed",
    "double bed",
    "eenpersoonsbed",
-   "tweepersoonsbed"
+   "tweepersoonsbed",
+   "cama",
+   "litera"
   ],
   "extends": "prop",
   "parts": [
@@ -948,7 +964,8 @@
    "couches",
    "bank",
    "bankstel",
-   "zitbank voor binnen"
+   "zitbank voor binnen",
+   "diván"
   ],
   "extends": "prop",
   "parts": [
