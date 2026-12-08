@@ -53,7 +53,9 @@
    "bomen",
    "treetop",
    "árbol",
-   "árboles"
+   "árboles",
+   "baum",
+   "bäume"
   ],
   "extends": "plant",
   "parts": [
@@ -299,7 +301,11 @@
    "heester",
    "arbusto",
    "arbustos",
-   "seto"
+   "seto",
+   "busch",
+   "büsche",
+   "strauch",
+   "sträucher"
   ],
   "extends": "plant",
   "scale": {
@@ -435,7 +441,9 @@
    "tulipán",
    "girasol",
    "margarita",
-   "orquídea"
+   "orquídea",
+   "blume",
+   "blumen"
   ],
   "extends": "plant",
   "scale": {

@@ -94,7 +94,7 @@ interface Hit {
 }
 
 /**
- * Finds what a piece of text is about: an archetype from its name in English or Dutch, from a typo or a
+ * Finds what a piece of text is about: an archetype from its name in English, Dutch, Spanish or German, from a typo or a
  * Dutch compound ("vrachtauto"), or only from a description ("something with wheels and an engine").
  * Deterministic and offline.
  */

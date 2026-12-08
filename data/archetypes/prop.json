@@ -50,7 +50,8 @@
    "palletbox",
    "caja",
    "cajas",
-   "cajón"
+   "cajón",
+   "kiste"
   ],
   "extends": "prop",
   "scale": {
@@ -135,7 +136,9 @@
    "fust",
    "barril",
    "barriles",
-   "tonel"
+   "tonel",
+   "fass",
+   "fässer"
   ],
   "extends": "prop",
   "parts": [
@@ -261,7 +264,10 @@
    "fauteuil",
    "silla",
    "sillón",
-   "taburete"
+   "taburete",
+   "stuhl",
+   "stühle",
+   "sessel"
   ],
   "extends": "prop",
   "scale": {
@@ -345,7 +351,9 @@
    "plank",
    "mesa",
    "escritorio",
-   "mostrador"
+   "mostrador",
+   "tisch",
+   "tische"
   ],
   "extends": "prop",
   "scale": {
@@ -557,7 +565,9 @@
    "doorway",
    "hinged door",
    "puerta",
-   "portón"
+   "portón",
+   "tür",
+   "türen"
   ],
   "extends": "prop",
   "parts": [
@@ -887,7 +897,9 @@
    "eenpersoonsbed",
    "tweepersoonsbed",
    "cama",
-   "litera"
+   "litera",
+   "bett",
+   "betten"
   ],
   "extends": "prop",
   "parts": [
