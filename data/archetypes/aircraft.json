@@ -447,7 +447,9 @@
    "traumahelikopter",
    "black hawk",
    "apache",
-   "huey"
+   "huey",
+   "helicóptero",
+   "helicópteros"
   ],
   "extends": "aircraft.rotorcraft",
   "hints": [

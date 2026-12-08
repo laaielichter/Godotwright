@@ -275,6 +275,31 @@ describe("identify", () => {
     expect(library.resolve("world.water.river").pitfalls.some((p) => p.includes("coarse heightmap"))).toBe(true);
   });
 
+  it("knows the everyday Spanish words for common things, including the one that used to be a typo", () => {
+    const cases: [string, string][] = [
+      ["silla", "prop.chair"], ["sillón", "prop.chair"],
+      ["mesa", "prop.table"], ["cama", "prop.bed"], ["diván", "prop.sofa"], ["puerta", "prop.door"],
+      ["casa", "building.house"], ["iglesia", "building.church"], ["castillo", "building.fortification"],
+      ["torre", "building.tower"], ["granero", "building.barn"],
+      ["puente", "infrastructure.bridge"], ["valla", "infrastructure.fence"], ["carretera", "infrastructure.road"],
+      ["coche", "vehicle.wheeled.car"], ["autobús", "vehicle.wheeled.bus"], ["autobuses", "vehicle.wheeled.bus"],
+      ["camión", "vehicle.wheeled.truck"], ["camiones", "vehicle.wheeled.truck"],
+      ["tren", "vehicle.rail.train"], ["trenes", "vehicle.rail.train"],
+      ["bicicleta", "vehicle.wheeled.bicycle"], ["motocicleta", "vehicle.wheeled.motorcycle"],
+      ["tractor", "vehicle.wheeled.tractor"],
+      ["barco", "vessel.boat"], ["buque", "vessel.ship"],
+      ["helicóptero", "aircraft.rotorcraft.helicopter"], ["cohete", "spacecraft.rocket"],
+      ["árbol", "plant.tree"], ["árboles", "plant.tree"], ["arbusto", "plant.bush"], ["flor", "plant.flower"],
+      ["caballo", "creature.quadruped"], ["barril", "prop.barrel"], ["caja", "prop.crate"],
+      // An accent is not a difference: the search removes it on both sides.
+      ["camion", "vehicle.wheeled.truck"], ["arbol", "plant.tree"],
+    ];
+    for (const [word, id] of cases) expect(best(word), word).toBe(id);
+    // "silla" used to be read as a small typing mistake for "villa"; it names a chair now.
+    expect(identify("silla", library).notes.join(" ")).not.toMatch(/typing mistake/);
+    expect(identify("unas sillas", library).best.id).toBe("prop.chair");
+  });
+
   it("gives the new families the general conventions and a size with its source", () => {
     for (const idText of ["building.fortification", "building.gatehouse", "creature.bird", "creature.fish", "creature.dragon", "creature.humanoid", "spacecraft.rocket", "spacecraft.spaceship", "vessel.boat.rowing-boat", "prop.campfire"]) {
       const a = library.resolve(idText);

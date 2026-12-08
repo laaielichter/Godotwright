@@ -196,7 +196,7 @@ export function modelCommand(): Command {
 
   model
     .command("identify")
-    .description("say what a thing is: its parts, typical size, variants, conventions and what to anticipate (English or Dutch)")
+    .description("say what a thing is: its parts, typical size, variants, conventions and what to anticipate (English, Dutch or Spanish)")
     .argument("<text...>", 'what you want to make, e.g. "a tractor" or "helikopter"')
     .option("--json", "print the result as JSON")
     .action((text: string[], options: { json?: boolean }, command: Command) => {
