@@ -115,6 +115,7 @@
    "automobile",
    "wagen",
    "coche",
+   "coches",
    "automóvil"
   ],
   "extends": "vehicle.wheeled",
@@ -707,7 +708,8 @@
    "e-bike",
    "ebike",
    "bicicleta",
-   "bici"
+   "bici",
+   "bicis"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
