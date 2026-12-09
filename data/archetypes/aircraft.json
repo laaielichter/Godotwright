@@ -449,7 +449,8 @@
    "apache",
    "huey",
    "helicóptero",
-   "helicópteros"
+   "helicópteros",
+   "hubschrauber"
   ],
   "extends": "aircraft.rotorcraft",
   "hints": [

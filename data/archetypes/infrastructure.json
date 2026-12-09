@@ -57,7 +57,9 @@
    "calle",
    "camino",
    "autopista",
-   "avenida"
+   "avenida",
+   "straße",
+   "straßen"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -139,7 +141,9 @@
    "voetgangersbrug",
    "puente",
    "viaducto",
-   "pasarela"
+   "pasarela",
+   "brücke",
+   "brücken"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -365,7 +369,9 @@
    "valla",
    "cerca",
    "verja",
-   "muro"
+   "muro",
+   "zaun",
+   "zäune"
   ],
   "extends": "infrastructure",
   "scale": {

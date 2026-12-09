@@ -116,7 +116,8 @@
    "wagen",
    "coche",
    "coches",
-   "automóvil"
+   "automóvil",
+   "pkw"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -350,7 +351,10 @@
    "bakwagen",
    "tractor unit",
    "camión",
-   "camiones"
+   "camiones",
+   "lastwagen",
+   "lastkraftwagen",
+   "lkw"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -481,7 +485,8 @@
    "tram bus",
    "autobús",
    "autobuses",
-   "guagua"
+   "guagua",
+   "busse"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -591,7 +596,9 @@
    "brommer",
    "moped",
    "motocicleta",
-   "moto"
+   "moto",
+   "motorrad",
+   "motorräder"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -709,7 +716,9 @@
    "ebike",
    "bicicleta",
    "bici",
-   "bicis"
+   "bicis",
+   "fahrrad",
+   "fahrräder"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -815,7 +824,10 @@
    "landbouwtractor",
    "farm tractor",
    "boerentrekker",
-   "tractores"
+   "tractores",
+   "traktor",
+   "traktoren",
+   "schlepper"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -1188,7 +1200,9 @@
    "treinstel",
    "tren",
    "trenes",
-   "locomotora"
+   "locomotora",
+   "zug",
+   "züge"
   ],
   "extends": "vehicle.rail",
   "scale": {

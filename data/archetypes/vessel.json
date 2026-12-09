@@ -47,7 +47,9 @@
    "containerschip",
    "tanker",
    "buque",
-   "navío"
+   "navío",
+   "schiff",
+   "schiffe"
   ],
   "extends": "vessel",
   "parts": [
@@ -187,7 +189,8 @@
    "fishing boat",
    "barco",
    "barca",
-   "lancha"
+   "lancha",
+   "boote"
   ],
   "extends": "vessel",
   "parts": [

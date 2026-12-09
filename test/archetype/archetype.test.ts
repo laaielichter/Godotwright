@@ -123,6 +123,50 @@ describe("identify", () => {
     expect(best("de zeecontainer")).toBe("prop.shipping-container");
   });
 
+  it("knows German words for common things, singular and plural", () => {
+    const cases: [string, string][] = [
+      ["Stuhl", "prop.chair"], ["Stühle", "prop.chair"], ["Sessel", "prop.chair"],
+      ["Tisch", "prop.table"], ["Tische", "prop.table"],
+      ["Bett", "prop.bed"], ["Betten", "prop.bed"],
+      ["Sofa", "prop.sofa"],
+      ["Tür", "prop.door"], ["Türen", "prop.door"],
+      ["Haus", "building.house"], ["Häuser", "building.house"],
+      ["Kirche", "building.church"], ["Kirchen", "building.church"],
+      ["Burg", "building.fortification"], ["Burgen", "building.fortification"],
+      ["Turm", "building.tower"], ["Türme", "building.tower"],
+      ["Scheune", "building.barn"], ["Scheunen", "building.barn"],
+      ["Brücke", "infrastructure.bridge"], ["Brücken", "infrastructure.bridge"],
+      ["Zaun", "infrastructure.fence"], ["Zäune", "infrastructure.fence"],
+      ["Straße", "infrastructure.road"], ["Straßen", "infrastructure.road"],
+      ["Auto", "vehicle.wheeled.car"], ["Pkw", "vehicle.wheeled.car"],
+      ["Bus", "vehicle.wheeled.bus"], ["Busse", "vehicle.wheeled.bus"],
+      ["Lastwagen", "vehicle.wheeled.truck"], ["Lastkraftwagen", "vehicle.wheeled.truck"], ["Lkw", "vehicle.wheeled.truck"],
+      ["Zug", "vehicle.rail.train"], ["Züge", "vehicle.rail.train"],
+      ["Fahrrad", "vehicle.wheeled.bicycle"], ["Fahrräder", "vehicle.wheeled.bicycle"],
+      ["Motorrad", "vehicle.wheeled.motorcycle"], ["Motorräder", "vehicle.wheeled.motorcycle"],
+      ["Traktor", "vehicle.wheeled.tractor"], ["Traktoren", "vehicle.wheeled.tractor"], ["Schlepper", "vehicle.wheeled.tractor"],
+      ["Boot", "vessel.boat"], ["Boote", "vessel.boat"],
+      ["Schiff", "vessel.ship"], ["Schiffe", "vessel.ship"],
+      ["Hubschrauber", "aircraft.rotorcraft.helicopter"],
+      ["Rakete", "spacecraft.rocket"],
+      ["Baum", "plant.tree"], ["Bäume", "plant.tree"],
+      ["Busch", "plant.bush"], ["Büsche", "plant.bush"], ["Strauch", "plant.bush"], ["Sträucher", "plant.bush"],
+      ["Blume", "plant.flower"], ["Blumen", "plant.flower"],
+      ["Pferd", "creature.quadruped"], ["Pferde", "creature.quadruped"],
+      ["Fass", "prop.barrel"], ["Fässer", "prop.barrel"],
+      ["Kiste", "prop.crate"],
+    ];
+    for (const [name, id] of cases) {
+      const r = identify(name, library);
+      expect(r.best.id, name).toBe(id);
+      expect(r.matches[0]?.via, name).toBe("exact");
+      expect(r.generic, name).toBe(false);
+    }
+    // The words that were already known keep working.
+    expect(best("villa")).toBe("building.house");
+    expect(tokens("Straße")).toEqual(["strasse"]);
+  });
+
   it("knows the pieces an open world is made of, and keeps the things that share a word apart", () => {
     expect(best("eiland")).toBe("world.terrain.island");
     expect(best("a volcano")).toBe("world.terrain.mountain");

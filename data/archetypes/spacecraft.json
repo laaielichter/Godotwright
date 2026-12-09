@@ -71,7 +71,8 @@
    "ruimteraket",
    "lanceerraket",
    "cohete",
-   "cohetes"
+   "cohetes",
+   "rakete"
   ],
   "extends": "spacecraft",
   "hints": [

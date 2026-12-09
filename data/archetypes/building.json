@@ -72,7 +72,9 @@
    "casa",
    "hogar",
    "cabaña",
-   "chalet"
+   "chalet",
+   "haus",
+   "häuser"
   ],
   "extends": "building",
   "parts": [
@@ -317,7 +319,9 @@
    "watertoren",
    "torre",
    "rascacielos",
-   "faro"
+   "faro",
+   "turm",
+   "türme"
   ],
   "extends": "building",
   "scale": {
@@ -426,7 +430,9 @@
    "boerenschuur",
    "granero",
    "establo",
-   "cobertizo"
+   "cobertizo",
+   "scheune",
+   "scheunen"
   ],
   "extends": "building",
   "scale": {
@@ -529,7 +535,9 @@
    "catedral",
    "mezquita",
    "templo",
-   "abadía"
+   "abadía",
+   "kirche",
+   "kirchen"
   ],
   "extends": "building",
   "parts": [
@@ -842,7 +850,9 @@
    "ringmuur",
    "castillo",
    "fortaleza",
-   "ciudadela"
+   "ciudadela",
+   "burg",
+   "burgen"
   ],
   "extends": "building",
   "hints": [

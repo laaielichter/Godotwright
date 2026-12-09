@@ -13,6 +13,7 @@ export function rawWords(text: string): string[] {
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
+    .replace(/ß/g, "ss")
     .replace(/\b([a-z]+)-(?=\d)/g, "$1")
     .replace(/[^a-z0-9]+/g, " ")
     .split(" ")

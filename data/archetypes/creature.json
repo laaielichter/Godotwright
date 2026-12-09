@@ -138,7 +138,9 @@
    "oso",
    "león",
    "tigre",
-   "ciervo"
+   "ciervo",
+   "pferd",
+   "pferde"
   ],
   "extends": "creature",
   "hints": [
