@@ -72,7 +72,9 @@
    "lanceerraket",
    "cohete",
    "cohetes",
-   "rakete"
+   "rakete",
+   "fusée",
+   "fusées"
   ],
   "extends": "spacecraft",
   "hints": [

@@ -450,7 +450,9 @@
    "huey",
    "helicóptero",
    "helicópteros",
-   "hubschrauber"
+   "hubschrauber",
+   "hélicoptère",
+   "hélicoptères"
   ],
   "extends": "aircraft.rotorcraft",
   "hints": [

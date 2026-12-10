@@ -167,6 +167,49 @@ describe("identify", () => {
     expect(tokens("Straße")).toEqual(["strasse"]);
   });
 
+  it("knows French words for common things, singular and plural", () => {
+    const cases: [string, string][] = [
+      ["chaise", "prop.chair"], ["chaises", "prop.chair"],
+      ["lit", "prop.bed"], ["lits", "prop.bed"],
+      ["canapé", "prop.sofa"], ["canapés", "prop.sofa"],
+      ["porte", "prop.door"], ["portes", "prop.door"],
+      ["maison", "building.house"], ["maisons", "building.house"],
+      ["église", "building.church"], ["églises", "building.church"],
+      ["château", "building.fortification"], ["châteaux", "building.fortification"],
+      ["tour", "building.tower"], ["tours", "building.tower"],
+      ["grange", "building.barn"], ["granges", "building.barn"],
+      ["pont", "infrastructure.bridge"], ["ponts", "infrastructure.bridge"],
+      ["clôture", "infrastructure.fence"], ["clôtures", "infrastructure.fence"],
+      ["route", "infrastructure.road"], ["routes", "infrastructure.road"],
+      ["voiture", "vehicle.wheeled.car"], ["voitures", "vehicle.wheeled.car"],
+      ["autobus", "vehicle.wheeled.bus"],
+      ["camion", "vehicle.wheeled.truck"], ["camions", "vehicle.wheeled.truck"],
+      ["vélo", "vehicle.wheeled.bicycle"], ["vélos", "vehicle.wheeled.bicycle"],
+      ["bicyclette", "vehicle.wheeled.bicycle"], ["bicyclettes", "vehicle.wheeled.bicycle"],
+      ["motocyclette", "vehicle.wheeled.motorcycle"], ["motocyclettes", "vehicle.wheeled.motorcycle"],
+      ["tracteur", "vehicle.wheeled.tractor"], ["tracteurs", "vehicle.wheeled.tractor"],
+      ["bateau", "vessel.boat"], ["bateaux", "vessel.boat"],
+      ["navire", "vessel.ship"], ["navires", "vessel.ship"],
+      ["hélicoptère", "aircraft.rotorcraft.helicopter"], ["hélicoptères", "aircraft.rotorcraft.helicopter"],
+      ["fusée", "spacecraft.rocket"], ["fusées", "spacecraft.rocket"],
+      ["arbre", "plant.tree"], ["arbres", "plant.tree"],
+      ["buisson", "plant.bush"], ["buissons", "plant.bush"],
+      ["fleur", "plant.flower"], ["fleurs", "plant.flower"],
+      ["cheval", "creature.quadruped"], ["chevaux", "creature.quadruped"],
+      ["tonneau", "prop.barrel"], ["tonneaux", "prop.barrel"],
+      ["caisse", "prop.crate"], ["caisses", "prop.crate"],
+    ];
+    for (const [name, id] of cases) {
+      const r = identify(name, library);
+      expect(r.best.id, name).toBe(id);
+      expect(r.matches[0]?.via, name).toBe("exact");
+      expect(r.generic, name).toBe(false);
+    }
+    // The words that were already known keep working.
+    expect(best("silla")).toBe("prop.chair");
+    expect(best("Stuhl")).toBe("prop.chair");
+  });
+
   it("knows the pieces an open world is made of, and keeps the things that share a word apart", () => {
     expect(best("eiland")).toBe("world.terrain.island");
     expect(best("a volcano")).toBe("world.terrain.mountain");

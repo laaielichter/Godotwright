@@ -51,7 +51,9 @@
    "caja",
    "cajas",
    "cajón",
-   "kiste"
+   "kiste",
+   "caisse",
+   "caisses"
   ],
   "extends": "prop",
   "scale": {
@@ -138,7 +140,9 @@
    "barriles",
    "tonel",
    "fass",
-   "fässer"
+   "fässer",
+   "tonneau",
+   "tonneaux"
   ],
   "extends": "prop",
   "parts": [
@@ -267,7 +271,9 @@
    "taburete",
    "stuhl",
    "stühle",
-   "sessel"
+   "sessel",
+   "chaise",
+   "chaises"
   ],
   "extends": "prop",
   "scale": {
@@ -567,7 +573,9 @@
    "puerta",
    "portón",
    "tür",
-   "türen"
+   "türen",
+   "porte",
+   "portes"
   ],
   "extends": "prop",
   "parts": [
@@ -899,7 +907,9 @@
    "cama",
    "litera",
    "bett",
-   "betten"
+   "betten",
+   "lit",
+   "lits"
   ],
   "extends": "prop",
   "parts": [
@@ -977,7 +987,9 @@
    "bank",
    "bankstel",
    "zitbank voor binnen",
-   "diván"
+   "diván",
+   "canapé",
+   "canapés"
   ],
   "extends": "prop",
   "parts": [

@@ -49,7 +49,9 @@
    "buque",
    "navío",
    "schiff",
-   "schiffe"
+   "schiffe",
+   "navire",
+   "navires"
   ],
   "extends": "vessel",
   "parts": [
@@ -190,7 +192,9 @@
    "barco",
    "barca",
    "lancha",
-   "boote"
+   "boote",
+   "bateau",
+   "bateaux"
   ],
   "extends": "vessel",
   "parts": [
