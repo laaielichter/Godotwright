@@ -660,7 +660,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
 | `godot_model_brief` | One page before you build, for small models: the kind to start from, parts, size, rules and the order of tools |
-| `godot_model_identify` | What a thing is: parts, pivots, typical size with its source, variants (English, Dutch, Spanish or German) |
+| `godot_model_identify` | What a thing is: parts, pivots, typical size with its source, variants (English, Dutch, Spanish, German or French) |
 | `godot_model_spec` | The model spec format, an example and the ready-made kinds |
 | `godot_model_library` | Search over a thousand ready-made base recipes (furniture, street, storage, nature, buildings, vehicles, props) in English or Dutch; build one by id or take its spec as the start of your own |
 | `godot_model_build` | Build a clean `.glb` from a kind or a spec (inside the project), and lint it |

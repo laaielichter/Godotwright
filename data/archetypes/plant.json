@@ -55,7 +55,9 @@
    "árbol",
    "árboles",
    "baum",
-   "bäume"
+   "bäume",
+   "arbre",
+   "arbres"
   ],
   "extends": "plant",
   "parts": [
@@ -305,7 +307,9 @@
    "busch",
    "büsche",
    "strauch",
-   "sträucher"
+   "sträucher",
+   "buisson",
+   "buissons"
   ],
   "extends": "plant",
   "scale": {
@@ -443,7 +447,9 @@
    "margarita",
    "orquídea",
    "blume",
-   "blumen"
+   "blumen",
+   "fleur",
+   "fleurs"
   ],
   "extends": "plant",
   "scale": {

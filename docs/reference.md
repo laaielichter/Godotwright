@@ -310,7 +310,7 @@ Each placed recipe keeps its own colours: a material whose name the scene alread
 Small, cheap models can work blind: see [docs/cheap-models.md](cheap-models.md) for a test and what `model view` and the
 floating-part check do about it.
 
-`model identify` says **what a thing is** before you build it, from its name in English, Dutch, Spanish or German (typos,
+`model identify` says **what a thing is** before you build it, from its name in English, Dutch, Spanish, German or French (typos,
 plurals and Dutch compounds like "vrachtauto" included) or from a description ("something with wheels and
 an engine"). It answers with the family it belongs to, the parts a model of it needs (and which move, about
 which axis, with the pivot where), a typical size range with its source and a confidence class, the variants
@@ -1939,7 +1939,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
 | `godot_model_brief` | One page before you build, for small models: the kind to start from, parts, size, rules and the order of tools |
-| `godot_model_identify` | What a thing is: parts, pivots, typical size with its source, variants (English, Dutch, Spanish or German) |
+| `godot_model_identify` | What a thing is: parts, pivots, typical size with its source, variants (English, Dutch, Spanish, German or French) |
 | `godot_model_spec` | The model spec format, an example and the ready-made kinds |
 | `godot_model_library` | Search over a thousand ready-made base recipes (furniture, street, storage, nature, buildings, vehicles, props) in English or Dutch; build one by id or take its spec as the start of your own |
 | `godot_model_build` | Build a clean `.glb` from a kind or a spec (inside the project), and lint it |
