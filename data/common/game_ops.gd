@@ -276,9 +276,13 @@ func reload(files: Array) -> Dictionary:
 					if not left.has(name):
 						left.append(name)
 					continue
-				if start_value != null and n.get(name) == null:
-					n.set(name, start_value.duplicate(true) if (start_value is Array or start_value is Dictionary) else start_value)
-					if not initialized.has(name):
+				# Godot 4.8 may initialize typed members during reload, rather than leave them null.
+				# Only newly introduced members are handled here; existing game state is untouched.
+				if start_value != null:
+					var current_value: Variant = n.get(name)
+					if current_value != start_value:
+						n.set(name, start_value.duplicate(true) if (start_value is Array or start_value is Dictionary) else start_value)
+					if n.get(name) == start_value and not initialized.has(name):
 						initialized.append(name)
 		if proto != null and not (proto is RefCounted):
 			proto.free()
