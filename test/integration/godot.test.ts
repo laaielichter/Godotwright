@@ -26,7 +26,7 @@ describe.skipIf(!GODOT)("godotwright check with real Godot", () => {
   it("finds no errors in the demo project", { timeout: 300_000 }, async () => {
     const result = await checkProject(copyFixture("demo"), { godot: GODOT, runFrames: 60, keepLogs: true });
     report("demo", result);
-    expect(result.godotVersion).toMatch(/^4\.7\./);
+    expect(result.godotVersion).toMatch(/^4\.(?:7|8)(?:\.|-)/);
     expect(result.scripts).toBe(6);
     expect(result.scenes).toBe(4);
     expect(result.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
