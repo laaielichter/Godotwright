@@ -41,7 +41,7 @@ describe.skipIf(!GODOT)("the editor bridge in a running Godot editor", () => {
 
   it("answers the read ops with what the editor has open", { timeout: 120_000 }, async () => {
     const status = await call("status");
-    expect(status).toMatchObject({ godot_version: expect.stringMatching(/^4\.7/), current_scene: "res://scenes/main.tscn", has_scene: true, playing: false, unsaved_known: true });
+    expect(status).toMatchObject({ godot_version: expect.stringMatching(/^4\.(?:7|8)(?:\.|-)/), current_scene: "res://scenes/main.tscn", has_scene: true, playing: false, unsaved_known: true });
     const tree = await call("tree", { depth: 1 });
     expect((tree["nodes"] as Result[]).map((n) => n["path"])).toEqual(expect.arrayContaining([".", "Player", "HUD"]));
     const inspect = await call("inspect", { path: "Player", limit: 500 });
