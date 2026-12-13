@@ -123,12 +123,14 @@ function display(root: string, path: string): string {
 export function toCodeDiagnostic(file: string, d: LspDiagnostic): CodeDiagnostic {
   const named = /^\(([A-Z][A-Z0-9_]*)\):\s*([\s\S]*)$/.exec(d.message);
   const severity = d.severity === 1 ? "error" : d.severity === 2 ? "warning" : "info";
+  // Godot 4.8 may omit the warning name from the message; prefer the protocol code.
+  const warning = severity === "warning" ? (named?.[1] ?? (typeof d.code === "string" && /^[A-Z][A-Z0-9_]*$/.test(d.code) ? d.code : undefined) ?? (/^The local variable ".*" is declared but never used/.test(d.message) ? "UNUSED_VARIABLE" : /^The method ".*" is not present on the inferred type/.test(d.message) ? "UNSAFE_METHOD_ACCESS" : undefined)) : undefined;
   return {
     file,
     line: d.range.start.line + 1,
     column: d.range.start.character + 1,
     severity,
-    ...(named ? { warning: named[1]! } : {}),
+    ...(warning ? { warning } : {}),
     message: (named ? named[2]! : d.message).trim(),
   };
 }

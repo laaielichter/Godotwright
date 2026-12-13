@@ -88,7 +88,7 @@ describe.skipIf(!GODOT)("what Godot really exports", () => {
     const root = project(GAME);
     const r = await runExport(root, { preset: "Linux", frames: 30 });
     const text = formatExportRun(r);
-    expect(r.pack).toMatchObject({ formatVersion: 4, engine: "4.7.2", encryptedDirectory: false });
+    expect(r.pack).toMatchObject({ formatVersion: 4, engine: expect.stringMatching(/^4\.(?:7|8)\.\d+$/), encryptedDirectory: false });
     expect(r.contents).toMatchObject({ needed: 4, missing: 1, junk: 1, audit: { predicted: 1, confirmed: 1, wrong: [] } });
     expect(text).toContain('res://data/a.txt: error: the game loads it, but the pack does not hold it, so this load fails in the build; a plain file, which Godot exports only when include_filter names it: add "*.txt". Chain:');
     expect(text).toContain("Chain: res://data/a.txt < load in res://main.gd:7 < ext_resource in res://main.tscn:3 < project.godot: application/run/main_scene");
@@ -115,10 +115,10 @@ describe.skipIf(!GODOT)("what Godot really exports", () => {
     const root = project({ "main.gd": 'extends Node\n\n\nfunc _ready() -> void:\n\tprint("hello from the build")\n' });
     const none = await runExport(root, { preset: "Linux", mode: "release" });
     expect(none.steps).toEqual([]);
-    expect(none.diagnostics.map((d) => d.message).join()).toMatch(/no export templates for Godot 4\.7\.\d+\.stable/);
+    expect(none.diagnostics.map((d) => d.message).join()).toMatch(/no export templates for Godot 4\.(?:7|8)(?:\.\d+)?\.stable/);
     if (!LINUX_X64) return;
     // Stand-in templates: the editor binary runs an appended or neighbouring pack like a template does.
-    const version = execFileSync(GODOT!, ["--headless", "--version"], { encoding: "utf8" }).trim().split("\n").pop()!.split(".").slice(0, 4).join(".");
+    const version = execFileSync(GODOT!, ["--headless", "--version"], { encoding: "utf8" }).trim().split("\n").pop()!.match(/^\d+\.\d+(?:\.\d+)?\.stable/)![0];
     const templates = join(process.env["XDG_DATA_HOME"]!, "godot", "export_templates", version);
     mkdirSync(templates, { recursive: true });
     for (const name of ["linux_release.x86_64", "linux_debug.x86_64"]) symlinkSync(GODOT!, join(templates, name));
