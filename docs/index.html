@@ -47,7 +47,7 @@
   "@type": "FAQPage",
   "mainEntity": [
     { "@type": "Question", "name": "Does Godotwright need Godot installed?",
-      "acceptedAnswer": { "@type": "Answer", "text": "No for scan, api, review, migrate and the edits: they read your project files and the bundled Godot 4.7 class reference. check, test, play and screenshot run Godot 4.7 headless." } },
+      "acceptedAnswer": { "@type": "Answer", "text": "No for scan, api, review, migrate and the edits: they read your project files and the bundled Godot 4.7 class reference. check, test, play and screenshot run Godot headless; the development branch is tested on 4.7.2 and 4.8 stable on Linux." } },
     { "@type": "Question", "name": "Which coding agents work with Godotwright?",
       "acceptedAnswer": { "@type": "Answer", "text": "Any agent that speaks MCP over stdio. CI connects Claude Code and Codex on every push. The CLI works from any shell or agent." } },
     { "@type": "Question", "name": "Does Godotwright send my code anywhere?",
@@ -344,7 +344,7 @@ footer a { color: var(--muted); }
   <section id="install">
     <div class="wrap">
       <p class="eyebrow">One minute to your first check</p><h2>Meet your agent’s new toolkit.</h2>
-      <p class="sub">One command, no clone: <code>npx</code> runs it straight from npm. Needs Node.js 22.12 or newer. <code>scan</code>, <code>api</code> and <code>review</code> need no Godot install; <code>check</code> runs Godot 4.7 headless.</p>
+      <p class="sub">One command, no clone: <code>npx</code> runs it straight from npm. Needs Node.js 22.12 or newer. <code>scan</code>, <code>api</code> and <code>review</code> need no Godot install; <code>check</code> runs Godot headless (development branch tested on 4.7.2 and 4.8 stable on Linux).</p>
       <div class="install-box">
         <div class="install-tabs" role="tablist" aria-label="Choose your setup">
           <button type="button" role="tab" id="setup-cli" aria-selected="true" aria-controls="setup-panel" tabindex="0" data-setup="cli">CLI</button>
