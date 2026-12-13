@@ -117,7 +117,9 @@
    "coche",
    "coches",
    "automóvil",
-   "pkw"
+   "pkw",
+   "voiture",
+   "voitures"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -354,7 +356,8 @@
    "camiones",
    "lastwagen",
    "lastkraftwagen",
-   "lkw"
+   "lkw",
+   "camions"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -486,7 +489,8 @@
    "autobús",
    "autobuses",
    "guagua",
-   "busse"
+   "busse",
+   "autobus"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -598,7 +602,9 @@
    "motocicleta",
    "moto",
    "motorrad",
-   "motorräder"
+   "motorräder",
+   "motocyclette",
+   "motocyclettes"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -718,7 +724,11 @@
    "bici",
    "bicis",
    "fahrrad",
-   "fahrräder"
+   "fahrräder",
+   "vélo",
+   "vélos",
+   "bicyclette",
+   "bicyclettes"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -827,7 +837,9 @@
    "tractores",
    "traktor",
    "traktoren",
-   "schlepper"
+   "schlepper",
+   "tracteur",
+   "tracteurs"
   ],
   "extends": "vehicle.wheeled",
   "hints": [

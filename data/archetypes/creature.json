@@ -140,7 +140,9 @@
    "tigre",
    "ciervo",
    "pferd",
-   "pferde"
+   "pferde",
+   "cheval",
+   "chevaux"
   ],
   "extends": "creature",
   "hints": [

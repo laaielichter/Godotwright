@@ -106,7 +106,7 @@ node dist/cli.js --help
   `scripts/render-library.mjs` renders contact sheets in Godot (`--out <dir> [category] [family]`), or the README gallery
   `docs/library.png` (`npm run render:library`): look at them, a clean lint does not mean a model looks good.
 - `src/archetype/`: what a thing is, from `data/archetypes/` (`library.ts` loads it).
-  `identify.ts` matches a name in English, Dutch, Spanish or German, `check.ts` checks a model against
+  `identify.ts` matches a name in English, Dutch, Spanish, German or French, `check.ts` checks a model against
   its archetype, and `format.ts` prints the results.
 - `src/project/git.ts`: the little of git the tools need (which project files changed against a commit, a file as
   it was there). Read-only; commit names are checked before they reach git.

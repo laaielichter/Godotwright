@@ -59,7 +59,9 @@
    "autopista",
    "avenida",
    "straße",
-   "straßen"
+   "straßen",
+   "route",
+   "routes"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -143,7 +145,9 @@
    "viaducto",
    "pasarela",
    "brücke",
-   "brücken"
+   "brücken",
+   "pont",
+   "ponts"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -371,7 +375,9 @@
    "verja",
    "muro",
    "zaun",
-   "zäune"
+   "zäune",
+   "clôture",
+   "clôtures"
   ],
   "extends": "infrastructure",
   "scale": {

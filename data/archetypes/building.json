@@ -74,7 +74,9 @@
    "cabaña",
    "chalet",
    "haus",
-   "häuser"
+   "häuser",
+   "maison",
+   "maisons"
   ],
   "extends": "building",
   "parts": [
@@ -321,7 +323,9 @@
    "rascacielos",
    "faro",
    "turm",
-   "türme"
+   "türme",
+   "tour",
+   "tours"
   ],
   "extends": "building",
   "scale": {
@@ -432,7 +436,9 @@
    "establo",
    "cobertizo",
    "scheune",
-   "scheunen"
+   "scheunen",
+   "grange",
+   "granges"
   ],
   "extends": "building",
   "scale": {
@@ -537,7 +543,9 @@
    "templo",
    "abadía",
    "kirche",
-   "kirchen"
+   "kirchen",
+   "église",
+   "églises"
   ],
   "extends": "building",
   "parts": [
@@ -852,7 +860,9 @@
    "fortaleza",
    "ciudadela",
    "burg",
-   "burgen"
+   "burgen",
+   "château",
+   "châteaux"
   ],
   "extends": "building",
   "hints": [

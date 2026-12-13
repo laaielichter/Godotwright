@@ -8,7 +8,7 @@ argument-hint: "[what to build or check, optional]"
 
 Godot conventions: a model faces +Z, +Y is up, units are metres, the origin sits where the model touches the ground.
 
-1. **Know the thing first.** `godot_model_brief` with its name (English, Dutch, Spanish or German) gives one page: what it is, the
+1. **Know the thing first.** `godot_model_brief` with its name (English, Dutch, Spanish, German or French) gives one page: what it is, the
    nearest ready-made kind, the parts that must exist and how they move, a typical size with its source, and the
    mistakes real builds made (`godot_lessons` with topic `models` has more). Find real dimensions before modelling;
    a published overall size can be for another version.
