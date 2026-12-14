@@ -633,9 +633,9 @@ describe("moved Godot 3 window properties", () => {
     expect(moved.every((line) => line.includes("error [api/unknown-member]"))).toBe(true);
   });
 
-  it.each(cases)("checks OS.%s replacement against the bundled Godot 4.7 API", (_old, property) => {
+  it.each(cases)("checks OS.%s replacement against the bundled Godot 4.8 API", (_old, property) => {
     const api = GodotApi.load();
-    expect(api.version).toMatch(/^4\.7/);
+    expect(api.version).toBe("4.8-stable");
     expect(api.lookup(`Window.${property}`).entries).not.toHaveLength(0);
   });
 

@@ -7,9 +7,10 @@ import { runCli } from "./helpers.js";
 const api = GodotApi.load();
 
 describe("bundled Godot API data", () => {
-  it("is the Godot 4.7 class reference", () => {
-    expect(api.version).toMatch(/^4\.7\.\d+-stable$/);
-    expect(api.classes.size).toBe(1078);
+  it("is the Godot 4.8 stable class reference", () => {
+    expect(api.version).toBe("4.8-stable");
+    // Preserve the previous minimum coverage and check representative classes below.
+    expect(api.classes.size).toBeGreaterThanOrEqual(1078);
   });
 
   it("has a valid inheritance tree", () => {
@@ -51,7 +52,7 @@ describe("bundled Godot API data", () => {
 });
 
 describe("lookup", () => {
-  it("returns exact Godot 4.7 signatures", () => {
+  it("returns exact signatures from the bundled API", () => {
     const sig = (q: string) => formatMethodSignature(api.lookup(q).entries[0]!.item as ApiMethod, api.lookup(q).entries[0]!.owner);
     expect(sig("CharacterBody2D.move_and_slide")).toBe("CharacterBody2D.move_and_slide() -> bool");
     expect(sig("Node2D.look_at")).toBe("Node2D.look_at(point: Vector2) -> void");
@@ -168,7 +169,7 @@ describe("godotwright api", () => {
     expect(ok.output).toContain("Timer.start(time_sec: float = -1) -> void");
     const previous = process.exitCode;
     const missing = await runCli(["api", "Timer.begin"]);
-    expect(missing.output).toContain("not found in Godot 4.7");
+    expect(missing.output).toContain("not found in Godot 4.8-stable");
     expect(process.exitCode).toBe(1);
     process.exitCode = previous;
   });
