@@ -2,7 +2,11 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
-## Unreleased
+## 0.17.0 (Godot 4.8 API reference)
+
+### Changed
+
+- Bundle the Godot 4.8 stable offline class reference. The development-branch integration suite includes Godot 4.7.2 and 4.8 on Linux. Offline lookup data and the installed engine used for headless operations are separate. Default project scaffolding, C# SDK selection and verified migration rules still target Godot 4.7; the 4.8 reference does not establish full migration or cross-platform compatibility.
 
 ### Fixed
 

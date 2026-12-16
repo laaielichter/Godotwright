@@ -2,18 +2,18 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.laaielichter/godotwright",
   "title": "Godotwright",
-  "description": "Godot 4.7 for coding agents: API, review, checks, safe edits, scene merges, formatter, 3D models.",
+  "description": "Godot 4 agents: offline 4.8 API, review, checks, safe edits, scene merges, 3D models.",
   "repository": {
     "url": "https://github.com/laaielichter/Godotwright",
     "source": "github"
   },
   "websiteUrl": "https://laaielichter.github.io/Godotwright/",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "godotwright",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "transport": {
         "type": "stdio"
       },
@@ -36,7 +36,7 @@
       "environmentVariables": [
         {
           "name": "GODOT",
-          "description": "Godot 4.7 binary for godot_check (default: godot on PATH)",
+          "description": "Godot binary for godot_check (default: godot on PATH)",
           "format": "filepath"
         }
       ]
