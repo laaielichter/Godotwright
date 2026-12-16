@@ -78,7 +78,7 @@ node dist/cli.js --help
   implementation ("auto", a .png path, or a name with its settings in JSON) that screenshots, scenario screenshot steps
   and `godotwright ci` share. Option names released in 0.5.0 (`baseline`, `threshold`, `tolerance`, `update_baseline`)
   keep their meaning.
-- `src/api/`: lookup and search over the bundled Godot 4.7 class reference.
+- `src/api/`: lookup and search over the bundled Godot class reference (see README for branch and release versions).
 - `src/review/`: the AAA review. `src/review/model.ts` resolves classes, types, members and
   scene nodes; `checks/` holds one file per category (`pitfalls.ts` and `runtime.ts` hold the rules that came from
   lessons; `nullflow.ts`, `returns.ts`, `overrides.ts` and `exports.ts` the null flow, missing returns, orphaned
