@@ -4,8 +4,8 @@ Guide for coding agents working on this repository.
 
 ## What this is
 
-Godotwright is a coding toolkit for Godot 4.7.x: a CLI and (later) an MCP server
-that make any coding agent better at Godot. See `ROADMAP.md` for the plan and the
+Godotwright is a Godot 4 CLI, MCP server and Claude Code plugin. See the README
+for the published and development-branch compatibility details. See `ROADMAP.md` for the plan and the
 "done" check of each step.
 
 ## Commands

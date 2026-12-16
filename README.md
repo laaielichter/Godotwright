@@ -3,12 +3,12 @@
 </p>
 <h1 align="center">Godotwright</h1>
 <p align="center"><b>Big worlds. Better code. Keep creating.</b><br>
-The Godot 4.7 toolkit for coding agents: an MCP server, a CLI and a Claude Code plugin. It checks what your agent writes against the real Godot 4.7 API, runs Godot headless, merges scenes by meaning and finds the commit that broke it.<br>
+The Godot 4 toolkit for coding agents: a CLI, MCP server and Claude Code plugin for offline API lookup, GDScript review, headless checks and tests, and scene-aware Git merges.<br>
 Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. No editor plugin needed; there is an optional one.</p>
 <p align="center">
   <a href="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/godotwright"><img src="https://img.shields.io/npm/v/godotwright" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/Godot-4.7-478cbf?logo=godotengine&logoColor=white" alt="Godot 4.7">
+  <img src="https://img.shields.io/badge/Godot-4-478cbf?logo=godotengine&logoColor=white" alt="Godot 4">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <a href="https://glama.ai/mcp/servers/laaielichter/Godotwright"><img src="https://glama.ai/mcp/servers/laaielichter/Godotwright/badges/score.svg" alt="Godotwright MCP server – quality and maintenance score on Glama"></a>
   <a href="https://mcpservers.org/servers/laaielichter/godotwright"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org" height="20"></a>
@@ -34,11 +34,11 @@ Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. N
 
 Coding agents learned Godot from years of Godot 3 tutorials. They write `yield`, `export var` and `KinematicBody2D`,
 invent methods, and wire signals to nodes that are not in the scene. Godotwright is the check between the agent and your
-project: the real Godot 4.7 API offline, a scored review of every script, headless Godot runs, and safe edits.
+project: the official Godot 4 API offline, a scored review of every script, headless Godot runs, and safe edits.
 
 ## Godot 4.8 compatibility
 
-The development branch has passed the real-engine integration suite on Godot 4.8 stable and 4.7.2 on Linux. The bundled offline class and shader reference is still Godot 4.7 until the 4.8 database is regenerated and verified. Published packages may lag the development branch.
+The published npm package, [v0.16.0](https://www.npmjs.com/package/godotwright/v/0.16.0), bundles the Godot 4.7.2 class reference (1,078 classes). The `main` branch bundles Godot 4.8 stable (1,112 classes), and its Linux integration suite runs against Godot 4.7.2 and 4.8. The 4.8 class reference is not in the published npm package yet. Headless checks use your installed engine.
 
 ## Install in your agent
 
@@ -98,7 +98,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | Your agent... | On its own | With Godotwright |
 | --- | --- | --- |
 | writes GDScript | `yield`, `export var`, `KinematicBody2D`: Godot 3 habits | each line flagged with the Godot 4 fix; `migrate` rewrites the mechanical part |
-| calls an engine method | guesses a name from memory | looks it up in the bundled Godot 4.7 class reference |
+| calls an engine method | guesses a name from memory | looks it up in the bundled Godot class reference |
 | uses a node that may not be there | `get_node_or_null()`, then `.position`: a null crash at run time | the review follows the value to the use without a check, and names exports no scene sets |
 | leaves an old helper behind, or names an audio bus or input action from memory | a `_function` nothing calls; a sound that plays on Master because the bus name is wrong; one key on two actions | the review finds dead code, checks bus names against the bus layout and audits the Input Map, all from the files |
 | targets the web or a phone | `OS.execute`, threads and disk paths that work in the editor and fail in the build | checked against `export_presets.cfg`, with the files the export filters leave out |
@@ -470,13 +470,13 @@ It follows values that can be null (`get_node_or_null()`, `Dictionary.get()`, an
 and finds typed functions that do not return on every path, edits an inherited scene keeps for a node its base renamed,
 and exported nodes and resources no scene sets. Keep a finding on purpose with `# godotwright-ignore: rule-id` or in
 `godotwright.json`, where the whole team and CI see it; `--rule`, `--category` and `--severity` show only part.
-`api` answers from the official Godot 4.7 class reference (1078 classes), offline. `check` runs Godot headless and
+`api` answers from the bundled official Godot class reference offline (see [Godot compatibility](#godot-48-compatibility)). `check` runs Godot headless and
 reports each error once, as `file:line`.
 
 **Change.** `rename` a function, signal, node or file everywhere; `project` edits settings, input actions and
 autoloads; `scene` makes scenes, adds, renames, moves and duplicates nodes, sets properties and groups, connects
 signals and attaches scripts; `tilemap` and `animation` edit TileMapLayer cells and AnimationPlayer tracks in the scene
-file. Each one checks names and types against Godot 4.7, shows a dry run first and touches only its own lines.
+file. Each one checks names and types against the bundled class reference, shows a dry run first and touches only its own lines.
 `format` formats GDScript to the official style guide, whitespace only. `new` makes a project, a typed script from a
 template or a shader. `migrate` ports Godot 3 scripts to Godot 4 where that is mechanical
 ([more on porting](https://laaielichter.github.io/Godotwright/godot-3-to-4.html)). After a `git mv` or a move in an
@@ -610,8 +610,8 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | --- | --- |
 | `godot_doctor` | Start here when something is broken: the review and Godot grouped by cause, most urgent first, each with its lesson and fix, then numbered next steps |
 | `godot_scan` | Map the project: scenes and node trees, scripts, signals, autoloads, input map |
-| `godot_api` | Exact Godot 4.7 lookup: signatures, inheritance, Godot 3 names |
-| `godot_api_search` | Search the Godot 4.7 class reference |
+| `godot_api` | Exact lookup in the bundled Godot API: signatures, inheritance, Godot 3 names |
+| `godot_api_search` | Search the bundled Godot class reference |
 | `godot_review` | AAA review with scores; also reviews unsaved code (`code` + `file`), or only what changed (`only_new`); `rules`, `categories` and `severities` narrow the list, not the scores; findings kept on purpose (`# godotwright-ignore:`, `godotwright.json`) are counted apart; `from`/`target` for upgrades between 4.x releases; `include_addons` adds `res://addons/` (a file named there is always reviewed) |
 | `godot_checklist` | Every AAA rule with its fix |
 | `godot_feedback` | Mark a review finding as wrong or right, or say whether a lesson helped, so Godotwright learns from it |
@@ -723,7 +723,7 @@ drive the editor, Godotwright to check the code.
 ## FAQ
 
 **Does it need Godot installed?** Not for `scan`, `api`, `review`, `migrate`, `format`, `merge`, `bisect`, `uid`,
-`logs` or the edits. `check`, `test`, `play` and `screenshot` run Godot 4.7 headless.
+`logs` or the edits. `check`, `test`, `play` and `screenshot` run your installed Godot 4 binary headless.
 
 **Does it need an editor plugin?** No. Everything works from the files. `godotwright editor install` adds an optional
 addon for the open editor: what is open and unsaved, save, reload, play, stop, screenshot, and undoable edits of the
@@ -741,7 +741,7 @@ default; see [PRIVACY.md](PRIVACY.md).
 **Is my game fast enough?** That is the job of the sister tool
 [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer): audit, fix, and prove each fix with a benchmark.
 
-**Older Godot 4 versions?** Most findings apply to every Godot 4 version; API lookups answer for 4.7.
+**Older Godot 4 versions?** The offline reference may include APIs unavailable in your version. Run headless checks with the same Godot version your project uses.
 
 **Small or local models?** Yes, any MCP client. The `cheap` profile walks small models through checked steps;
 see [what we measured](docs/cheap-models-code.md).
