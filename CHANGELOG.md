@@ -6,7 +6,7 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 
 ### Changed
 
-- Bundle the Godot 4.8 stable offline class reference. The development-branch integration suite includes Godot 4.7.2 and 4.8 on Linux. Offline lookup data and the installed engine used for headless operations are separate; this is not a claim of exhaustive cross-platform compatibility.
+- Bundle the Godot 4.8 stable offline class reference. The development-branch integration suite includes Godot 4.7.2 and 4.8 on Linux. Offline lookup data and the installed engine used for headless operations are separate. Default project scaffolding, C# SDK selection and verified migration rules still target Godot 4.7; the 4.8 reference does not establish full migration or cross-platform compatibility.
 
 ### Fixed
 
