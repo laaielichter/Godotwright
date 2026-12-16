@@ -49,20 +49,33 @@ function readOf(name: string, type: string): string {
 
 const api = GodotApi.load();
 const types = api.shaderTypes();
+// Use the actual runtime version, not the project feature tag or a CI job label.
+// The 4.8 reference contains two features that the 4.7.2 compiler rejects.
+function runtimeMinor(): number {
+  const result = spawnSync(GODOT!, ["--version"], { encoding: "utf8", timeout: 10_000 });
+  if (result.error || result.status !== 0) throw new Error("Cannot determine Godot shader-test runtime: " + (result.error?.message ?? result.stderr));
+  const minor = /^4\.(\d+)(?:\.\d+)?\.stable(?:\.|$)/m.exec(result.stdout)?.[1];
+  if (minor !== "7" && minor !== "8") throw new Error("Unverified shader-test runtime: " + result.stdout.trim());
+  return Number(minor);
+}
 /** Scopes Godot calls: per type its processor functions; "global"/"constants" are checked inside the first of them. */
 const mainsOf = (t: string) => Object.entries(api.shaderType(t)!.functions).filter(([, f]) => f.main).map(([f]) => f);
 const signature = (t: string, fn: string) => `void ${fn}() {`;
 
-describe.skipIf(!GODOT)("shader tables against Godot 4.7", () => {
+describe.skipIf(!GODOT)("shader tables against the actual Godot runtime", () => {
   it("every built-in compiles where the table puts it, and is unknown in a processor function that lacks it", { timeout: 600_000 }, async () => {
-    const cases: { label: string; code: string; ok: boolean }[] = [];
+    const minor = runtimeMinor();
+    const cases: { label: string; code: string; ok: boolean; unavailable?: boolean }[] = [];
     for (const t of types) {
       const mains = mainsOf(t);
       const fns = api.shaderType(t)!.functions;
       for (const [scope, info] of Object.entries(fns)) {
         const at = info.main ? [scope] : mains;
         for (const [name, type] of Object.entries(info.builtins)) {
-          for (const fn of at) cases.push({ label: `${t} ${fn} reads ${name}`, code: `shader_type ${t};\n${signature(t, fn)}\n\t${readOf(name, type)}\n}\n`, ok: true });
+          for (const fn of at) {
+            const unavailable = minor === 7 && t === "spatial" && fn === "fragment" && name === "STREAMING_LOD";
+            cases.push({ label: `${t} ${fn} reads ${name}`, code: `shader_type ${t};\n${signature(t, fn)}\n\t${readOf(name, type)}\n}\n`, ok: !unavailable, unavailable });
+          }
           if (info.main) {
             for (const other of mains.filter((m) => m !== scope && fns[m]!.builtins[name] === undefined)) {
               cases.push({ label: `${t} ${other} lacks ${name}`, code: `shader_type ${t};\n${signature(t, other)}\n\t${readOf(name, type)}\n}\n`, ok: false });
@@ -73,35 +86,40 @@ describe.skipIf(!GODOT)("shader tables against Godot 4.7", () => {
     }
     const results = await compileAll(cases.map((c) => c.code));
     const wrong = cases.map((c, i) => ({ ...c, got: results[i]! })).filter((c) => (c.got === "ok") !== c.ok).map((c) => `${c.label}: ${c.got}`);
+    for (const [i, c] of cases.entries()) if (c.unavailable) expect(results[i], c.label).toMatch(/Unknown identifier.*STREAMING_LOD/);
     console.log(`${cases.length} built-in cases compiled`);
     expect(wrong).toEqual([]);
   });
 
   it("built-ins marked read-only cannot be written, the others can", { timeout: 600_000 }, async () => {
-    const cases: { label: string; code: string; ok: boolean }[] = [];
+    const minor = runtimeMinor();
+    const cases: { label: string; code: string; ok: boolean; unavailable?: boolean }[] = [];
     for (const t of types) {
       for (const [fn, info] of Object.entries(api.shaderType(t)!.functions)) {
         if (!info.main) continue;
         for (const [name, type] of Object.entries(info.builtins)) {
           if (/sampler/.test(type)) continue;
           const plain = type.replace(/^const /, "");
-          cases.push({ label: `${t} ${fn} writes ${name}`, code: `shader_type ${t};\nvoid ${fn}() {\n\t${plain} _v = ${name};\n\t${name} = _v;\n}\n`, ok: !type.startsWith("const ") });
+          const unavailable = minor === 7 && t === "spatial" && fn === "fragment" && name === "STREAMING_LOD";
+          cases.push({ label: `${t} ${fn} writes ${name}`, code: `shader_type ${t};\nvoid ${fn}() {\n\t${plain} _v = ${name};\n\t${name} = _v;\n}\n`, ok: !unavailable && !type.startsWith("const "), unavailable });
         }
       }
     }
     const results = await compileAll(cases.map((c) => c.code));
     const wrong = cases.map((c, i) => ({ ...c, got: results[i]! })).filter((c) => (c.got === "ok") !== c.ok).map((c) => `${c.label}: ${c.got}`);
-    for (const [i, c] of cases.entries()) if (!c.ok) expect(results[i], c.label).toMatch(/Constants cannot be modified/);
+    for (const [i, c] of cases.entries()) if (!c.ok) expect(results[i], c.label).toMatch(c.unavailable ? /Unknown identifier.*STREAMING_LOD/ : /Constants cannot be modified/);
     expect(wrong).toEqual([]);
   });
 
-  it("every render and stencil mode in the table compiles; Godot 3 and unknown ones do not", { timeout: 300_000 }, async () => {
-    const cases: { label: string; code: string; ok: boolean }[] = [];
+  it("every available render and stencil mode compiles; Godot 3 and unknown ones do not", { timeout: 300_000 }, async () => {
+    const minor = runtimeMinor();
+    const cases: { label: string; code: string; ok: boolean; unavailable?: boolean }[] = [];
     for (const t of types) {
       const fn = mainsOf(t)[0]!;
       for (const [mode, options] of Object.entries(api.shaderType(t)!.renderModes)) {
         for (const name of options.length ? options.map((o) => `${mode}_${o}`) : [mode]) {
-          cases.push({ label: `${t} ${name}`, code: `shader_type ${t};\nrender_mode ${name};\nvoid ${fn}() {}\n`, ok: true });
+          const unavailable = minor === 7 && t === "texture_blit" && name === "blend_premul_alpha";
+          cases.push({ label: `${t} ${name}`, code: `shader_type ${t};\nrender_mode ${name};\nvoid ${fn}() {}\n`, ok: !unavailable, unavailable });
         }
       }
     }
@@ -119,6 +137,7 @@ describe.skipIf(!GODOT)("shader tables against Godot 4.7", () => {
     }
     const results = await compileAll(cases.map((c) => c.code));
     const wrong = cases.map((c, i) => ({ ...c, got: results[i]! })).filter((c) => (c.got === "ok") !== c.ok).map((c) => `${c.label}: ${c.got}`);
+    for (const [i, c] of cases.entries()) if (c.unavailable) expect(results[i], c.label).toMatch(/Invalid render mode.*blend_premul_alpha/);
     expect(wrong).toEqual([]);
   });
 

@@ -381,7 +381,7 @@ describe("godotwright editor (CLI)", () => {
 /**
  * Godot is not installed where these tests run, so the addon is checked statically: the project review must find no
  * errors in it, the formatter must leave it as it is, and every engine method, property and constant it uses must
- * be in the bundled Godot 4.7 class reference.
+ * be in the bundled class reference. Older editor compatibility is checked by real-engine integration.
  */
 describe("the addon's GDScript", () => {
   const dir = addonSourceDir();
@@ -496,8 +496,8 @@ describe("the addon's GDScript", () => {
     return out;
   }
 
-  it("only uses engine methods, properties and constants that Godot 4.7 has", () => {
-    expect(api.version.startsWith("4.7")).toBe(true);
+  it("only uses engine methods, properties and constants in the bundled 4.8 API", () => {
+    expect(api.version).toBe("4.8-stable");
     const all = scripts.flatMap(uses);
     const missing = all.filter((u) => (u.kind === "method" ? !api.hasMethod(u.cls, u.name) : api.member(u.cls, u.name).length === 0)).map((u) => `${u.file}: ${u.cls}.${u.name}`);
     expect(missing).toEqual([]);

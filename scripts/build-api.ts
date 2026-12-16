@@ -64,6 +64,8 @@ function children(node: XmlNode, group: string, tag: string): XmlNode[] {
 }
 
 /** Converts Godot's BBCode doc markup to compact plain text with `code` marks. */
+let docsUrl = "https://docs.godotengine.org/en/4.7";
+
 export function docText(raw: string): string {
   let text = raw.replace(/\r/g, "");
   // Remove the common leading tabs.
@@ -103,7 +105,7 @@ export function docText(raw: string): string {
     .replace(/\u0003(\d+)\u0003/g, (_, i: string) => blocks[Number(i)]!)
     .replace(/\u0001/g, "[")
     .replace(/\u0002/g, "]")
-    .replace(/\$DOCS_URL/g, "https://docs.godotengine.org/en/4.7")
+    .replace(/\$DOCS_URL/g, docsUrl)
     .replace(/\n{3,}/g, "\n\n");
   return text.trim();
 }
@@ -158,7 +160,7 @@ function convertClass(node: XmlNode) {
     description: docText(child(node, "description")?.text ?? ""),
     tutorials: children(node, "tutorials", "link").map((l) => ({
       title: l.attrs["title"] ?? "",
-      url: l.text.trim().replace("$DOCS_URL", "https://docs.godotengine.org/en/4.7"),
+      url: l.text.trim().replace("$DOCS_URL", docsUrl),
     })),
     constructors: children(node, "constructors", "constructor").map(method),
     methods: children(node, "methods", "method").map(method),
@@ -329,6 +331,9 @@ function main(): void {
     console.error("usage: npm run build:api -- <godot-source-dir> [version] [commit]");
     process.exit(1);
   }
+  const minor = /^\d+\.\d+/.exec(version)?.[0];
+  if (!minor) throw new Error(`Invalid Godot version: ${version}`);
+  docsUrl = `https://docs.godotengine.org/en/${minor}`;
   const classes = xmlFiles(source)
     .map((file) => convertClass(parseXml(readFileSync(file, "utf8"))))
     .sort((a, b) => a.name.localeCompare(b.name));

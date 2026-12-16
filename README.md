@@ -36,6 +36,10 @@ Coding agents learned Godot from years of Godot 3 tutorials. They write `yield`,
 invent methods, and wire signals to nodes that are not in the scene. Godotwright is the check between the agent and your
 project: the real Godot 4.7 API offline, a scored review of every script, headless Godot runs, and safe edits.
 
+## Godot 4.8 compatibility
+
+The development branch has passed the real-engine integration suite on Godot 4.8 stable and 4.7.2 on Linux. The bundled offline class and shader reference is still Godot 4.7 until the 4.8 database is regenerated and verified. Published packages may lag the development branch.
+
 ## Install in your agent
 
 | Client | How |

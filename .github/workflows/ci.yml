@@ -37,6 +37,45 @@ jobs:
           mkdir -p build/unpacked && unzip -q build/godotwright.mcpb -d build/unpacked
           printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}' \
             | timeout 20 node build/unpacked/dist/cli.js mcp | grep -q '"serverInfo"'
+      - name: Verify the packaged Godot 4.8 API through CLI and MCP
+        if: matrix.node == 24
+        env:
+          GODOTWRIGHT_LEARN: "0"
+        run: |
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          import { readFileSync } from "node:fs";
+          import { resolve } from "node:path";
+          import { gunzipSync } from "node:zlib";
+          import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+          import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+          const bundle = resolve("build/unpacked");
+          const cli = resolve(bundle, "dist/cli.js");
+          const data = JSON.parse(gunzipSync(readFileSync(resolve(bundle, "data/godot-api.json.gz"))));
+          assert.equal(data.godot, "4.8-stable");
+          assert.match(data.commit, /^[a-f0-9]{40}$/);
+          // Trail3D was introduced in 4.8, not merely renamed in the package metadata.
+          assert.ok(data.classes.some(c => c.name === "Trail3D"));
+          const lookup = JSON.parse(execFileSync(process.execPath, [cli, "api", "Trail3D", "--json"], { encoding: "utf8", timeout: 20000 }));
+          assert.ok(lookup.entries.some(e => e.kind === "class" && e.owner === "Trail3D"));
+          const client = new Client({ name: "packaged-api-ci", version: "1.0.0" });
+          const transport = new StdioClientTransport({
+            command: process.execPath,
+            args: [cli, "mcp"],
+            env: { ...process.env, GODOTWRIGHT_LEARN: "0" },
+          });
+          try {
+            await client.connect(transport);
+            const result = await client.callTool({ name: "godot_api", arguments: { query: "Trail3D" } });
+            assert.notEqual(result.isError, true);
+            assert.ok(result.content.some(c => c.type === "text" && /^class Trail3D\b/m.test(c.text)));
+          } finally {
+            await client.close();
+          }
+          console.log("Verified packaged Godot 4.8 Trail3D through CLI and MCP");
+          JS
       - name: Validate the Claude Code plugin and marketplace
         if: matrix.node == 24
         run: |
