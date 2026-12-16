@@ -796,6 +796,8 @@ Also: [ReversePort](https://github.com/laaielichter/Reverseport)
 (check the three.js code your agent writes), [Stashpad](https://github.com/laaielichter/Stashpad)
 (agent memory you can trust) and [agentdisk](https://github.com/laaielichter/Agentdisk) (clean up after agents).
 
+[HalluciForge](https://github.com/laaielichter/HalluciForge) is a related, domain-independent MIT project in development for evidence-led innovation. A future optional workflow could turn speculative APIs or optimization ideas into testable hypotheses; it is not a Godotwright dependency and no runtime integration is currently claimed.
+
 ## License
 
 [MIT](LICENSE)
