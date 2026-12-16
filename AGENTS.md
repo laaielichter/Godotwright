@@ -4,8 +4,8 @@ Guide for coding agents working on this repository.
 
 ## What this is
 
-Godotwright is a coding toolkit for Godot 4.7.x: a CLI and (later) an MCP server
-that make any coding agent better at Godot. See `ROADMAP.md` for the plan and the
+Godotwright is a Godot 4 CLI, MCP server and Claude Code plugin. See the README
+for the published and development-branch compatibility details. See `ROADMAP.md` for the plan and the
 "done" check of each step.
 
 ## Commands
@@ -78,7 +78,7 @@ node dist/cli.js --help
   implementation ("auto", a .png path, or a name with its settings in JSON) that screenshots, scenario screenshot steps
   and `godotwright ci` share. Option names released in 0.5.0 (`baseline`, `threshold`, `tolerance`, `update_baseline`)
   keep their meaning.
-- `src/api/`: lookup and search over the bundled Godot 4.7 class reference.
+- `src/api/`: lookup and search over the bundled Godot class reference (see README for branch and release versions).
 - `src/review/`: the AAA review. `src/review/model.ts` resolves classes, types, members and
   scene nodes; `checks/` holds one file per category (`pitfalls.ts` and `runtime.ts` hold the rules that came from
   lessons; `nullflow.ts`, `returns.ts`, `overrides.ts` and `exports.ts` the null flow, missing returns, orphaned
