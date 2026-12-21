@@ -302,6 +302,10 @@ describe("performance hints", () => {
     expect(one("shader_type spatial;\nvoid fragment() {\n\tif (UV.x > 0.5) { discard; }\n\tALBEDO = vec3(1.0);\n\tALPHA = 0.5;\n}\n")).toEqual([]);
   });
 
+  it("does not report discard when the shader keeps its colour work out of the shadow pass", () => {
+    expect(one("shader_type spatial;\nvoid fragment() {\n\tif (UV.x > 0.5) { discard; }\n\tif (!IN_SHADOW_PASS) { ALBEDO = vec3(1.0); }\n}\n")).toEqual([]);
+  });
+
   it("reports a spatial shader that reads the screen", () => {
     expect(one("shader_type spatial;\nuniform sampler2D screen : hint_screen_texture;\nvoid fragment() {\n\tALBEDO = texture(screen, SCREEN_UV).rgb;\n}\n")).toEqual([
       "res://s.gdshader:2: info [performance/shader-screen-read] screen uses hint_screen_texture: Godot draws this material in the transparent pass after the opaque objects, without a depth prepass, and it casts no shadow; Godot copies the screen for it every frame it is drawn.",

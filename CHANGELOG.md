@@ -4,6 +4,10 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 
 ## Unreleased
 
+### Changed
+
+- `performance/shader-discard` names the way out: put the code after the `discard` in `if (!IN_SHADOW_PASS) { ... }`. A shader that already does this is no longer reported. On a large terrain with a long fragment shader and an 8192 shadow atlas this took the GPU frame from 14.3 to 10.8 ms with the same picture.
+
 ### Fixed
 
 - The GDScript review now flags postfix increment and decrement, `else if`, and C-style ternaries, with GDScript alternatives and physical-line diagnostics. Thanks to @FLYING-SNUFALUF (#308, #191).

@@ -369,7 +369,9 @@ function checkPerformance(ctx: Context): void {
     const usesAlpha = tokens.some((t) => t.t === "ALPHA" && t.fn >= 0);
     const fragment = parsed.functions.findIndex((f) => f.name === "fragment");
     const discard = tokens.find((t) => t.t === "discard" && t.fn === fragment);
-    if (discard && fragment >= 0 && !screenRead && !blended && !usesAlpha) {
+    // A shader that tests IN_SHADOW_PASS already keeps its colour work out of the shadow maps.
+    const splitsShadow = tokens.some((t) => t.t === "IN_SHADOW_PASS" && t.fn === fragment);
+    if (discard && fragment >= 0 && !splitsShadow && !screenRead && !blended && !usesAlpha) {
       ctx.out.push(
         finding(
           "performance/shader-discard",
