@@ -86,7 +86,7 @@ to preview available mechanical fixes.
 | `performance/physics-in-process` | warning | Physics in _process() | Move physics calls to _physics_process(). |
 | `performance/print-per-frame` | info | Print every frame | Remove the print or guard it behind a debug flag. |
 | `performance/runtime-gltf-mipmaps` | warning | glTF loaded at runtime without mipmaps | Call Image.generate_mipmaps() on the model's images, or bake it into a scene with imported (VRAM-compressed) textures. |
-| `performance/shader-discard` | info | discard in an opaque spatial shader | Keep discard for pixels that really must be cut out, and keep the code before it cheap: it also runs in the depth prepass and every shadow pass. |
+| `performance/shader-discard` | info | discard in an opaque spatial shader | Keep discard for pixels that really must be cut out, and put what comes after it in `if (!IN_SHADOW_PASS) { ... }`: a shadow map needs only the discard, not the colour work. |
 | `performance/shader-screen-read` | info | Spatial shader reads the screen | Read the screen or depth texture only in materials that need it (water, glass, decals): they draw in the transparent pass and, without depth_prepass_alpha, cast no shadow. |
 | `performance/shader-texture-in-loop` | info | Texture reads in a shader loop | Keep loops that sample textures short and fixed, use textureLod with a lower mip, or split a blur into two passes. |
 | `performance/small-light-cube-shadow` | info | Small omni light with a cube shadow | Turn the shadow off on small fill lights, or use omni_shadow_mode dual paraboloid: a cube shadow costs six passes. |
