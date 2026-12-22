@@ -2319,7 +2319,7 @@ contradicted. That, plus what opted-in installs share, ships in `data/learned.js
 API hints for common typos, and rules Godot keeps contradicting.
 What your own machine saw wins: one confirmation by Godot keeps a rule an error.
 
-Lessons from real builds also become rules. `data/lessons.json` holds 272 anonymised lessons from large Godot 4
+Lessons from real builds also become rules. `data/lessons.json` holds 366 anonymised lessons from large Godot 4
 projects (helicopters and ships landing on moving decks, open worlds tens of kilometres wide, cockpits and head-up
 displays, streaming and levels of detail, VFX and shaders, runtime-loaded models, audio, UI, installers for shipped
 games, headless test rigs and frame-time measurement): no code, no names, no paths, and a test runs every one through
@@ -2327,7 +2327,8 @@ the same scrubber that local lessons go through. The ones a review can catch are
 on loop variables over untyped arrays, `api/override-signature`, `api/void-return-value`,
 `api/freed-check-order`, `api/parse-into-typed`,
 `api/duplicate-declaration`, `api/coroutine-without-await`, `api/timer-start-outside-tree`,
-`api/multimesh-format-after-count`, `performance/runtime-gltf-mipmaps`, `performance/subviewport-always`,
+`api/multimesh-format-after-count`, `api/multimesh-unplaced-instances`, `quality/cell-count-overflow`,
+`performance/runtime-gltf-mipmaps`, `performance/subviewport-always`,
 `quality/shader-reads-own-depth`, `quality/time-modulo-window`, `quality/worker-task-not-waited` and
 `model/opaque-glass`.
 [LESSONS.md](../LESSONS.md) tells the story behind them, and [LESSONS-ROADS.md](../LESSONS-ROADS.md) does the same for

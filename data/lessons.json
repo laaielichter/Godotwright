@@ -7264,6 +7264,53 @@
                                      "smoke test",
                                      "verification"
                                  ]
+                    },
+                    {
+                        "id":  "gdscript/cell-count-overflow",
+                        "topic":  "gdscript",
+                        "title":  "A limit on the number of grid cells does not stop an invalid box",
+                        "symptom":  "Loading sometimes never finished: the game hung with one core busy, in some runs and not in others, with no error in the log.",
+                        "cause":  "A box was turned into grid cells with floori(), and a limit on width times height was meant to catch boxes that were too big. One box was invalid, with a huge number for a side. floori() gives the smallest 64-bit integer for a value that does not fit, for INF and for NAN, so the width wrapped around to a negative number, passed the limit, and the loop over the cells had 2^63 steps.",
+                        "fix":  "Check the box while it is still made of floats: is_finite() and a maximum size or distance. Only then convert it to cells. A check on the integers comes too late.",
+                        "test":  "Call the function with a huge, an infinite and a NAN box, and check that it returns at once.",
+                        "rules":  [
+                                      "quality/cell-count-overflow"
+                                  ],
+                        "tags":  [
+                                     "infinite loop",
+                                     "hang",
+                                     "freeze",
+                                     "overflow",
+                                     "floori",
+                                     "int64",
+                                     "aabb",
+                                     "grid",
+                                     "vastlopen",
+                                     "bevriest"
+                                 ]
+                    },
+                    {
+                        "id":  "rendering/multimesh-buffer-not-cleared",
+                        "topic":  "rendering",
+                        "title":  "Before Godot 4.8 a new MultiMesh holds old video memory until every transform is set",
+                        "symptom":  "Now and then a giant or misplaced copy of a small model stood in the world, and bounding boxes had random sizes. Another run of the same build looked fine.",
+                        "cause":  "Up to Godot 4.7 the Forward+ and Mobile renderers create the buffer of a MultiMesh without clearing it. The script set instance_count and custom data and left the transforms for later, so the instances were drawn from whatever the memory held. With physics interpolation on, that content was also read back and used for the bounds.",
+                        "fix":  "Set every transform right after instance_count, assign a zero-filled buffer (PackedFloat32Array of instance_count times the stride), or keep visible_instance_count at 0 until the transforms are set. Godot 4.8 clears the buffer itself.",
+                        "test":  "Fill and free video memory with a known pattern first, then make the MultiMesh and read its buffer back: every transform must be zero or yours.",
+                        "rules":  [
+                                      "api/multimesh-unplaced-instances"
+                                  ],
+                        "tags":  [
+                                     "multimesh",
+                                     "uninitialized",
+                                     "garbage",
+                                     "giant",
+                                     "instance_count",
+                                     "custom data",
+                                     "physics interpolation",
+                                     "aabb",
+                                     "reusachtig"
+                                 ]
                     }
                 ]
 }

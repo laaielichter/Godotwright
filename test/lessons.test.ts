@@ -58,6 +58,8 @@ describe("bundled lessons", () => {
       "api/coroutine-without-await",
       "api/timer-start-outside-tree",
       "api/multimesh-format-after-count",
+      "api/multimesh-unplaced-instances",
+      "quality/cell-count-overflow",
       "api/debug-only-monitor",
       "performance/subviewport-always",
       "quality/time-modulo-window",
