@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-164 rules used by `godotwright review`, including checks for shaders and C# scripts.
+166 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -33,6 +33,7 @@ to preview available mechanical fixes.
 | `api/input-device-zero` | warning | Input device compared with 0 | Test the event type, or compare with InputEvent.DEVICE_ID_KEYBOARD or DEVICE_ID_MOUSE: in Godot 4.7 keyboard and mouse events are not device 0. |
 | `api/missing-return` | error | Not every code path returns a value | Return a value of the declared type on every path (a return after the loop, or an else branch that returns), or declare the function -\> void. |
 | `api/multimesh-format-after-count` | warning | MultiMesh format set after instance_count | Set use_custom_data, use_colors and transform_format while instance_count is 0, then set instance_count. |
+| `api/multimesh-unplaced-instances` | warning | MultiMesh shown before its instances have a transform | Set every transform right after instance_count, assign a zero-filled buffer, or keep visible_instance_count at 0 until they are set: before Godot 4.8 a new buffer holds old video memory. |
 | `api/node-only-member` | error | @onready or node export outside a Node | Remove @onready or the node export: only classes that inherit Node can use them. |
 | `api/open-compressed-gzip` | error | Plain .gz file opened with open_compressed() | Read the bytes and unpack them: FileAccess.get_file_as_bytes(path).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP). |
 | `api/other-language-syntax` | error | Syntax from another language | Use `+= 1` or `-= 1`, `elif`, or `a if condition else b` as shown in the message. |
@@ -96,6 +97,7 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `quality/cell-count-overflow` | warning | Cell limit that a huge box slips through | Check the box with is_finite() and a maximum size, or clamp it to the grid, before floori() or int(): the cell count of an invalid box wraps around to a negative number. |
 | `quality/class-member-order` | info | Members out of the style guide's order | Order the script as the GDScript style guide does: signals, enums, constants, @export, public, private and @onready variables, then engine callbacks, public methods, private methods. |
 | `quality/comparison-with-boolean` | info | bool compared with true or false | Use the value itself: `if x:` for `x == true`, `if not x:` for `x == false`. |
 | `quality/deep-nesting` | info | Deep nesting | Return early or extract the inner block into a function. |

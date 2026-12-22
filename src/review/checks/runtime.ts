@@ -268,6 +268,9 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
       }
     }
 
+    checkUnplacedInstances(pm, path, body, out);
+    checkCellCount(path, body, out);
+
     // A ternary on its own: the value is thrown away, and with void calls Godot does not load the script.
     for (const st of body) {
       if (!/\sif\s/.test(st.code) || !/\selse\s/.test(st.code)) continue;
@@ -369,6 +372,70 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
     break;
   }
   return out;
+}
+
+/**
+ * A MultiMesh made and shown in one function that gives the instances colours or custom data, but no transforms. Up to
+ * Godot 4.7 the RenderingDevice renderers create its buffer without clearing it (`storage_buffer_create(size)` in
+ * mesh_storage.cpp; 4.8 passes zeros), so the instances are drawn wherever the old video memory puts them.
+ */
+function checkUnplacedInstances(pm: ProjectModel, path: string, body: LogicalLine[], out: Finding[]): void {
+  const version = /^(\d+)\.(\d+)/.exec(pm.data.map.project.godotVersion ?? "");
+  if (version && (Number(version[1]) > 4 || (version[1] === "4" && Number(version[2]) >= 8))) return;
+  for (const st of body) {
+    const name = /^(?:var\s+)?([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?:?=(?!=)\s*MultiMesh\s*\.\s*new\s*\(/.exec(st.code.trim())?.[1];
+    if (!name) continue;
+    const all = body.map((l) => l.code).join("\n");
+    const has = (pattern: string) => new RegExp(`(?<![\\w.])${name}\\s*\\.\\s*${pattern}`).test(all);
+    const counted = body.find((l) => new RegExp(`(?<![\\w.])${name}\\s*\\.\\s*instance_count\\s*=(?!=)(?!\\s*0+\\s*$)`).test(l.code));
+    if (!counted || !has("set_instance_(?:custom_data|color)\\s*\\(")) continue;
+    if (has("(?:set_instance_transform(?:_2d)?\\s*\\(|(?:buffer|transform_array|transform_2d_array|visible_instance_count)\\s*=)")) continue;
+    // Handed to a function or returned: placed there, as far as this check knows.
+    if (new RegExp(`\\breturn\\b[^\\n]*(?<![\\w.])${name}\\b|(?<!append|push_back)\\(\\s*(?:[^()\\n]*,\\s*)?${name}\\s*[,)]`).test(all)) continue;
+    out.push(
+      finding(
+        "api/multimesh-unplaced-instances",
+        path,
+        counted.line,
+        `${name} gets an instance_count and colours or custom data here, but no transforms. Before Godot 4.8 the Forward+ and Mobile renderers do not clear a new MultiMesh buffer, so until every transform is set the instances are drawn at random places and sizes. Set the transforms here, assign a zero-filled buffer, or keep visible_instance_count at 0 until they are set.`,
+      ),
+    );
+  }
+}
+
+/**
+ * `if (x1 - x0 + 1) * (z1 - z0 + 1) > LIMIT` before a loop over the cells, with bounds that come from floats. floori()
+ * and int() give the smallest int64 for a huge, infinite or NaN value; the subtraction then wraps around to a negative
+ * number, the limit lets it through and the loop runs 2^63 times.
+ */
+function checkCellCount(path: string, body: LogicalLine[], out: Finding[]): void {
+  const side = "\\(\\s*([A-Za-z_]\\w*)\\s*-\\s*([A-Za-z_]\\w*)\\s*(?:\\+\\s*1\\s*)?\\)";
+  const product = new RegExp(`${side}\\s*\\*\\s*${side}`);
+  for (let i = 0; i < body.length; i++) {
+    const m = product.exec(body[i]!.code);
+    if (!m) continue;
+    const before = body.slice(0, i);
+    const rest = body.slice(i + 1);
+    const after = body[i]!.code.slice(m.index + m[0].length);
+    const kept = /^var\s+([A-Za-z_]\w*)/.exec(body[i]!.code)?.[1];
+    if (!/^\s*[<>]/.test(after) && !(kept && rest.some((l) => new RegExp(`^(?:if|elif|while)\\b.*\\b${kept}\\s*[<>]`).test(l.code)))) continue;
+    const bounds = m.slice(1, 5) as string[];
+    const converted = bounds.filter((b) => before.some((l) => new RegExp(`(?:^|\\bvar\\s+)${b}\\s*(?::\\s*int\\s*)?:?=(?!=)\\s*(?:floori|ceili|roundi|int)\\s*\\(`).test(l.code)));
+    if (converted.length === 0) continue;
+    const loop = rest.find((l) => /^for\b.*\brange\s*\(/.test(l.code) && converted.some((b) => new RegExp(`\\b${b}\\b`).test(l.code)));
+    if (!loop) continue;
+    // Checked or limited on the way: is_finite(), a clamp, a comparison with absf(), or an early return on a check.
+    if (before.some((l) => /\bis_(?:finite|nan|inf)\s*\(|\b(?:clamp[fi]?|min[fi]?|max[fi]?|absf?|wrap[fi]?|posmod|fposmod)\s*\(|^if\s+(?:not\b|!)\s*[\w.]+\s*\(/.test(l.code))) continue;
+    out.push(
+      finding(
+        "quality/cell-count-overflow",
+        path,
+        body[i]!.line,
+        `This limit on the number of cells does not stop a huge or invalid box: floori() and int() turn a value outside the int64 range, INF and NAN into the smallest int64, "${m[1]} - ${m[2]}" wraps around to a negative number that is under the limit, and the loop on line ${loop.line} runs until the game is killed. Check the floats first (is_finite() and a maximum size), or clamp them to the grid.`,
+      ),
+    );
+    break;
+  }
 }
 
 /**

@@ -107,7 +107,7 @@ describe("review of the messy fixture", () => {
   });
 
   it("catches per-frame performance problems", () => {
-    has("enemy.gd:14: warning [performance/node-lookup-per-frame] 2 node lookups in _process()");
+    has("enemy.gd:14: warning [performance/node-lookup-per-frame] A node lookup in _process()");
     has("enemy.gd:18: warning [performance/physics-in-process] move_and_slide()");
     has("enemy.gd:19: warning [performance/load-per-frame]");
     has("enemy.gd:20: info [performance/print-per-frame]");
@@ -1417,6 +1417,37 @@ describe("runtime pitfalls from real projects", () => {
     expect(run(bad, "api/multimesh-format-after-count")).toEqual([7]);
     expect(run(bad.replace("mm.instance_count = 100\n\tmm.use_custom_data = true", "mm.use_custom_data = true\n\tmm.instance_count = 100"), "api/multimesh-format-after-count")).toEqual([]);
     expect(run(bad.replace("= 100", "= 0"), "api/multimesh-format-after-count")).toEqual([]);
+  });
+
+  it("api/multimesh-unplaced-instances: custom data without transforms", () => {
+    const bad = "extends Node3D\n\n\nfunc _ready() -> void:\n\tvar mm := MultiMesh.new()\n\tmm.use_custom_data = true\n\tmm.instance_count = 8\n\tvar mi := MultiMeshInstance3D.new()\n\tmi.multimesh = mm\n\tadd_child(mi)\n\tfor i in 8:\n\t\tmm.set_instance_custom_data(i, Color(randf(), 0, 0, 0))\n";
+    const rule = "api/multimesh-unplaced-instances";
+    expect(run(bad, rule)).toEqual([7]);
+    expect(run(bad.replace("set_instance_custom_data(i, Color(randf(), 0, 0, 0))", "set_instance_color(i, Color.RED)"), rule)).toEqual([7]);
+    // Placed, hidden or handed to a function that can place them.
+    expect(run(bad + "\t\tmm.set_instance_transform(i, Transform3D())\n", rule)).toEqual([]);
+    expect(run(bad.replace("\tadd_child(mi)", "\tmm.buffer = PackedFloat32Array()\n\tadd_child(mi)"), rule)).toEqual([]);
+    expect(run(bad.replace("\tadd_child(mi)", "\tmm.visible_instance_count = 0\n\tadd_child(mi)"), rule)).toEqual([]);
+    expect(run(bad.replace("\tadd_child(mi)", "\t_place(mm)\n\tadd_child(mi)"), rule)).toEqual([]);
+    expect(run(bad + "\treturn mm\n", rule)).toEqual([]);
+    expect(run(bad.replace("instance_count = 8", "instance_count = 0"), rule)).toEqual([]);
+    // Godot 4.8 clears the buffer.
+    const root = makeProject({ "project.godot": PROJECT.replace('"4.7"', '"4.8"'), "a.gd": bad });
+    expect(reviewProject(root).findings.filter((f) => f.rule === rule)).toEqual([]);
+  });
+
+  it("quality/cell-count-overflow: a cell limit that an invalid box slips through", () => {
+    const rule = "quality/cell-count-overflow";
+    const bad = "extends Node\n\n\nfunc hits(box: AABB, cells: Dictionary) -> bool:\n\tvar x0 := floori(box.position.x / 64.0)\n\tvar x1 := floori(box.end.x / 64.0)\n\tvar z0 := floori(box.position.z / 64.0)\n\tvar z1 := floori(box.end.z / 64.0)\n\tif (x1 - x0 + 1) * (z1 - z0 + 1) > 4096:\n\t\treturn true\n\tfor x in range(x0, x1 + 1):\n\t\tfor z in range(z0, z1 + 1):\n\t\t\tif cells.has(Vector2i(x, z)):\n\t\t\t\treturn true\n\treturn false\n";
+    expect(run(bad, rule)).toEqual([9]);
+    expect(run(bad.replace("\tif (x1 - x0 + 1) * (z1 - z0 + 1) > 4096:", "\tvar n := (x1 - x0 + 1) * (z1 - z0 + 1)\n\tif n > 4096:"), rule)).toEqual([9]);
+    // The floats are checked or clamped first, by the script itself or by a function it calls.
+    expect(run(bad.replace("\tvar x0", "\tif not box.is_finite() or box.size.x > 1e6:\n\t\treturn true\n\tvar x0"), rule)).toEqual([]);
+    expect(run(bad.replace("\tvar x0", "\tif not _valid(box):\n\t\treturn true\n\tvar x0"), rule)).toEqual([]);
+    expect(run(bad.replace("floori(box.position.x / 64.0)", "clampi(floori(box.position.x / 64.0), 0, 99)"), rule)).toEqual([]);
+    // Integers from the start, or no loop over the cells.
+    expect(run(bad.replace(/floori\(box[^\n]*/g, "4"), rule)).toEqual([]);
+    expect(run(bad.replace(/\tfor x[\s\S]*return false/, "\treturn false"), rule)).toEqual([]);
   });
 
   it("api/viewport-world-borrowed: world_3d copied from another viewport", () => {
