@@ -40,7 +40,7 @@ const CHEAP: string[] = [
 const PREMIUM: string[] = [
   `Godotwright gives you checked Godot ${GODOT_TARGET} knowledge for this project.`,
   "- godot_scan maps the project (scenes and node trees, scripts with signatures, autoloads, input map, key settings).",
-  "- godot_api and godot_api_search answer from the official Godot 4.7 class reference, offline. Use them instead of memory for exact signatures, and to translate Godot 3 names.",
+  "- godot_api and godot_api_search answer from the official Godot 4.8 class reference, offline. Use them instead of memory for exact signatures, and to translate Godot 3 names.",
   "- godot_review is a static AAA review with scores (api, performance, quality, structure). It needs no Godot. Pass code + file to review code before you write it, or files to focus on what you changed.",
   "- godot_check runs Godot headless (import, load every script and scene, compile every shader, optionally run the main scene) and reports errors as file:line; `shaders: true` also draws every shader on the GPU.",
   "- godot_code asks Godot's own GDScript language server (kept warm): diagnostics with the project's warning levels, hover (inferred types and signatures), definition, references, symbols and completion, also for unsaved code. Use it for engine-exact answers about a script. A .cs file goes to csharp-ls with the same ops; when it is not installed the answer names the install command.",
