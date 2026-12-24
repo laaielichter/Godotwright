@@ -3,6 +3,7 @@ import { posix, resolve } from "node:path";
 import { JournalWriter } from "../journal/journal.js";
 import { GodotApi } from "../api/api.js";
 import type { ApiMethod } from "../api/types.js";
+import { matchingParen, outlineScript, parseParams, splitAnnotations } from "../godot/gdscript.js";
 import { findProjectRoot, fromResPath, listProjectFiles, toResPath } from "../project/files.js";
 import { checkFiles } from "../project/options.js";
 import { assertPathExists, ProjectNotFoundError } from "../scan/scan.js";
@@ -276,6 +277,35 @@ const MOVED_CALLS: Record<string, string> = {
 const RIGID_MODE_TODO =
   "RigidBody.mode is gone in Godot 4: use freeze = true with freeze_mode = FREEZE_MODE_STATIC (or FREEZE_MODE_KINEMATIC), freeze = false for a body that simulates, and lock_rotation = true for MODE_CHARACTER";
 
+/** Lines that use the body's mode. A local hides the bare name only in its block, never self.mode or set_mode(). */
+function rigidModeLines(source: string): Set<number> {
+  const uses = new Set<number>();
+  if (!/\b(?:mode|[sg]et_mode)\b/.test(source)) return uses;
+  const { innerClasses, logicalLines } = outlineScript(source);
+  const otherClasses = innerClasses.filter((c) => !/^RigidBody(?:[23]D)?$/.test(c.extends ?? ""));
+  let localIndent = Infinity;
+  for (const { code, indent, line, endLine } of logicalLines) {
+    if (indent < localIndent) localIndent = Infinity;
+    if (!code.includes("mode") || otherClasses.some((c) => line >= c.line && line <= c.endLine)) continue;
+    const { rest } = splitAnnotations(code);
+    if (/^signal\b/.test(rest)) continue;
+    // Godot 3 RPC keywords can come before func. Read the parameter list even on those declarations.
+    const fn = /\bfunc\s*(?:\w+\s*)?\(/.exec(rest);
+    const open = fn ? fn.index + fn[0].length - 1 : -1;
+    const param = open >= 0 && parseParams(rest.slice(open + 1, matchingParen(rest, open))).some((p) => p.name === "mode");
+    // Parameters, loop variables and pattern bindings belong to the indented body, a local to the rest of this block.
+    if (param || /^for\s+mode\b/.test(rest) || (rest.endsWith(":") && /\bvar\s+mode\b/.test(rest))) {
+      localIndent = Math.min(localIndent, indent + 1);
+    } else if (/^(?:var|const)\s+mode\b/.test(rest)) localIndent = Math.min(localIndent, indent);
+    const access = rest.replace(/\.\s+/g, ".");
+    const explicit = /(?<![\w.$])(?:self\s*\.mode\b|(?:self\s*\.)?[sg]et_mode\s*\()/.test(access);
+    if (explicit || (localIndent === Infinity && /(?<![\w.$])mode\b/.test(access))) {
+      for (let i = line; i <= endLine; i++) uses.add(i);
+    }
+  }
+  return uses;
+}
+
 /** What one script declares, for the migration of the scripts that extend or call it. */
 export interface GDScriptFacts {
   /** What it extends: a res:// script path, or a class name (an engine class or a project class_name). */
@@ -445,8 +475,8 @@ class Migrator {
   private readonly isCanvasItem: boolean;
   /** The script extends something the migration cannot follow to an engine class (a path or a name it does not know). */
   private readonly baseUnknown: boolean;
-  /** The script extends a RigidBody and has no `mode` of its own: `mode` is the Godot 3 property. */
-  private readonly rigidMode: boolean;
+  /** Lines that refer to the Godot 3 RigidBody property, if the script inherits it. */
+  private readonly rigidMode?: Set<number>;
   /** One level of indentation in this script. */
   private readonly indentUnit: string;
   /** Variables this script declares with a type (`var agent: NavigationAgent2D`), by name. */
@@ -502,7 +532,9 @@ class Migrator {
     this.baseUnknown = engineBase === undefined;
     this.isCanvasItem = engineBase !== undefined && this.api.inheritsFrom(engineBase, "CanvasItem");
     const isRigidBody = engineBase !== undefined && (this.api.inheritsFrom(engineBase, "RigidBody2D") || this.api.inheritsFrom(engineBase, "RigidBody3D"));
-    this.rigidMode = isRigidBody && !/^\s*(?:export\b.*|onready\s+|@\w+.*)?\b(?:var|const)\s+mode\b/m.test(source) && !this.members.has("mode") && !this.defined.has("set_mode");
+    if (isRigidBody && !this.members.has("mode") && !this.defined.has("set_mode") && !/^(?:export\b.*|onready\s+|@\w+.*)?\b(?:var|const)\s+mode\b/m.test(source)) {
+      this.rigidMode = rigidModeLines(source);
+    }
     this.typedVars = new Map([...source.matchAll(/^[ \t]*(?:[^#"'\n]*?[ \t])?var\s+(\w+)\s*:\s*([A-Za-z_]\w*)\b(?!\s*\.)/gm)].map((m) => [m[1] as string, m[2] as string]));
     this.treeVars = new Set([...source.matchAll(/^\s*(?:@?onready\s+)?var\s+(\w+)\s*(?::\s*SceneTree\s*)?:?=\s*get_tree\s*\(\s*\)\s*(?:#.*)?$/gm)].map((m) => m[1] as string));
     // Comment lines are left out: a comment can be indented by anything.
@@ -848,7 +880,9 @@ class Migrator {
   private rigidBodyMode(line: string): { line: string; left: boolean } {
     const mask = codeMask(line, {});
     const code = [...line].map((c, i) => (mask[i] ? c : " ")).join("");
-    const own = this.rigidMode && /(?<![\w.$])(?:self\.)?(?:mode\b|[sg]et_mode\s*\()/.test(code);
+    const own = this.rigidMode?.has(this.line);
+    // Keep the whole statement intact. Its first line already has the TO DO.
+    if (own && this.continuation) return { line, left: true };
     const named = /(?:\.mode\b|\.[sg]et_mode\s*\().*\bRigidBody[23]D\.MODE_(?:RIGID|STATIC|KINEMATIC|CHARACTER)\b/.test(code);
     if (!own && !named) return { line, left: false };
     const m = /^(\s*)((?:[\w.]+\.)?)mode\s*=\s*((?:RigidBody[23]D\.)?)MODE_(RIGID|STATIC|KINEMATIC)(?=\s*$)/.exec(code);
