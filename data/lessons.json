@@ -1157,7 +1157,7 @@
                         "title":  "Spread spawning, building and unloading over frames",
                         "symptom":  "Frames of 0.6 s to over a minute: seventeen vehicles and a hundred and thirty people spawned in one frame, a district of forty thousand nodes built at once, fifty physics bodies added in one step.",
                         "cause":  "Loading, instancing and adding nodes all happened on the main thread in one frame; freeing a big part also runs in one go.",
-                        "fix":  "Request scenes early with ResourceLoader.load_threaded_request(), parse models on the WorkerThreadPool, add parts a few per frame (check is_inside_tree() after each await), and free large parts in small slices.",
+                        "fix":  "Request scenes early with ResourceLoader.load_threaded_request(), parse models on the WorkerThreadPool, add parts a few per frame (check is_inside_tree() after each await), and free large parts in small slices. Request only the files the scene really uses, one after another: asking for all of them in one frame is a hitch too. Work out bodies that are built in code on a worker thread before they are needed. The first time something is drawn can still cost a long frame, so measure again afterwards.",
                         "test":  "No frame over 100 ms in which the node count grows by more than a few hundred.",
                         "tags":  [
                                      "spawn",
@@ -1372,7 +1372,7 @@
                         "topic":  "process",
                         "title":  "A cache key should hold only what the cached result depends on",
                         "symptom":  "A baked cache was thrown away on every install, adding 20 s to every cold start.",
-                        "cause":  "The key hashed every script and the start location, so any change made a new cache.",
+                        "cause":  "The key hashed every script and the start location, so any change made a new cache. In another game the chosen start base was part of the key, although it did not change the baked map: a start from any other base took 139 s. Once all bases shared one cache it took 71 s the first time and 50 s the next.",
                         "fix":  "Hash only the code and the inputs the result depends on, and check stored values against fresh ones now and then.",
                         "tags":  [
                                      "cache",
@@ -7459,6 +7459,67 @@
                                  "camera",
                                  "precision",
                                  "trillen"
+                             ]
+                    },
+                    {
+                        "id":  "rendering/thin-parts-vanish-far-from-origin",
+                        "topic":  "rendering",
+                        "title":  "A screen a few millimetres in front of its panel disappears behind it far from the world origin",
+                        "symptom":  "Displays in a cockpit turned grey in some places of a large map. The same aircraft was fine near the middle of the world. Counted in pixels, a display went from fully visible to nothing at all between 0 and 33 km from the origin.",
+                        "cause":  "The display sat 1 to 3 mm in front of its panel. A position is stored in 32 bits, so from 33 to 130 km from the origin its smallest step is 4 to 8 mm. Display and panel are separate nodes and are rounded separately, so the display often ends up behind the panel.",
+                        "fix":  "Let the display win the depth test by a margin larger than that step: turn on use_z_clip_scale in its material and set z_clip_scale to 0.99, which moves only its depth and leaves place and size on screen the same. At a viewing distance of 60 cm that is about 6 mm. Merging display and panel into one mesh, or a floating origin, removes the cause.",
+                        "test":  "Count the visible pixels of every display from the seat at several distances from the origin and in several poses. Any knob or frame in front of the display must stay in front.",
+                        "tags":  [
+                                 "z_clip_scale",
+                                 "cockpit",
+                                 "display",
+                                 "depth",
+                                 "float32",
+                                 "large world",
+                                 "z-fighting",
+                                 "far from origin",
+                                 "scherm",
+                                 "grijs"
+                             ]
+                    },
+                    {
+                        "id":  "performance/draw-only-what-the-map-shows",
+                        "topic":  "performance",
+                        "title":  "A map screen must skip what lies outside its view, or it draws the roads of the whole world",
+                        "symptom":  "Getting into a car froze the game for about a third of a second. The navigation screen in the car made its first drawing at that moment.",
+                        "cause":  "The screen showed less than 2 km, but its drawing code went through all the railways and main roads of the world, with every dash of a line as its own call, several times in a row. The engine clips what falls outside the canvas only after the script has made all those calls.",
+                        "fix":  "Store a bounding rectangle for every line and area, and skip those that do not touch the visible part plus a margin for line width and labels. For a large world, look them up in a grid. Keep the order of the calls, so that the picture stays the same.",
+                        "test":  "Compare the old and the new picture pixel by pixel at several places and zoom levels, and time the first drawing. Here the frame went from about 340 to 60 ms.",
+                        "tags":  [
+                                 "map",
+                                 "minimap",
+                                 "navigation",
+                                 "_draw",
+                                 "culling",
+                                 "canvas",
+                                 "hitch",
+                                 "kaart",
+                                 "haperen"
+                             ]
+                    },
+                    {
+                        "id":  "performance/merge-parts-that-never-move",
+                        "topic":  "performance",
+                        "title":  "Merge the parts of a vehicle that never move on their own",
+                        "symptom":  "One train ran at 31 fps in a station where another ran at about 90. In a tunnel it reached 36 fps.",
+                        "cause":  "Its eleven cars were made of 590 separate nodes, against 49 for the other train. Every node was moved each frame, and most were drawn once for the view and again for the shadows. The cab also loaded about fifty uncompressed textures, half of which it never used.",
+                        "fix":  "Bake each car into one mesh per level of detail, with a surface for each material and a simple shape for the shadow. Keep only what moves, or what a script looks up by name, as its own node. Load only the textures that are used, compressed for the video card.",
+                        "test":  "Compare pictures from inside and outside with the old model, and count nodes and draw calls. Here 590 parts became 197 and draw calls from the cab went from 328 to 125; together with the textures the station went from 31 to 80 fps and the tunnel from 36 to 72.",
+                        "tags":  [
+                                 "merge",
+                                 "draw calls",
+                                 "nodes",
+                                 "vehicle",
+                                 "train",
+                                 "shadow",
+                                 "texture",
+                                 "fps",
+                                 "trein"
                              ]
                     }
                 ]
