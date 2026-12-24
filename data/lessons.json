@@ -362,7 +362,7 @@
                         "title":  "A camera that follows a body must read its interpolated pose",
                         "symptom":  "The cockpit slid up to half a metre against the eye at speed, and the heads-up display danced.",
                         "cause":  "With physics interpolation on, a body is drawn between two physics poses, but global_transform returns the last raw pose. A camera set from it in _process lags or leads the body.",
-                        "fix":  "In _process, read get_global_transform_interpolated() from the body and turn physics interpolation off on the camera. Moving the camera into _physics_process does not fix it.",
+                        "fix":  "In _process, read get_global_transform_interpolated() from the body and turn physics interpolation off on the camera. Moving the camera into _physics_process does not fix it. Check in the running game that no other script turns interpolation back on, for example when the view changes.",
                         "tags":  [
                                      "camera",
                                      "physics interpolation",
@@ -2738,7 +2738,7 @@
                         "topic":  "performance",
                         "title":  "An empty search result must not mean \u0027not searched yet\u0027, or the tree is searched every frame",
                         "symptom":  "A full-world test with a new aircraft ran at about 8.5 fps, and one cause found was a scene search that ran every frame; in another script, a node search every 2 s caused a regular hitch.",
-                        "cause":  "A cache of UI layers used an empty array as its \u0027not filled yet\u0027 flag. In a world without such layers the search found nothing, so it searched the whole scene tree recursively every frame. Elsewhere find_child() over a scene of more than ten thousand nodes ran every 2 s even while the found node was still valid.",
+                        "cause":  "A cache of UI layers used an empty array as its \u0027not filled yet\u0027 flag. In a world without such layers the search found nothing, so it searched the whole scene tree recursively every frame. Elsewhere find_child() over a scene of more than ten thousand nodes ran every 2 s even while the found node was still valid. An aircraft that looked for the sun every half second had 91 frames over 50 ms in a flight, and 1 after the search was gone; the timer only spaced the hitches out.",
                         "fix":  "Keep a separate boolean that records that the search ran, also when it found nothing. Cache found nodes and search again only when the cached node is no longer valid or has left the tree; better, let nodes register themselves or use a group.",
                         "test":  "Profile a scene where the search finds nothing; the search function must run once, not every frame.",
                         "rules":  [
@@ -6184,9 +6184,9 @@
                         "id":  "world/streaming-process-mode-always",
                         "topic":  "world",
                         "title":  "A terrain streamer must keep loading behind a paused menu or the world is empty when play starts",
-                        "symptom":  "After the pre-flight menu the world was bare for several seconds because the streamer was paused along with the game.",
+                        "symptom":  "After the pre-flight menu the world was bare for several seconds because the streamer was paused along with the game. In another game the streamers and builders caught up as soon as the briefing was closed: frames of about 0.55 s and 38 fps in the first seconds, against 38 ms and about 59 fps once the world kept loading.",
                         "cause":  "The streamer node had the default PROCESS_MODE_INHERIT, so it paused when the game paused for the pre-flight menu.",
-                        "fix":  "Set the streamer to PROCESS_MODE_ALWAYS so it keeps loading terrain behind menus and pause screens. The streamer only writes to its own nodes and never touches gameplay state.",
+                        "fix":  "Set the streamer to PROCESS_MODE_ALWAYS so it keeps loading terrain behind menus and pause screens. For a briefing at the start, do not pause the tree at all: block only the player's controls. The streamer only writes to its own nodes and never touches gameplay state.",
                         "test":  "Open the pre-flight menu for 10 seconds, then dismiss it. The terrain ring must already be loaded.",
                         "tags":  [
                                      "streaming",
@@ -7311,6 +7311,155 @@
                                      "aabb",
                                      "reusachtig"
                                  ]
+                    },
+                    {
+                        "id":  "process/check-bakes-when-you-build",
+                        "topic":  "process",
+                        "title":  "Check every baked file when you build the game, or an unrelated edit quietly brings the slow path back",
+                        "symptom":  "After an update that only replaced some props, loading took about 13 s longer and long frames came back in the first minute of every start. The log showed no error.",
+                        "cause":  "The baked files carried a fingerprint of all the scripts they were made from, and one of the replaced scripts was on that list although its change did not affect the result. The game rejected the bakes and made them again at every start, partly in the background while the player was already playing. Every measurement in that state was too low, with and without the update.",
+                        "fix":  "Compare the fingerprint of every bake with the current sources as a step of the build, and stop when one is out of date. Bake again, or renew the fingerprint only after a comparison shows that the content is the same. Let the game log a warning with the name of the bake it rejects.",
+                        "test":  "Change a script on the list and run the build: it must stop and name the bake. In a finished build no bake may be rejected at the start.",
+                        "tags":  [
+                                 "bake",
+                                 "fingerprint",
+                                 "cache",
+                                 "loading",
+                                 "build",
+                                 "regression",
+                                 "laadtijd",
+                                 "background"
+                             ]
+                    },
+                    {
+                        "id":  "process/one-cache-per-test-variant",
+                        "topic":  "process",
+                        "title":  "Give every test variant its own cache folder",
+                        "symptom":  "After a test run with a changed build, the released game crashed at its next start. In other comparisons one variant loaded more than half a minute slower than the other for no visible reason.",
+                        "cause":  "The cache file names came from the checksum of the main game pack. A test build laid over the same pack had the same names, so both versions wrote different content to the same files. Switching a feature on or off in one shared cache also made each run rebuild what the other had just stored.",
+                        "fix":  "Give each variant its own cache folder, or put everything that differs, such as overlays and switches, in the cache key. Do one warm-up run per variant and leave it out of the results.",
+                        "test":  "Run the test variant and then the released game: it must start without errors and without rebuilding its cache.",
+                        "tags":  [
+                                 "cache",
+                                 "test",
+                                 "overlay",
+                                 "crash",
+                                 "benchmark",
+                                 "warm-up",
+                                 "a/b",
+                                 "meten"
+                             ]
+                    },
+                    {
+                        "id":  "gameplay/ask-what-a-mode-needs",
+                        "topic":  "gameplay",
+                        "title":  "Let a game mode ask for the systems it needs instead of testing which nodes exist",
+                        "symptom":  "A new mission type ran at about 42 fps, while the same aircraft in free flight was faster. All the vehicles, checkpoints and messages of another mode were running in the background.",
+                        "cause":  "The new mode reused the root nodes of an older mode, and the other systems tested for those node names to decide whether to start. To them it was the older mode.",
+                        "fix":  "Keep the active mode in one place, with the list of systems it needs, and let every system ask that. A new mode then starts with nothing extra. After reusing the base of another mode, list which nodes run and compare that with free play.",
+                        "test":  "Start each mode and count the processing nodes per system: a system that the mode does not list must have none. Here the frame rate rose by 12 to 20 percent.",
+                        "tags":  [
+                                 "game mode",
+                                 "mission",
+                                 "background",
+                                 "fps",
+                                 "node name",
+                                 "systems",
+                                 "rollenspel"
+                             ]
+                    },
+                    {
+                        "id":  "physics/landing-aid-on-a-turning-ship",
+                        "topic":  "physics",
+                        "title":  "Test deck landings on a ship that turns and heaves, not only on one that sails straight",
+                        "symptom":  "In the game two jets missed the deck and the others landed metres to the left of the centre line, although every landing had passed the test.",
+                        "cause":  "The test ship sailed straight on. In the game it sailed a slow turn, so the deck had moved sideways and changed its heading during the approach. The landing aid steered to where the deck was, not to where it was going.",
+                        "fix":  "Work out the approach in the frame of the deck, including its turn rate: aim at the pose the deck will have at touchdown and let the heading follow the turn. Run the landing test with left and right turns and with several phases of the swell.",
+                        "test":  "Fly every aircraft hands off to a ship that turns and heaves: each one must catch a wire near the centre line.",
+                        "tags":  [
+                                 "carrier",
+                                 "landing",
+                                 "moving platform",
+                                 "turn rate",
+                                 "deck",
+                                 "autopilot",
+                                 "vliegdek"
+                             ]
+                    },
+                    {
+                        "id":  "gameplay/traffic-keeps-crossings-clear",
+                        "topic":  "gameplay",
+                        "title":  "Traffic must know a level crossing: stop before it, and enter only when there is room behind it",
+                        "symptom":  "Cars drove through closed barriers and stood still on the rails when there was a queue behind the crossing.",
+                        "cause":  "The barriers were only scenery. The traffic followed its lane and the car in front, and nothing told it where a crossing was or that it was closed.",
+                        "fix":  "Register each crossing on the lanes that cross it, with a stop line before it and an exit point behind it. A car stops when the crossing is closed and it can still brake, and it enters only when there is room for its whole length after the exit. A car that is already on the rails drives on. Give vehicles with their own driving code, such as emergency vehicles, the same rule.",
+                        "test":  "Close the barriers with a queue behind the crossing: no car may pass them except one that can no longer brake, and none may stand on the rails.",
+                        "tags":  [
+                                 "traffic",
+                                 "level crossing",
+                                 "railway",
+                                 "npc",
+                                 "queue",
+                                 "barrier",
+                                 "spoorboom",
+                                 "verkeer"
+                             ]
+                    },
+                    {
+                        "id":  "rendering/tinted-glass-lights-up-at-night",
+                        "topic":  "rendering",
+                        "title":  "Light tinted glass lights up at night; make cab windows nearly black with a low alpha",
+                        "symptom":  "At night a coloured patch of light hung on the windscreen of a vehicle and hid the road.",
+                        "cause":  "The glass had a light green albedo and was lit like any other surface. The small lamp on the instrument panel lit the inside of the windscreen, and a lit light colour stays visible even when the glass is mostly transparent.",
+                        "fix":  "Give glass that the player looks through a nearly black albedo with a low alpha, so that lamps in the cab add almost no colour; reflections still make it look like glass. Use a light tint only on windows seen from outside.",
+                        "test":  "Look through every window at night with the cab lamps on and off: the view must differ by no more than a faint sheen.",
+                        "tags":  [
+                                 "glass",
+                                 "windscreen",
+                                 "night",
+                                 "cockpit",
+                                 "albedo",
+                                 "alpha",
+                                 "light",
+                                 "ruit",
+                                 "nacht"
+                             ]
+                    },
+                    {
+                        "id":  "gdscript/packed-array-cast-copies",
+                        "topic":  "gdscript",
+                        "title":  "Casting a packed array with \"as\" makes a copy, so what you append is lost",
+                        "symptom":  "Values appended to a packed array from a dictionary were gone afterwards, with no error.",
+                        "cause":  "Packed arrays are passed by reference, but a cast with the as keyword to a packed array type builds a new one, also when the value already has that type. The append then changes the copy. A plain Array does not behave this way: its cast is the same array. Seen in both Godot 4.7.2 and 4.8.",
+                        "fix":  "Put the value in a variable with a declared type instead of casting it: a typed variable, a typed parameter or a typed loop variable keeps the reference. If you must cast, store the result back in the dictionary.",
+                        "test":  "Append through the variable and read the size from the dictionary again: it must have grown.",
+                        "tags":  [
+                                 "packed array",
+                                 "cast",
+                                 "as",
+                                 "copy",
+                                 "reference",
+                                 "dictionary",
+                                 "append"
+                             ]
+                    },
+                    {
+                        "id":  "gdscript/quaternion-arc-ignores-tiny-angles",
+                        "topic":  "gdscript",
+                        "title":  "The quaternion between two directions is no rotation at all when the angle is tiny",
+                        "symptom":  "A smoothed camera or part moved in tiny jumps instead of following a slow turn.",
+                        "cause":  "The Quaternion constructor that takes two directions returns the identity when they are almost the same. In Godot 4.7.2 and 4.8 a turn of half a milliradian gives nothing, while one milliradian works. A slow turn is made of such small steps, so they are lost one by one.",
+                        "fix":  "For small corrections take the axis from the cross product and the angle from atan2 of its length and the dot product, and build a Basis or Quaternion from that axis and angle. Skip only a cross product of zero length.",
+                        "test":  "Turn a direction by a tenth of a milliradian both ways: the axis and angle version must move it, by the same amount every time.",
+                        "tags":  [
+                                 "quaternion",
+                                 "rotation",
+                                 "small angle",
+                                 "jitter",
+                                 "camera",
+                                 "precision",
+                                 "trillen"
+                             ]
                     }
                 ]
 }
