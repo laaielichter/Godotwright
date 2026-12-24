@@ -2319,7 +2319,7 @@ contradicted. That, plus what opted-in installs share, ships in `data/learned.js
 API hints for common typos, and rules Godot keeps contradicting.
 What your own machine saw wins: one confirmation by Godot keeps a rule an error.
 
-Lessons from real builds also become rules. `data/lessons.json` holds 366 anonymised lessons from large Godot 4
+Lessons from real builds also become rules. `data/lessons.json` holds 374 anonymised lessons from large Godot 4
 projects (helicopters and ships landing on moving decks, open worlds tens of kilometres wide, cockpits and head-up
 displays, streaming and levels of detail, VFX and shaders, runtime-loaded models, audio, UI, installers for shipped
 games, headless test rigs and frame-time measurement): no code, no names, no paths, and a test runs every one through
