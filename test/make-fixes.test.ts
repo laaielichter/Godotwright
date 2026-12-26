@@ -220,7 +220,7 @@ describe("collisions: CSG shapes", () => {
   });
 });
 
-describe("new project: the settings Godot 4.7.2's project manager writes", () => {
+describe("new project: the settings Godot's project manager writes", () => {
   it("writes stretch, Jolt Physics and Direct3D 12 on Windows, in Godot's section and key order", () => {
     const text = projectGodotText("G", "forward_plus", "uid://abc");
     expect(text.slice(text.indexOf("[application]"))).toBe(
@@ -230,6 +230,22 @@ describe("new project: the settings Godot 4.7.2's project manager writes", () =>
     const cs = projectGodotText("G", "gl_compatibility", "uid://abc", "G");
     expect(cs).toContain('[display]\n\nwindow/stretch/mode="canvas_items"\nwindow/stretch/aspect="expand"\n\n[dotnet]\n\nproject/assembly_name="G"\n\n[physics]\n');
     expect(cs).toMatch(/\[rendering\]\n\nrendering_device\/driver\.windows="d3d12"\nrenderer\/rendering_method="gl_compatibility"\nrenderer\/rendering_method\.mobile="gl_compatibility"\n$/);
+  });
+
+  it("adds what Godot 4.8 adds, and names its .NET in the C# project", () => {
+    const text = projectGodotText("G", "forward_plus", "uid://abc", undefined, "4.8");
+    expect(text).toContain('PackedStringArray("4.8", "Forward Plus")');
+    expect(text).toContain('[gui]\n\ncommon/auto_focus_strategy=1\n\n[input_devices]\n\njoypads/ignore_joypad_on_unfocused_application=true\n\n[physics]\n');
+    expect(text).toMatch(/lights_and_shadows\/multi_bounce_occlusion\/enabled=true\n$/);
+    const base = tempFolder("gw-make-");
+    const r = newProject(join(base, "n"), { name: "Net", dotnet: true, godot: "4.8.stable.official.abc" });
+    expect(r.godot).toBe("4.8");
+    const csproj = readFileSync(join(r.project, "Net.csproj"), "utf8");
+    expect(csproj).toContain('<Project Sdk="Godot.NET.Sdk/4.8.0">');
+    expect(csproj.match(/net10\.0/g)).toHaveLength(2);
+    expect(r.notes.join("\n")).toContain(".NET SDK 10 or later");
+    expect(newProject(join(base, "d")).godot).toBe("4.7");
+    expect(() => newProject(join(base, "o"), { godot: "4.5" })).toThrow(/Godot 4\.7 or 4\.8, not "4\.5"/);
   });
 
   it("writes the .editorconfig Godot writes, with the tab rule only for C#", () => {

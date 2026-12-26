@@ -90,7 +90,7 @@ godotwright format --check            # GDScript and C# formatting for CI: lists
 godotwright metrics complexity        # cyclomatic complexity per function with a grade; `metrics signals` (--mermaid), `metrics stats`
 godotwright tilemap read level.tscn Ground   # the cells of a TileMapLayer as a text map; set, fill, erase, clear with --write
 godotwright animation read hero.tscn  # the animations of an AnimationPlayer; create, add-track, set-key, set with --write
-godotwright new project my-game --kind 3d    # a new Godot 4.7 project; `new script res://player.gd --template character_2d`, `new shader`
+godotwright new project my-game --kind 3d    # a new project for the installed Godot (--for 4.7 or 4.8); `new script res://player.gd --template character_2d`, `new shader`
 godotwright preset add linux --export-path build/game.x86_64 --write   # export presets without the editor: list, add, set, remove
 godotwright translations check res://text.csv   # a CSV against the tr() keys the code uses; list, add, remove
 godotwright editor install            # optional: the addon for the open editor; then `editor status`, `editor play`, `editor errors`
@@ -783,7 +783,7 @@ godotwright new shader res://fx/tint.gdshader --kind canvas_item --dry-run
 | `new script <file> [path]` | `--template` (GDScript: `node`, `character_2d`, `character_3d`, `area_trigger`, `state_machine`, `autoload`, `resource`, `ui_control`, `test_gut`, `test_gdunit4`; C#: `node`, `character_2d`, `character_3d`, `area_trigger`, `autoload`, `resource`, `ui_control`), `--class-name`, `--base <class>` (node template), `--dimension 2d\|3d` (area_trigger), `--dry-run`, `--json` |
 | `new shader <file> [path]` | `--kind canvas_item\|spatial\|particles\|sky\|fog`, `--dry-run`, `--json` |
 
-A new project holds `project.godot` (with the settings Godot 4.7.2's project manager writes: the window stretches,
+A new project holds `project.godot` (with the settings the project manager of your Godot, 4.7 or 4.8, writes; CI compares it with what the engine saves: the window stretches,
 mode `canvas_items` and aspect `expand`; Jolt Physics; Direct3D 12 on Windows), `main.tscn` with `main.gd`,
 `icon.svg`, Godot's `.editorconfig` (UTF-8), `.gitignore` and `.gitattributes`. The GDScript templates are typed and
 clean in `godotwright review`:

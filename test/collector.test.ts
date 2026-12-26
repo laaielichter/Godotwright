@@ -44,8 +44,8 @@ describe("checking reports again on the collector", () => {
   it("rejects anything that could carry project details", () => {
     const bad: unknown[] = [
       { ...report(1), project: "My Game" },
-      report(1, { install: "roel@example.com" }),
-      report(1, { missedByReview: { "Cannot open /home/roel/game/a.gd now": 1 } }),
+      report(1, { install: "alex@example.com" }),
+      report(1, { missedByReview: { "Cannot open /home/alex/game/a.gd now": 1 } }),
       report(1, { missedByReview: { "Function secret_vault not found": 1 } }),
       report(1, { apiMisses: { "res://player.gd": { count: 1, resolved: {} } } }),
       report(1, { apiMisses: { "Node2D.lookat": { count: 1, resolved: { "a b": 1 } } } }),

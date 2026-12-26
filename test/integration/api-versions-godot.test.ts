@@ -9,7 +9,8 @@ import { godotVersion, runGodot } from "../../src/check/godot.js";
 import { compareVersions } from "../../src/api/removed.js";
 import { LANGUAGE_SINCE } from "../../src/review/checks/newer.js";
 import { reviewProject } from "../../src/review/review.js";
-import { FIXTURES, makeProject } from "../helpers.js";
+import { newProject, type RenderingMethod } from "../../src/scaffold/project.js";
+import { FIXTURES, makeProject, tempFolder } from "../helpers.js";
 
 /** The bundled reference of the release $GODOT is, against what that engine says about itself. */
 const GODOT = process.env["GODOT"];
@@ -72,5 +73,19 @@ describe.skipIf(!GODOT)("the class reference of a release against its engine", (
     cpSync(join(FIXTURES, "language"), root, { recursive: true });
     const broken = new Set((await checkProject(root, { godot: GODOT! })).diagnostics.filter((d) => d.severity === "error").map((d) => d.file));
     for (const l of LANGUAGE_SINCE) expect(broken.has(`res://${l.id}.gd`), l.id).toBe(compareVersions(minor, l.since) < 0);
+  });
+});
+
+describe.skipIf(!GODOT)("a new project for the release $GODOT is", () => {
+  it("is the project.godot that engine saves itself, for every renderer", { timeout: 300_000 }, async () => {
+    const version = await godotVersion(GODOT!);
+    for (const renderer of ["forward_plus", "mobile", "gl_compatibility"] as RenderingMethod[]) {
+      const { project } = newProject(join(tempFolder("gw-new-"), renderer), { name: "G", kind: "3d", renderer, godot: version });
+      writeFileSync(join(project, "save.gd"), 'extends SceneTree\n\n\nfunc _init() -> void:\n\tProjectSettings.save_custom("res://saved.godot")\n\tquit()\n');
+      await runGodot(GODOT!, ["--headless", "--path", project, "--script", "save.gd"], { cwd: project, timeoutMs: 60_000 });
+      expect(readFileSync(join(project, "saved.godot"), "utf8"), renderer).toBe(readFileSync(join(project, "project.godot"), "utf8"));
+      const check = await checkProject(project, { godot: GODOT! });
+      expect(check.diagnostics).toEqual([]);
+    }
   });
 });
