@@ -1610,8 +1610,10 @@ release that brought the name:
 The data was compared with the engines themselves: for 4.0.4, 4.1.4, 4.2.2, 4.3, 4.4.1, 4.5.2, 4.6.3, 4.7.2 and 4.8 every
 method, argument count, parent class and signal in the engine's own `--dump-extension-api` is the same as in the bundled
 reference (4.0 and 4.1 list about ten internal classes more; where the 4.0 class reference had argument defaults wrong, the engine's are used), and the GDScript versions
-were measured by compiling `test/fixtures/language` in each. CI repeats both for 4.7.2 and 4.8. What it does not cover: the
-shader tables are those of 4.8 for every project, and the values of enums and theme items are not checked against engines.
+were measured by compiling `test/fixtures/language` in each. CI repeats both for 4.7.2 and 4.8. Shaders are checked
+against the built-ins, render modes, stencil modes and shader types of the project's release too (`stencil_mode` and
+`depth_test_inverted` need 4.5, `texture_blit` 4.7), measured with `test/fixtures/shader-versions`. What it does not cover:
+the values of enums and theme items are not compared with the engines.
 
 `godot_check` says so when the Godot that ran is not the project's version: a newer one passes what the project's own
 engine would refuse.

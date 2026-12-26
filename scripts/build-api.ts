@@ -304,7 +304,7 @@ export function readShaderTypes(source: string): Record<string, ShaderModeData> 
   const fn = (m: ShaderModeData, name: string): ShaderFunctionData => (m.functions[name] ??= { builtins: {} });
   const strings = (text: string) => [...text.matchAll(/"([^"]*)"/g)].map((s) => s[1]!);
   for (const line of cpp.split("\n")) {
-    const head = /shader_modes\[RSE::SHADER_([A-Z_]+)\]\.(.*)$/.exec(line);
+    const head = /shader_modes\[RSE?::SHADER_([A-Z_]+)\]\.(.*)$/.exec(line);
     if (!head) continue;
     const m = mode(head[1]!);
     const rest = head[2]!;

@@ -229,6 +229,34 @@ describe("GDScript that needs a newer Godot", () => {
   });
 });
 
+describe("shaders that need a newer Godot", () => {
+  const folder = join(FIXTURES, "shader-versions");
+  const sources = Object.fromEntries(readdirSync(folder).map((f) => [f, readFileSync(join(folder, f), "utf8")]));
+  /** The first release that compiles each shader: measured in eight releases. */
+  const since: Record<string, string> = {
+    "a_stencil": "4.5", "b_depth": "4.5", "c_bent": "4.5", "d_exposure": "4.1", "e_lightuv": "4.4", "f_region": "4.5", "g_own": "4.0", "h_blit": "4.7", "i_multi": "4.6",
+  };
+
+  it("reports each name in every release before it, and in none after", () => {
+    for (const release of GodotApi.releases()) {
+      const root = makeProject({ ".gitignore": ".godot/\n", "project.godot": project(release), ...sources });
+      const found = reviewProject(root).findings.filter((f) => f.severity === "error" && f.file.endsWith(".gdshader"));
+      expect([...new Set(found.map((f) => f.file.slice("res://".length, -".gdshader".length)))].sort(), release).toEqual(
+        Object.keys(since).filter((f) => Number(since[f]!.slice(2)) > Number(release.slice(2))).sort(),
+      );
+      for (const f of found) expect(f, release).toMatchObject({ rule: "api/needs-newer-godot" });
+    }
+  });
+
+  it("says which release brought it, and leaves a constant of the shader's own alone", () => {
+    const lines = (code: string, version: string) => api({ "a.gdshader": code }, version).filter((l) => l.includes("newer"));
+    expect(lines("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(EXPOSURE); }\n", "4.0")).toEqual([
+      "res://a.gdshader:2: error [api/needs-newer-godot] EXPOSURE in spatial fragment() needs Godot 4.1; the shader does not compile in Godot 4.0.",
+    ]);
+    expect(lines("shader_type spatial;\nconst float EXPOSURE = 1.0;\nvoid fragment() { ALBEDO = vec3(EXPOSURE); }\n", "4.0")).toEqual([]);
+  });
+});
+
 describe("the engine that ran", () => {
   it("is a warning when it is not the project's release or not a tested one", () => {
     expect(engineNote("4.8.stable.official.abc", "4.8")).toBeUndefined();

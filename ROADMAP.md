@@ -242,7 +242,6 @@ Godotwright gets better with every use, without collecting anything personal.
     rules. ([docs/reference.md](docs/reference.md#the-api-of-your-godot-version))
     *Done when:* the data of each release is the same as its engine's own API dump, the GDScript limits are measured in
     nine engines, and the official demo projects get no new finding.
-    *Not yet:* shader tables per release.
 
 41. **The whole world, not one view.** `godot_look` judges what one camera sees, and an agent that generates a town cannot
     see that a lamp post hangs 40 cm in the air behind the church. `godot_world` (`godotwright world`) runs the scene,

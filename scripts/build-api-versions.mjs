@@ -3,10 +3,10 @@
  * the release after it (see src/api/versions.ts).
  *
  * Usage: npm run build:api-versions -- <dir>
- * <dir> holds one folder per release with that release's Godot source (only the class reference is read), named by its
+ * <dir> holds one folder per release with that release's Godot source (only the class reference and the shader tables are read), named by its
  * version: 4.0.4, 4.1.4, ... 4.7.2 and the release of data/godot-api.json.gz. Only that is needed, for example:
  *   git clone --filter=blob:none --no-checkout https://github.com/godotengine/godot src && cd src
- *   git archive 4.7.2-stable doc/classes modules platform | tar x -C ../4.7.2
+ *   git archive 4.7.2-stable doc/classes modules platform servers/rendering/shader_types.cpp | tar x -C ../4.7.2
  * A `commit` file in a folder, when there is one, names the commit of the tag. An `extension_api.json` in it (what that
  * release's binary writes with --headless --dump-extension-api) corrects the reference where it is wrong about which
  * arguments may be left out: Godot 4.0's is, for the DisplayServer.global_menu_* methods.
@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { applyPatch, diffClasses, minorOf, structure } from "../dist/api/versions.js";
 import { compareVersions } from "../dist/api/removed.js";
-import { readClasses } from "./build-api.ts";
+import { readClasses, readShaderTypes } from "./build-api.ts";
 
 const dir = process.argv[2];
 if (!dir) {
@@ -73,6 +73,8 @@ function correct(classes, release) {
 
 const patches = {};
 let classes = newest.classes;
+let shaders = JSON.stringify(newest.shaders);
+if (JSON.stringify(readShaderTypes(join(dir, releases[0]))) !== shaders) throw new Error(`the shader tables of ${releases[0]} in ${dir} are not those in data/godot-api.json.gz`);
 for (const release of releases.slice(1)) {
   const minor = minorOf(release);
   if (patches[minor] || minor === minorOf(newest.godot)) throw new Error(`more than one folder for Godot ${minor}`);
@@ -81,7 +83,11 @@ for (const release of releases.slice(1)) {
   const patch = diffClasses(classes, own);
   classes = applyPatch(classes, patch);
   if (canonical(classes) !== canonical(own)) throw new Error(`Godot ${release} cannot be put back together from its differences`);
-  patches[minor] = { godot: `${release}-stable`, commit: existsSync(commitFile) ? readFileSync(commitFile, "utf8").trim() : "", ...patch };
+  const table = readShaderTypes(join(dir, release));
+  if (!Object.keys(table).length) throw new Error(`no shader tables for ${release}: servers/rendering/shader_types.cpp is missing`);
+  const changed = JSON.stringify(table) !== shaders;
+  shaders = JSON.stringify(table);
+  patches[minor] = { godot: `${release}-stable`, commit: existsSync(commitFile) ? readFileSync(commitFile, "utf8").trim() : "", ...patch, ...(changed ? { shaders: table } : {}) };
   console.log(`${release}: ${own.length} classes; ${patch.removeClasses?.length ?? 0} came after it, ${patch.addClasses?.length ?? 0} went, ${Object.keys(patch.classes ?? {}).length} changed`);
 }
 const json = JSON.stringify({ newest: newest.godot, patches });
