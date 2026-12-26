@@ -1168,6 +1168,44 @@ or found in the scene's own scripts is shown as `made at`; a class matched elsew
 `check` names leaks too: when the run step ends with `ObjectDB instances were leaked at exit` or `resources still in use`,
 it runs once more with `--verbose` and lists the classes (`MeshInstance3D x1, Object x1`) or resource paths.
 
+## Look over a whole 3D world
+
+```sh
+godotwright world                                   # the main scene
+godotwright world --scene res://levels/town.tscn --frames 300   # a world that code builds over time
+godotwright world --ignore "*cloud*" --rule world/floating --json
+```
+
+`world` (MCP: `godot_world`) runs the scene, reads every visible mesh where it really is, and looks for what is placed
+wrong. MeshInstance3D, MultiMeshInstance3D (each copy), GridMap and CSG are read, so it does not matter whether the editor
+or a script built the world. Exit code 1 when there are warnings.
+
+| Rule | What it finds |
+| --- | --- |
+| `world/duplicate` | the same mesh twice in exactly the same place |
+| `world/z-fighting` | at least 5 dm2 of faces of two objects in one plane, looking the same way (info when they are 0.3 to 2 mm apart) |
+| `world/floating` | an object, or a group of parts that touch each other, that touches nothing else and hangs more than 8 cm above what is below it (info above 3 m, and for pickups in an Area3D or parts a script moves) |
+| `world/buried` | wholly under the ground, with nothing below it: a tunnel or a cellar has a floor |
+| `world/hidden-inside` | wholly inside a closed body whose faces look outward |
+| `world/seam` | the borders of two ground tiles (20 m or more) run along each other at another height |
+| `world/no-collision` | something as large as a person without a collider anywhere on its surface, in a scene with a body that moves (not for names such as grass, water or decal) |
+| `world/far-from-origin` | objects more than 8192 m from the origin, with how coarse a 32-bit position is there |
+
+What repeats (`Coin1`, `Coin12`, the copies of a MultiMesh) is one line with a count. Levels of detail that share a place,
+transparent surfaces, moving bodies and what hangs on a camera are left out where they would be false alarms, and clouds,
+sky, stars and birds may float.
+
+How it works: Godot writes the triangles of each mesh and the place of each object, and Godotwright does the geometry on
+real triangles with a bounding volume tree. Whether two things touch is decided with the smaller one as a box, so
+something close beside a leaning object can count as touching: it misses such a case rather than reporting a wrong one.
+Skinned meshes, terrain that is drawn by a shader or an extension, particles and 2D worlds are not read. At most 50,000
+objects and 500,000 triangles per mesh; what is left out is said. Godot knows the copies of a MultiMesh only with a window,
+so a scene that has them runs a second time in one (Xvfb on Linux).
+
+Run on the official 3D demos (Godot 4.7.2 and 4.8): no finding in the kinematic character, voxel (400 frames), waypoints,
+rigid body character and truck town levels; the coins of the platformer as one info; tree clusters that really overlap
+in the visibility range demo (50,000 objects). The occlusion culling demo (17,419 objects) takes 12 seconds on two cores.
+
 ## Edit resources and import settings
 
 `godotwright resource` (MCP: `godot_resource_edit`) edits text resources and import settings without the editor.
@@ -1909,7 +1947,7 @@ Pick a profile with `--tier`:
 
 CI connects both Claude Code and Codex to the server on every push.
 
-### The 65 tools
+### The 66 tools
 
 | Tool | What it does |
 | --- | --- |
@@ -1966,6 +2004,7 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_playtest` | Play a 2D level to its goals with the real controls: completable and in how many frames, unreachable goals with the nearest reachable place and a map, stuck spots, soft locks, respawns; `replay` and `save` the recorded input; 3D levels by navigation path |
 | `godot_live` | The game the user runs with F5, through an optional addon (localhost, token, never in a release export): status, tree, values, layout, monitors, frame and GPU times with spikes, the real frame from the real GPU, input timelines |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
+| `godot_world` | Look over a whole 3D world as it stands once the scene runs, also one that code builds: what hangs in the air, lies under the ground or inside something else, is placed twice, flickers, does not meet or has no collision, each with node and position |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
 | `godot_model_brief` | One page before you build, for small models: the kind to start from, parts, size, rules and the order of tools |
@@ -2118,7 +2157,7 @@ missing is left out, and a prompt that cannot work without it is not offered.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 65 cost about 145,800 characters (about
+Every tool definition goes into the agent's context on every turn. All 66 cost about 148,000 characters (about
 36,500 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
@@ -2133,14 +2172,14 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 | `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~25,000 characters |
 | `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~38,000 |
 | `verify` | diff, impact, merge, bisect, collisions, metrics, docs | 7 tools, ~13,700 |
-| `run` | test, play, scenario, explore, perf, leaks, screenshot | 7 tools, ~19,600 |
+| `run` | test, play, scenario, explore, perf, leaks, world, screenshot | 8 tools, ~21,800 |
 | `game` | session, game, editor, logs | 4 tools, ~10,100 |
 | `look` | look, tune, capture | 3 tools, ~6,800 |
 | `live` | live | 1 tool, ~3,000 |
 | `playfeel` | feel, sound, playtest | 3 tools, ~9,300 |
 | `export` | export, export_run, deps | 3 tools, ~5,900 |
 | `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect, asset | 9 tools, ~14,500 |
-| `all` (default) | everything | 65 tools, ~145,800 |
+| `all` (default) | everything | 66 tools, ~148,000 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -2164,7 +2203,7 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
   learning file in your home folder, which `GODOTWRIGHT_LEARN=0` turns off), and the tools that run Godot.
 
 Read-only does not make an untrusted project safe: `godot_check`, `godot_test`, `godot_play`, `godot_explore`, `godot_perf`,
-`godot_leaks`, `godot_screenshot`, `godot_session` and `godot_doctor` (when Godot is installed) run the project's own
+`godot_leaks`, `godot_world`, `godot_screenshot`, `godot_session` and `godot_doctor` (when Godot is installed) run the project's own
 scripts, and Godot rewrites its cache in `.godot/`. For a project you do not trust, also leave out the sets that run
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
@@ -2187,7 +2226,7 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 65 | ~145,800 characters (~36,500 tokens) |
+| full (default) | 66 | ~148,000 characters (~37,000 tokens) |
 | `--tools core` | 13 | ~25,000 (~6,200 tokens) |
 | `--lean` | 2 | ~2,200 (~550 tokens): 98% less |
 | `--lean --tools core` | 2 | ~1,700 |

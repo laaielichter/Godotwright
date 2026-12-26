@@ -15,7 +15,7 @@ import type { Detail } from "../scan/format.js";
 import { BASE_FILES_HELP, BASE_HELP, collect, parseNumber, writeOut } from "./output.js";
 
 /** A repeatable option with fixed choices; a wrong value gets commander's own "Allowed choices are ..." message. */
-function choiceOption<T extends string>(flags: string, description: string, choices: readonly T[]): Option {
+export function choiceOption<T extends string>(flags: string, description: string, choices: readonly T[]): Option {
   return new Option(flags, description).choices(choices).argParser((value: string, previous: T[] | undefined) => {
     if (!(choices as readonly string[]).includes(value)) throw new InvalidArgumentError(`Allowed choices are ${choices.join(", ")}.`);
     return [...(previous ?? []), value as T];

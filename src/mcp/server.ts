@@ -188,6 +188,8 @@ import {
   type SettingsEdit,
 } from "../settings/edit.js";
 import { NEWEST_GODOT, VERSION } from "../version.js";
+import { WORLD_RULES, type WorldRule } from "../world/audit.js";
+import { formatWorld, WorldError, worldReport } from "../world/world.js";
 import { renderInstructions } from "./instructions.js";
 import { CheckOutput, DoctorOutput, ExploreOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, exploreData, exploreListData, explorePlanData, exploreReplayData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
@@ -2184,6 +2186,42 @@ const detailParam = z
       } catch (error) {
         if (error instanceof GodotNotFoundError) return failure(`${error.message}\nUse godot_review for the static checks without Godot.`);
         if (error instanceof PlayError || error instanceof ProjectNotFoundError) return failure(error.message);
+        throw error;
+      }
+    },
+  );
+
+  tool(
+    "godot_world",
+    {
+      title: "Audit a 3D world: floating, buried, flickering, open",
+      description:
+        "Look over a whole 3D world for what is placed wrong, before anyone walks through it. Runs the scene (also a world that code builds: give `frames`), reads every visible mesh where it really is, MultiMesh copies, GridMap and CSG included, and reports with node and position: world/floating (hangs in the air, by how much), world/buried, world/hidden-inside, world/duplicate (the same mesh twice in one place), world/z-fighting (faces in one plane), world/seam (ground tiles that do not meet), world/no-collision (nothing to stop a body) and world/far-from-origin (32-bit positions get coarse). What repeats is one line with a count. `ignore` leaves out what is meant that way (\"*cloud*\"). An error result when there are warnings. It judges the shape of the world; for how it looks use godot_look, for whether the level can be finished godot_playtest. Changes nothing in the project.",
+      inputSchema: {
+        path: pathParam,
+        scene: z.string().optional().describe("the res:// scene (default: the main scene)"),
+        frames: z.number().int().min(0).max(100_000).optional().describe("frames to run first (default 10)"),
+        ignore: z.array(z.string()).optional().describe('node names or paths as globs: ["*cloud*"]'),
+        rules: z.array(z.enum(Object.keys(WORLD_RULES) as [WorldRule, ...WorldRule[]])).optional().describe("only these rules"),
+        limit: z.number().int().min(1).max(500).optional().describe("findings to list (default 20)"),
+        timeout_seconds: z.number().int().min(10).max(3600).optional().describe("timeout of the run (default 300)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ path, scene, frames, ignore, rules, limit, timeout_seconds }) => {
+      try {
+        const report = await worldReport(where(path), {
+          godot: options.godot,
+          ...(scene ? { scene } : {}),
+          ...(frames !== undefined ? { frames } : {}),
+          ...(ignore ? { ignore } : {}),
+          ...(rules ? { rules } : {}),
+          timeoutMs: (timeout_seconds ?? 300) * 1000,
+        });
+        const body = formatWorld(report, limit ?? 20);
+        return report.ok ? text(body) : failure(body);
+      } catch (error) {
+        if (error instanceof WorldError || error instanceof GodotNotFoundError || error instanceof ProjectNotFoundError) return failure(error.message);
         throw error;
       }
     },

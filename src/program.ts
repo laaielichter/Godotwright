@@ -22,6 +22,7 @@ import { metricsCommand } from "./commands/metrics.js";
 import { newCommand, presetCommand, translationsCommand } from "./commands/scaffold.js";
 import { tilemapCommand } from "./commands/tilemap.js";
 import { collisionsCommand } from "./commands/collisions.js";
+import { worldCommand } from "./commands/world.js";
 import { leaksCommand } from "./commands/leaks.js";
 import { logsCommand } from "./commands/logs.js";
 import { perfCommand } from "./commands/perf.js";
@@ -106,6 +107,7 @@ export function createProgram(): Command {
     .addCommand(presetCommand())
     .addCommand(translationsCommand())
     .addCommand(collisionsCommand())
+    .addCommand(worldCommand())
     .addCommand(usagesCommand())
     .addCommand(renameCommand())
     .addCommand(uidCommand())

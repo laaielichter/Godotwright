@@ -92,6 +92,7 @@ describe("MCP server (cheap profile)", () => {
       "godot_uid",
       "godot_undo",
       "godot_usages",
+      "godot_world",
     ]);
     expect(
       tools.find((t) => t.name === "godot_scan")?.annotations?.readOnlyHint,
