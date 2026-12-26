@@ -12,6 +12,7 @@ import type {
   EnumInfo,
   ApiShaderType,
 } from "./types.js";
+import { apiVersions, dataFor, minorOf } from "./versions.js";
 import { forceRename, functionRename, propertyRename, signalRename } from "./renames.js";
 
 const DATA_URL = new URL("../../data/godot-api.json.gz", import.meta.url);
@@ -54,24 +55,52 @@ export interface SearchHit extends ApiEntry {
   score: number;
 }
 
-let cached: GodotApi | undefined;
+const loaded = new Map<string, GodotApi>();
 
 export class GodotApi {
+  /** The exact release, e.g. "4.7.2-stable". */
   readonly version: string;
+  /** Its minor release, e.g. "4.7". */
+  readonly minor: string;
   readonly classes: Map<string, ApiClass>;
   private readonly lower = new Map<string, string>();
   private index?: { entry: ApiEntry; name: string; full: string; keywords: string; text: string; editor: boolean }[];
 
   constructor(readonly data: ApiData) {
     this.version = data.godot;
+    this.minor = minorOf(data.godot) ?? data.godot;
     this.classes = new Map(data.classes.map((c) => [c.name, c]));
     for (const name of this.classes.keys()) this.lower.set(name.toLowerCase(), name);
   }
 
-  /** Loads the bundled Godot 4.7 class reference (cached after the first call). */
-  static load(): GodotApi {
-    cached ??= new GodotApi(JSON.parse(gunzipSync(readFileSync(DATA_URL)).toString("utf8")) as ApiData);
-    return cached;
+  /**
+   * The bundled class reference: of the newest release, or of an older Godot 4 minor release ("4.5"). Throws for a
+   * release that is not bundled. Cached after the first call.
+   */
+  static load(minor?: string): GodotApi {
+    let newest = loaded.get("");
+    if (!newest) {
+      newest = new GodotApi(JSON.parse(gunzipSync(readFileSync(DATA_URL)).toString("utf8")) as ApiData);
+      loaded.set("", newest);
+    }
+    if (minor === undefined || minor === newest.minor) return newest;
+    let older = loaded.get(minor);
+    if (!older) loaded.set(minor, (older = new GodotApi(dataFor(newest.data, minor))));
+    return older;
+  }
+
+  /** The Godot 4 minor releases whose class reference is bundled, newest first. */
+  static releases(): string[] {
+    return [GodotApi.load().minor, ...Object.keys(apiVersions().patches)];
+  }
+
+  /**
+   * The class reference a project is checked against: the one of the version in its project.godot. The newest one when
+   * the project names no version, a Godot 3 one, or one newer than what is bundled.
+   */
+  static forProject(version: string | undefined): GodotApi {
+    const minor = minorOf(version);
+    return GodotApi.load(minor && GodotApi.releases().includes(minor) ? minor : undefined);
   }
 
   getClass(name: string): ApiClass | undefined {

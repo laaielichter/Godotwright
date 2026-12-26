@@ -284,7 +284,7 @@ export function planExplore(path: string, options: PlanOptions = {}): ExplorePla
   const scene = resolveScenePath(root, named);
   if (!scene) throw new ExploreError(`${named}: no file in the project has this uid`);
   if (!existsSync(fromResPath(root, scene))) throw new ExploreError(`${scene} does not exist in the project`);
-  const api = GodotApi.load();
+  const api = GodotApi.forProject(settings.godotVersion);
   const files = listProjectFiles(root);
   const reads = inputReads(root, files);
   const mapped = new Set(settings.inputActions.map((a) => a.name));

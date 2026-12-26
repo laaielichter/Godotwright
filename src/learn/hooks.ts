@@ -1,4 +1,5 @@
-import type { GodotApi, LookupResult } from "../api/api.js";
+import { GodotApi, type LookupResult } from "../api/api.js";
+import { minorOf } from "../api/versions.js";
 import { checkProject, type CheckOptions, type CheckResult } from "../check/check.js";
 import { reviewProject, reviewProjectAsync, type ReviewOptions, type ReviewReport } from "../review/review.js";
 import { bundledLearning } from "./bundled.js";
@@ -32,7 +33,9 @@ export async function checkLearning(path: string, options: CheckOptions = {}): P
     try {
       // Godot did not load scripts in skipped folders, so it cannot judge them.
       const skipped = (options.exclude ?? []).map((dir) => `res://${dir.replace(/^res:\/\/|\/+$/g, "")}/`);
-      const review = reviewProject(path);
+      // Godot judged the scripts as the engine that ran, not as the version the project is on.
+      const engine = minorOf(result.godotVersion);
+      const review = reviewProject(path, engine && GodotApi.releases().includes(engine) ? { target: engine } : {});
       recordCheck(result, { findings: review.findings.filter((f) => !skipped.some((s) => f.file.startsWith(s))) });
     } catch {
       // Learning must never break a check.

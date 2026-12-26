@@ -235,6 +235,15 @@ Godotwright gets better with every use, without collecting anything personal.
     *Not yet:* the full AAA round with the hooks on (does tool data reach models that never call a tool?); the loop on a
     real GPU and on Windows and macOS; `godot_asset` on real exported models (Blender, Sketchfab).
 
+40. **The API of the project's own Godot.** With the 4.8 reference bundled, a 4.7 project was told that `Trail3D` exists, and
+    with 4.7 bundled every 4.8 project got a warning. The class reference of every release from 4.0 on is bundled as
+    differences, and the review, the lookups and the edits use the one of the project. What a later release brought is
+    named with that release, what one breaks is a warning until it is the target, and the 4.8 upgrade guide is in the
+    rules. ([docs/reference.md](docs/reference.md#the-api-of-your-godot-version))
+    *Done when:* the data of each release is the same as its engine's own API dump, the GDScript limits are measured in
+    nine engines, and the official demo projects get no new finding.
+    *Not yet:* shader tables per release.
+
 ## After layer 1
 
 - Release on npm and the MCP Registry.
@@ -283,6 +292,7 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 36: Outside the tools: uid sync and check (`godot_uid`, `godotwright uid sync|check`), the errors of a game the user ran (`godot_logs`, `godotwright logs`), review ignores in code and `godotwright.json` (#150) and filters by rule, category and severity (#220), null flow, orphaned overrides, unset exports and missing returns (#190)
 - [x] Step 38: How the game plays and sounds (`godot_feel`, `godot_sound`, `godot_playtest`)
 - [x] Step 39: Models that import right (`godot_asset`) and the running game in the edit loop (the auto-loop hooks)
+- [x] Step 40: The API of the project's own Godot (4.0 to 4.8), and the Godot 4.8 upgrade rules
 - [x] Step 37: What nobody scripted (`godot_explore`, `godotwright explore`: a seeded monkey with shrinking, kept repros, the `click` step)
 - [x] Step 21, part 4: recipes placed inside a model spec (#149)
 - [ ] Step 19: Recipes for most archetypes

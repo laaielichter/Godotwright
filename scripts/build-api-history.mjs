@@ -1,9 +1,9 @@
 /**
- * Builds data/api-removed.json: classes and members that older Godot 4 releases had and Godot 4.7 does not,
+ * Builds data/api-removed.json: classes and members that older Godot 4 releases had and the newest release (that of data/godot-api.json.gz) does not,
  * with the last release that had them. Only what disappeared between the releases given counts, so removals in the
  * releases after the newest one given are not in it. Review uses it to say "removed after Godot 4.x" instead of only "unknown".
  *
- * Each one is then tried in a real Godot 4.7 ($GODOT): Godot keeps some old names working for old projects without
+ * Each one is then tried in a real Godot of that release ($GODOT): Godot keeps some old names working for old projects without
  * documenting them, and those are listed apart ("compat"), so review does not call them removed.
  *
  * Usage: npm run build && GODOT=/path/to/godot node scripts/build-api-history.mjs <dir>
@@ -11,7 +11,7 @@
  *   https://raw.githubusercontent.com/godotengine/godot-cpp/godot-4.2-stable/gdextension/extension_api.json
  * or dumped by a Godot binary of that release (godot-cpp has no 4.6 or 4.7 branch):
  *   cd <dir> && godot-4.6 --headless --dump-extension-api && mv extension_api.json extension_api-4.6.json
- * Put a 4.7 dump in too: only what disappeared before the newest file counts, so the 4.6 removals need a 4.7 file.
+ * Put a dump of the newest release in too: only what disappeared before the newest file counts.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -52,7 +52,7 @@ for (const version of versions) {
     for (const name of names) if (!present(name)) members[`${cls.name}.${name}`] = version;
   }
 }
-// Something the newest release here still had may only be missing from the 4.7 class reference (internal or
+// Something the newest release here still had may only be missing from the class reference (internal or
 // undocumented), so only what disappeared within these releases counts as removed.
 const newest = versions.at(-1);
 for (const table of [classes, members]) for (const [key, last] of Object.entries(table)) if (last === newest) delete table[key];
@@ -60,7 +60,7 @@ for (const table of [classes, members]) for (const [key, last] of Object.entries
 // (or the singleton), where old property names are often handled by compatibility code.
 const godot = process.env.GODOT;
 if (!godot) {
-  console.error("Set $GODOT to a Godot 4.7 binary: every removed member is checked in Godot.");
+  console.error("Set $GODOT to a Godot binary of the newest release: every removed member is checked in Godot.");
   process.exit(2);
 }
 const probeDir = mkdtempSync(join(tmpdir(), "api-history-"));

@@ -5,10 +5,10 @@ import { parseProjectSettings } from "../godot/project-settings.js";
 import { withoutSubResource } from "../project/files.js";
 import { resolveScenePath } from "../project/scene-path.js";
 import { baseRoots, CONFIG_FILE, listedFiles, scanProject, projectRootOf } from "../scan/scan.js";
-import { GODOT_TARGET } from "../version.js";
 import { asCheckDiagnostic, checkShaders, ShaderCheckError } from "../shaders/shaders.js";
 import { checkerSource, excludePath } from "./checker-script.js";
 import { buildCSharp, hasCSharpProject, type CSharpBuildResult } from "./csharp-build.js";
+import { engineNote } from "./engine-note.js";
 import { parseExitLeaks, type ExitLeaks } from "./exit-leaks.js";
 import { findGodot, godotVersion, runGodot, type RunResult } from "./godot.js";
 import { MARKER, mentionedPaths, parseGodotLog, type Diagnostic } from "./log.js";
@@ -182,19 +182,15 @@ async function checkOne(root: string, options: CheckOptions): Promise<CheckResul
   const steps: CheckStep[] = [];
   const logs: Record<string, string> = {};
 
-  if (!version.startsWith(`${GODOT_TARGET}.`)) {
-    diagnostics.push({
-      severity: "warning",
-      message: `Godot ${version} found; Godotwright targets Godot ${GODOT_TARGET}.x`,
-      source: "engine",
-    });
-  }
+  const project = scanProject(root);
+  const engine = engineNote(version, project.project.godotVersion);
+  if (engine) diagnostics.push({ severity: "warning", message: engine, source: "engine" });
 
   // Addons are third-party code: skipped unless asked for, like review does.
   const exclude = [...new Set([...(options.exclude ?? []), ...(options.includeAddons ? [] : ["addons"])])];
   // Folders the user excluded are skipped by the checker, so their scan warnings are not wanted either.
   const excluded = exclude.map(excludePath);
-  for (const w of scanProject(root).warnings) {
+  for (const w of project.warnings) {
     const file = withoutSubResource(w.file);
     if (excluded.some((folder) => file.startsWith(`${folder}/`))) continue;
     diagnostics.push({ severity: "warning", file: w.file, line: w.line, message: w.message, source: "scan" });

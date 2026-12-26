@@ -21,14 +21,16 @@ export const CATEGORY_WEIGHTS: Record<Category, number> = {
 };
 
 const list: Rule[] = [
-  // API correctness: things that do not exist in Godot 4.7 or will fail at runtime.
+  // API correctness: things that do not exist in the project's Godot release or will fail at runtime.
   { id: "api/godot3-syntax", category: "api", severity: "error", title: "Godot 3 syntax", fix: "Use the Godot 4 form shown in the message." },
   { id: "api/other-language-syntax", category: "api", severity: "error", title: "Syntax from another language", fix: "Use `+= 1` or `-= 1`, `elif`, or `a if condition else b` as shown in the message." },
-  { id: "api/unknown-type", category: "api", severity: "error", title: "Unknown type", fix: "Use a class that exists in Godot 4.7 or a class_name from this project." },
+  { id: "api/unknown-type", category: "api", severity: "error", title: "Unknown type", fix: "Use a class that exists in the project's Godot version or a class_name from this project." },
+  { id: "api/needs-newer-godot", category: "api", severity: "error", title: "Needs a newer Godot than the project's", fix: "Write it the way the project's Godot version reads it, or move the project: open it in the newer Godot, which updates config/features in project.godot." },
+  { id: "api/unknown-annotation", category: "api", severity: "error", title: "Unknown annotation", fix: "Use an annotation GDScript has (look it up with godotwright api @name)." },
   { id: "api/unknown-function", category: "api", severity: "error", title: "Unknown function", fix: "Call a function that exists on this class, its parents or the global scope." },
-  { id: "api/unknown-member", category: "api", severity: "error", title: "Unknown member", fix: "Use a member that exists on this type in Godot 4.7 (check with godotwright api)." },
-  { id: "api/wrong-arguments", category: "api", severity: "error", title: "Wrong number of arguments", fix: "Pass the arguments the Godot 4.7 signature expects (check with godotwright api)." },
-  { id: "api/wrong-argument-type", category: "api", severity: "error", title: "Literal of the wrong kind in an engine call", fix: "Pass a value of the parameter's type, in the Godot 4.7 order (check with godotwright api): Godot 3 had other arguments in some of these calls." },
+  { id: "api/unknown-member", category: "api", severity: "error", title: "Unknown member", fix: "Use a member that exists on this type in the project's Godot version (check with godotwright api)." },
+  { id: "api/wrong-arguments", category: "api", severity: "error", title: "Wrong number of arguments", fix: "Pass the arguments the signature in the project's Godot version expects (check with godotwright api)." },
+  { id: "api/wrong-argument-type", category: "api", severity: "error", title: "Literal of the wrong kind in an engine call", fix: "Pass a value of the parameter's type, in the Godot 4 order (check with godotwright api): Godot 3 had other arguments in some of these calls." },
   { id: "api/zero-impulse", category: "api", severity: "warning", title: "apply_impulse() with a zero impulse", fix: "Pass the impulse first, apply_impulse(impulse, position), or call apply_central_impulse(impulse): Godot 3's order was (position, impulse)." },
   { id: "api/connect-called-handler", category: "api", severity: "error", title: "Signal connects a handler call result", fix: "Pass the handler itself to connect(), e.g. `connect(_on_pressed)`, instead of calling it." },
   { id: "api/impossible-type-test", category: "api", severity: "error", title: "Type test that can never be true", fix: "Test or cast against a type the value can be: a parent or child class of its static type." },
@@ -83,6 +85,12 @@ const list: Rule[] = [
   { id: "api/image-unit-bool", category: "api", severity: "error", title: "Bool passed as RichTextLabel image unit", fix: "Pass RichTextLabel.IMAGE_UNIT_PIXEL or IMAGE_UNIT_PERCENT: width_unit and height_unit are an enum in Godot 4.7." },
   { id: "api/input-device-zero", category: "api", severity: "warning", title: "Input device compared with 0", fix: "Test the event type, or compare with InputEvent.DEVICE_ID_KEYBOARD or DEVICE_ID_MOUSE: in Godot 4.7 keyboard and mouse events are not device 0." },
   { id: "quality/packed-setter-skipped", category: "quality", severity: "warning", title: "Packed array element write skips the setter", fix: "Assign the whole array (var p := arr; p[i] = v; arr = p) so the set() block runs, as it did before Godot 4.7." },
+  // Godot 4.8 behaviour changes (data/api-changes.json; each checked in Godot 4.7.2 against 4.8).
+  { id: "api/extends-own-inner-class", category: "api", severity: "error", title: "Script extends its own inner class", fix: "Move the inner class to a script of its own and extend that: Godot 4.8 no longer finds it as a base." },
+  { id: "api/image-compress-profile", category: "api", severity: "error", title: "ASTC format passed as compress profile", fix: "Leave the third argument of Image.compress() out, or pass an Image.COMPRESS_PROFILE_* value (Godot 4.8)." },
+  { id: "api/removed-world-callback", category: "api", severity: "warning", title: "Callback Godot no longer calls", fix: "Use _notification(what) with NOTIFICATION_ENTER_WORLD and NOTIFICATION_EXIT_WORLD: they work in every Godot 4." },
+  { id: "api/can-instantiate-script-class", category: "api", severity: "warning", title: "ClassDB asked about a script class", fix: "Look the name up in ProjectSettings.get_global_class_list(): since Godot 4.8 ClassDB.can_instantiate() is false for a class_name." },
+  { id: "api/fullscreen-shortcut-twice", category: "api", severity: "warning", title: "Alt+Enter toggles fullscreen twice", fix: "Remove the project's own toggle, or turn off display/window/size/enable_toggle_fullscreen_shortcut." },
   // Upgrade notes: only while the project moves from an older Godot 4 release (review option from/target).
   { id: "api/upgrade-area-mask", category: "api", severity: "warning", title: "Audio player relies on the old area_mask default", fix: "Set area_mask = 1 on players that an Area with audio_bus_override must reroute (the default became 0 in Godot 4.7)." },
   { id: "api/upgrade-world-boundary-jolt", category: "api", severity: "info", title: "WorldBoundaryShape3D distance flips under Jolt", fix: "Check the sign of plane.d once: Godot 4.7 reads it the other way round under Jolt Physics, so a value written for an older Godot needs the opposite sign." },
@@ -153,7 +161,7 @@ const list: Rule[] = [
   { id: "structure/no-gitignore", category: "structure", severity: "info", title: ".godot/ not ignored", fix: "Add .godot/ to .gitignore." },
   { id: "structure/unused-script", category: "structure", severity: "info", title: "Script not used", fix: "Attach, reference or remove the script." },
   { id: "structure/deep-tree", category: "structure", severity: "info", title: "Deep node tree", fix: "Flatten the tree or move branches into sub-scenes." },
-  { id: "structure/engine-version", category: "structure", severity: "info", title: "Engine version", fix: "Open and save the project in Godot 4.7." },
+  { id: "structure/engine-version", category: "structure", severity: "info", title: "Engine version", fix: "Open and save the project in Godot 4.7 or 4.8." },
   // API docs, UI and accessibility, and export targets.
   { id: "quality/undocumented-public-api", category: "quality", severity: "info", title: "Public functions without a doc comment (opt-in)", fix: "Put a `## ...` doc comment directly above each public function of a class_name script. Opt-in: the rule runs only when godotwright.json gives it a level (\"review\": {\"rules\": {\"quality/undocumented-public-api\": \"info\"}})." },
   { id: "structure/ui-mouse-blocker", category: "structure", severity: "warning", title: "Full-rect Control drawn over buttons swallows their clicks", fix: "Set mouse_filter to Ignore (2) on the overlay, or Pass (1) when it must still see the mouse, or move it above the buttons in the tree." },

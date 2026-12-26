@@ -12,7 +12,7 @@ describe("data/api-changes.json", () => {
     for (const c of apiChanges()) {
       expect(ids.has(c.id), c.id).toBe(false);
       ids.add(c.id);
-      expect(["4.6", "4.7"]).toContain(c.to);
+      expect(["4.6", "4.7", "4.8"]).toContain(c.to);
       expect(c.verified.length, c.id).toBeGreaterThan(5);
       for (const r of c.rules ?? []) expect(RULES[r], `${c.id}: ${r}`).toBeDefined();
       if (c.class === "GDScript") continue;

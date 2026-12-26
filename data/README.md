@@ -1,15 +1,25 @@
 # Bundled data
 
 `godot-api.json.gz` is built from the class reference of
-[Godot Engine](https://github.com/godotengine/godot) 4.7.2-stable
+[Godot Engine](https://github.com/godotengine/godot) 4.8-stable
 (`doc/classes`, `modules/*/doc_classes`, `platform/*/doc_classes`) and from the
 official Godot 3 to 4 rename tables (`editor/project_upgrade/renames_map_3_to_4.cpp`).
 
 Rebuild it from a Godot source checkout at a release tag:
 
 ```sh
-npm run build:api -- /path/to/godot 4.7.2-stable <commit>
+npm run build:api -- /path/to/godot 4.8-stable <commit>
 ```
+
+`api-versions.json.gz` holds, for every older Godot 4 minor release (its last patch release), what its class reference
+has different from the release after it, so `GodotApi.load("4.5")` can put that release's reference back together
+(`src/api/versions.ts`). It must be rebuilt together with `godot-api.json.gz`:
+
+```sh
+npm run build:api-versions -- /folder/with/4.0.4 ... /folder/with/4.8   # see the script for the folders
+```
+
+The script compares every release it puts back together with that release's own reference before it writes the file.
 
 `lessons.json` holds the lessons from real Godot 4 projects that `godot_lessons` and `godotwright lessons` answer
 from: an id, a topic, the lesson, symptom, cause, fix, how to test, the rules that check it, Godot message fragments
@@ -17,10 +27,10 @@ and archetypes. They are anonymous: no code, names, paths or numbers that point 
 `test/lessons.test.ts` runs every one through the same scrubber that local lessons go through. Propose new ones from
 `godotwright lessons export`.
 
-`api-removed.json` lists what Godot 4.0 to 4.6 had and Godot 4.7 does not, with the last release that had it.
+`api-removed.json` lists what Godot 4.0 to 4.7 had and Godot 4.8 does not, with the last release that had it.
 It comes from the `extension_api.json` of each release (the `godot-4.x-stable` branches of
-[godot-cpp](https://github.com/godotengine/godot-cpp) for 4.0 to 4.5, and `--dump-extension-api` of Godot 4.6.2 and
-4.7.2, since godot-cpp has no 4.6 or 4.7 file), and every entry was then tried in a real Godot 4.7.2: names Godot
+[godot-cpp](https://github.com/godotengine/godot-cpp) for 4.0 to 4.5, and `--dump-extension-api` of each
+release from 4.6 on), and every entry was then tried in a real Godot 4.8: names Godot
 still accepts for old projects are listed apart under `compat`, and internal classes that still exist are left out.
 Rebuild it with:
 

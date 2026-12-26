@@ -115,7 +115,7 @@ function onlyBinds(rest: string, bind: RegExp): boolean {
 
 export function signalFlow(path: string, options: MetricsOptions = {}): SignalReport {
   const data = loadProject(path, options);
-  const api = GodotApi.load();
+  const api = GodotApi.forProject(data.map.project.godotVersion);
   const pm = new ProjectModel(data, api);
   const own = (file: string): boolean => !data.external.has(withoutSubResource(file)) && (options.includeAddons || !file.startsWith("res://addons/"));
 
