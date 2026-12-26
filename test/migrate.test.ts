@@ -344,6 +344,51 @@ describe("migrate a script", () => {
     expect(own.left).toEqual([]);
   });
 
+  it("limits a local mode to its block when migrating a RigidBody (#195)", () => {
+    const local = "extends RigidBody3D\nfunc f(active):\n\tif active:\n\t\tvar mode := 1\n\t\tprint(mode)\n";
+    const m = migrateScript(local + "\tmode = MODE_STATIC\nfunc g():\n\tset_mode(MODE_KINEMATIC)\n", api);
+    expect(m.code).toBe(local + "\tfreeze_mode = FREEZE_MODE_STATIC\n\tfreeze = true\nfunc g():\n\tset_mode(MODE_KINEMATIC)\n");
+    expect(m.left.map((l) => l.line)).toEqual([9]);
+    expect(migrateScript(m.code, api).changes).toEqual([]);
+  });
+
+  it("distinguishes a mode parameter from self.mode on the same body (#195)", () => {
+    const source = "extends RigidBody2D\nfunc f(mode: int):\n\tmode = RigidBody2D.MODE_STATIC\n\tself.mode = MODE_KINEMATIC\n\treturn mode\n";
+    const m = migrateScript(source, api);
+    expect(m.code).toBe("extends RigidBody2D\nfunc f(mode: int):\n\tmode = RigidBody2D.FREEZE_MODE_STATIC\n\tself.freeze_mode = FREEZE_MODE_KINEMATIC\n\tself.freeze = true\n\treturn mode\n");
+    expect(m.left).toEqual([]);
+    expect(migrateScript(m.code, api).changes).toEqual([]);
+  });
+
+  it("leaves a mode loop variable alone and reports a continued set_mode call once (#195)", () => {
+    const source = "extends RigidBody3D\nfunc f():\n\tfor mode in [1, 2]:\n\t\tprint(mode)\n\tset_mode(\n\t\tMODE_STATIC\n\t)\n";
+    const m = migrateScript(source, api);
+    expect(m.code).toBe(source);
+    expect(m.left.map((l) => l.line)).toEqual([5]);
+  });
+
+  it("recognizes a Godot 3 RPC parameter and a continued self.mode assignment (#195)", () => {
+    const body = "\tmode = RigidBody2D.MODE_STATIC\n\tself \\\n\t\t.mode = MODE_KINEMATIC\n\treturn mode\n";
+    const m = migrateScript("extends RigidBody2D\nremote func f(mode):\n" + body, api);
+    expect(m.code).toBe('extends RigidBody2D\n@rpc("any_peer") func f(mode):\n' + body.replace("RigidBody2D.MODE_STATIC", "RigidBody2D.FREEZE_MODE_STATIC"));
+    expect(m.left.map((l) => l.line)).toEqual([4]);
+    expect(migrateScript(m.code, api).changes).toEqual([]);
+  });
+
+  it("limits a match binding named mode to its branch (#195)", () => {
+    const head = "extends RigidBody2D\nfunc f(value):\n\tmatch value:\n\t\t[1, var mode]:\n\t\t\tprint(mode)\n\t\t_:\n";
+    const m = migrateScript(head + "\t\t\tmode = MODE_RIGID\n", api);
+    expect(m.code).toBe(head + "\t\t\tfreeze = false\n");
+    expect(m.left).toEqual([]);
+  });
+
+  it("checks the base of an inner class before changing mode (#195)", () => {
+    const head = "extends RigidBody3D\nclass Settings extends Node:\n\tvar mode := 0\n\tfunc f():\n\t\tmode = 1\nclass Wheel extends RigidBody2D:\n\tfunc f():\n";
+    const m = migrateScript(head + "\t\tmode = MODE_STATIC\n", api);
+    expect(m.code).toBe(head + "\t\tfreeze_mode = FREEZE_MODE_STATIC\n\t\tfreeze = true\n");
+    expect(m.left).toEqual([]);
+  });
+
   it("leaves File.new() and Directory.new() alone and adds TO DOs naming FileAccess and DirAccess (#158)", () => {
     const src = "var f = File.new()\nvar d = Directory.new()\n";
     const m = migrateScript(src, api);
