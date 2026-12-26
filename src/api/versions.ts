@@ -35,6 +35,8 @@ export interface VersionPatch {
   removeClasses?: string[];
   addClasses?: ApiClass[];
   classes?: Record<string, ClassPatch>;
+  /** The whole shader table, when it is not the one of the release after it (it is small). */
+  shaders?: ApiData["shaders"];
 }
 
 export interface ApiVersions {
@@ -163,9 +165,11 @@ export function dataFor(newest: ApiData, minor: string, versions: ApiVersions = 
     throw new Error(`data/api-versions.json.gz is made against Godot ${versions.newest}, but the class reference is ${newest.godot}: rebuild it (npm run build:api-versions)`);
   }
   let classes = newest.classes;
+  let shaders = newest.shaders;
   for (const [version, patch] of Object.entries(versions.patches)) {
     classes = applyPatch(classes, patch);
-    if (version === minor) return { ...newest, godot: patch.godot, commit: patch.commit, classes };
+    shaders = patch.shaders ?? shaders;
+    if (version === minor) return { ...newest, godot: patch.godot, commit: patch.commit, classes, ...(shaders ? { shaders } : {}) };
   }
   throw new Error(`no class reference for Godot ${minor} (known: ${[minorOf(newest.godot), ...Object.keys(versions.patches)].join(", ")})`);
 }

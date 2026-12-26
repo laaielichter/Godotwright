@@ -44,3 +44,26 @@ export function newerNote(api: GodotApi, className: string, member?: string): st
 export function versionNote(api: GodotApi, className: string, member?: string): string {
   return newerNote(api, className, member) || removedNote(member === undefined ? removedClass(className) : removedMember(api, className, member));
 }
+
+/** The first release after `api`'s for which `test` holds. */
+function laterRelease(api: GodotApi, test: (later: GodotApi) => boolean): string | undefined {
+  return GodotApi.releases()
+    .filter((r) => compareVersions(r, api.minor) > 0)
+    .reverse()
+    .find((r) => test(GodotApi.load(r)));
+}
+
+/** The later release that has this shader built-in (or stage function) in one of these functions of a shader type. */
+export function shaderNameComesIn(api: GodotApi, type: string, functions: string[], name: string): string | undefined {
+  return laterRelease(api, (later) => functions.some((f) => later.shaderType(type)?.functions[f]?.builtins[name] !== undefined));
+}
+
+/** The later release that has this render mode or stencil mode for a shader type. */
+export function shaderModeComesIn(api: GodotApi, type: string, list: "renderModes" | "stencilModes", mode: string): string | undefined {
+  return laterRelease(api, (later) => Object.entries(later.shaderType(type)?.[list] ?? {}).some(([m, options]) => (options.length ? options.some((o) => `${m}_${o}` === mode) : m === mode)));
+}
+
+/** The later release that has this shader type. */
+export function shaderTypeComesIn(api: GodotApi, type: string): string | undefined {
+  return laterRelease(api, (later) => later.shaderType(type) !== undefined);
+}

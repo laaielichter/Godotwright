@@ -74,6 +74,15 @@ describe.skipIf(!GODOT)("the class reference of a release against its engine", (
     const broken = new Set((await checkProject(root, { godot: GODOT! })).diagnostics.filter((d) => d.severity === "error").map((d) => d.file));
     for (const l of LANGUAGE_SINCE) expect(broken.has(`res://${l.id}.gd`), l.id).toBe(compareVersions(minor, l.since) < 0);
   });
+
+  it("agrees with the engine about shaders with newer names", { timeout: 300_000 }, async () => {
+    const minor = minorOf(await godotVersion(GODOT!))!;
+    const root = makeProject({ ".gitignore": ".godot/\n", "project.godot": `config_version=5\n\n[application]\n\nconfig/name="S"\nconfig/features=PackedStringArray("${minor}")\n` });
+    cpSync(join(FIXTURES, "shader-versions"), root, { recursive: true });
+    const shaders = (files: (string | undefined)[]) => [...new Set(files.filter((f) => f?.endsWith(".gdshader")))].sort();
+    const engine = await checkProject(root, { godot: GODOT! });
+    expect(shaders(reviewProject(root).findings.filter((f) => f.severity === "error").map((f) => f.file))).toEqual(shaders(engine.diagnostics.filter((d) => d.severity === "error").map((d) => d.file)));
+  });
 });
 
 describe.skipIf(!GODOT)("a new project for the release $GODOT is", () => {

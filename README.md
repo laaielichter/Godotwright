@@ -41,7 +41,7 @@ project: the official Godot 4 API offline, a scored review of every script, head
 The published npm package, [v0.16.0](https://www.npmjs.com/package/godotwright/v/0.16.0), bundles the Godot 4.7.2 class reference (1,078 classes). The `main` branch bundles Godot 4.8 stable (1,112 classes), and its Linux integration suite runs against Godot 4.7.2 and 4.8. The 4.8 class reference is not in the published npm package yet. Headless checks use your installed engine.
 
 On `main` every project is checked against **its own** Godot version, from 4.0 to 4.8 (the one in `project.godot`): the class
-reference of all nine releases is bundled, 104 KB on top of the newest. `Trail3D` in a 4.7 project is an error that says
+reference of all nine releases is bundled, about 120 KB on top of the newest. `Trail3D` in a 4.7 project is an error that says
 "New in Godot 4.8", a typed `Dictionary[K, V]` in a 4.3 project too, and `godot_api` gives the signature your version has.
 `godotwright review --target 4.8` says what breaks when you move, and `godotwright api changes:4.7..4.8` what is new.
 [How it is checked](docs/reference.md#the-api-of-your-godot-version)
