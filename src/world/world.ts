@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findGodot, runGodot } from "../check/godot.js";
+import { findGodot, runGodot, type RunResult } from "../check/godot.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { fromResPath } from "../project/files.js";
@@ -57,34 +57,35 @@ export async function worldReport(path: string, options: WorldOptions = {}): Pro
   const dir = join(root, ...DIR.split("/"));
   mkdirSync(dir, { recursive: true });
   const out = mkdtempSync(join(tmpdir(), "godotwright-world-"));
-  const json = join(out, "world.json");
-  const data = join(out, "world.bin");
   const script = join(dir, "world.gd");
-  try {
+  /** One run of the scene, with its own files: what the probe read, or undefined when it did not get that far. */
+  const read = async (name: string, bin: string, before: string[]): Promise<{ run: RunResult; raw?: RawWorld; bytes?: Buffer }> => {
+    const json = join(out, `${name}.json`);
+    const data = join(out, `${name}.bin`);
     writeFileSync(script, probeScript({ scene, frames, json: json.replace(/\\/g, "/"), data: data.replace(/\\/g, "/"), maxInstances: MAX_INSTANCES, maxTriangles: MAX_TRIANGLES }));
-    const args = ["--path", root, "--fixed-fps", "60", "--script", `res://${DIR}/world.gd`];
-    let run = await runGodot(bin, ["--headless", ...args], { cwd: root, timeoutMs });
+    const run = await runGodot(bin, [...before, "--path", root, "--fixed-fps", "60", "--script", `res://${DIR}/world.gd`], { cwd: root, timeoutMs });
+    try {
+      return { run, raw: JSON.parse(readFileSync(json, "utf8")) as RawWorld, bytes: readFileSync(data) };
+    } catch {
+      return { run };
+    }
+  };
+  try {
+    let result = await read("headless", bin, ["--headless"]);
     // Without a window Godot does not know where the copies of a MultiMesh are: read the scene again with one.
-    const how = existsSync(json) && (JSON.parse(readFileSync(json, "utf8")) as RawWorld).blind > 0 ? screen() : undefined;
+    const how = result.raw?.blind ? screen() : undefined;
     if (how && !("error" in how)) {
-      const first = run;
-      const kept = [readFileSync(json), readFileSync(data)] as const;
-      rmSync(json);
-      run = await runGodot(how.command || bin, [...how.prefix, ...(how.command ? [bin] : []), "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", "320x180", "--audio-driver", "Dummy", ...args], { cwd: root, timeoutMs });
-      if (!existsSync(json)) {
-        // No window after all: the first reading, with its note.
-        run = first;
-        writeFileSync(json, kept[0]);
-        writeFileSync(data, kept[1]);
-      }
+      const drawn = await read("window", how.command || bin, [...how.prefix, ...(how.command ? [bin] : []), "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", "320x180", "--audio-driver", "Dummy"]);
+      // No window after all: the first reading stands, with its note.
+      if (drawn.raw) result = drawn;
     }
-    const said = new RegExp(`^${WORLD_MARK} (ok|error)(?: (.*))?$`, "m").exec(run.stdout);
+    const { run, raw, bytes } = result;
     const errors = parseGodotLog(`${run.stdout}\n${run.stderr}`, "world").filter((d) => d.severity === "error" && !d.file?.includes(DIR) && !/in use at exit|leaked at exit|in use exist at exit/.test(d.message));
-    if (said?.[1] !== "ok" || !existsSync(json)) {
-      const why = said?.[2] ?? (run.timedOut ? `it did not finish in ${Math.round(timeoutMs / 1000)} s` : (errors[0]?.message ?? "Godot stopped before the geometry was read"));
-      throw new WorldError(`${scene}: ${why}`);
+    if (!raw || !bytes) {
+      const said = new RegExp(`^${WORLD_MARK} error (.*)$`, "m").exec(run.stdout)?.[1];
+      throw new WorldError(`${scene}: ${said ?? (run.timedOut ? `it did not finish in ${Math.round(timeoutMs / 1000)} s` : (errors[0]?.message ?? "Godot stopped before the geometry was read"))}`);
     }
-    const { facts, notes } = readFacts(JSON.parse(readFileSync(json, "utf8")) as RawWorld, readFileSync(data));
+    const { facts, notes } = readFacts(raw, bytes);
     const audit = auditWorld(facts, { ...(options.ignore ? { ignore: options.ignore } : {}), ...(options.rules ? { rules: options.rules } : {}) });
     return { scene, ok: !audit.findings.some((f) => f.severity === "warning"), ...audit, notes: [...notes, ...audit.notes], errors };
   } finally {

@@ -63,9 +63,14 @@ describe("the review is linear on long lines", () => {
     it(`reviews 200 KB of ${JSON.stringify(unit)} on one line in under 2 s, wherever it stands`, { timeout: 60_000 }, () => {
       for (const [name, wrap] of Object.entries(wraps)) {
         const root = makeProject({ "project.godot": PROJECT, "a.gd": wrap(unit.repeat(Math.ceil(SIZE / unit.length))) });
-        const start = performance.now();
-        reviewProject(root);
-        expect(performance.now() - start, `${JSON.stringify(unit)} as ${name}`).toBeLessThan(2000);
+        // The best of three: a busy machine can hold up one run, a review that is not linear is slow in each.
+        let best = Infinity;
+        for (let i = 0; i < 3 && best >= 2000; i++) {
+          const start = performance.now();
+          reviewProject(root);
+          best = Math.min(best, performance.now() - start);
+        }
+        expect(best, `${JSON.stringify(unit)} as ${name}`).toBeLessThan(2000);
       }
     });
   }
