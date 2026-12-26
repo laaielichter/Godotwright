@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import { assertWritable } from "../project/protect.js";
 import { generateUid, isUidText } from "../scene/uid.js";
-import { GODOT_TARGET } from "../version.js";
+import { compareVersions } from "../api/removed.js";
+import { minorOf } from "../api/versions.js";
+import { findGodot, godotVersion } from "../check/godot.js";
+import { GODOT_TARGET, TESTED_GODOTS } from "../version.js";
 import { ScaffoldError } from "./error.js";
 
 /**
@@ -31,6 +34,8 @@ export interface NewProjectOptions {
    * feature and sets `[dotnet] project/assembly_name`. It needs the .NET build of Godot and the .NET SDK.
    */
   dotnet?: boolean;
+  /** The Godot release the project is for, "4.7" or "4.8" (also "4.8.stable.official..."); default GODOT_TARGET. */
+  godot?: string;
   /** Use a folder that already holds files. A file that is there is never overwritten; it is listed as skipped. */
   force?: boolean;
 }
@@ -41,6 +46,8 @@ export interface NewProjectResult {
   name: string;
   kind: ProjectKind;
   renderer: RenderingMethod;
+  /** The Godot release it is for. */
+  godot: string;
   mainScene: string;
   /** Files written, relative to the project. */
   created: string[];
@@ -93,7 +100,8 @@ const GITIGNORE = [
 const MERGE_ATTRIBUTES = ["*.tscn merge=godotwright", "*.tres merge=godotwright", "project.godot merge=godotwright"];
 
 /** The text of project.godot for a new project. `mainScene` is a uid:// or res:// path. */
-export function projectGodotText(name: string, renderer: RenderingMethod, mainScene: string, assemblyName?: string): string {
+export function projectGodotText(name: string, renderer: RenderingMethod, mainScene: string, assemblyName?: string, godot: string = GODOT_TARGET): string {
+  const from48 = compareVersions(godot, "4.8") >= 0;
   const out = [
     ...HEADER,
     "",
@@ -104,15 +112,17 @@ export function projectGodotText(name: string, renderer: RenderingMethod, mainSc
     `config/name=${JSON.stringify(name)}`,
     `run/main_scene=${JSON.stringify(mainScene)}`,
     // The .NET editor adds the "C#" feature after the version.
-    `config/features=PackedStringArray(${[GODOT_TARGET, ...(assemblyName ? ["C#"] : []), RENDERER_FEATURES[renderer]].map((f) => JSON.stringify(f)).join(", ")})`,
+    `config/features=PackedStringArray(${[godot, ...(assemblyName ? ["C#"] : []), RENDERER_FEATURES[renderer]].map((f) => JSON.stringify(f)).join(", ")})`,
     'config/icon="res://icon.svg"',
   ];
-  // What the project manager of Godot GODOT_ENGINE_VERSION (4.7.2) adds to every new project, none of them Godot's
-  // default (editor_node.cpp get_initial_settings, merged in project_dialog.cpp ok_pressed): the window stretches,
-  // Jolt Physics, and Direct3D 12 on Windows. Sections in the order Godot saves them (by name), keys in the order
+  // What the project manager of Godot 4.7.2 and 4.8 adds to every new project, none of them Godot's default
+  // (editor_node.cpp get_initial_settings, merged in project_dialog.cpp ok_pressed): the window stretches, Jolt
+  // Physics, and Direct3D 12 on Windows; from 4.8 also the Balloon focus strategy, no joypad input while the window is
+  // not focused, and multi-bounce ambient occlusion. Sections in the order Godot saves them (by name), keys in the order
   // Godot registers the settings.
   out.push("", "[display]", "", 'window/stretch/mode="canvas_items"', 'window/stretch/aspect="expand"');
   if (assemblyName) out.push("", "[dotnet]", "", `project/assembly_name=${JSON.stringify(assemblyName)}`);
+  if (from48) out.push("", "[gui]", "", "common/auto_focus_strategy=1", "", "[input_devices]", "", "joypads/ignore_joypad_on_unfocused_application=true");
   out.push("", "[physics]", "", '3d/physics_engine="Jolt Physics"');
   out.push("", "[rendering]", "", 'rendering_device/driver.windows="d3d12"');
   // The project manager writes the rendering method too; Forward+ is the default, so the editor drops that line the
@@ -122,17 +132,22 @@ export function projectGodotText(name: string, renderer: RenderingMethod, mainSc
     out.push(`renderer/rendering_method=${JSON.stringify(renderer)}`);
     if (renderer === "gl_compatibility") out.push('renderer/rendering_method.mobile="gl_compatibility"');
   }
+  if (from48) out.push("lights_and_shadows/multi_bounce_occlusion/enabled=true");
   return `${out.join("\n")}\n`;
 }
 
-/** The Godot engine version whose Godot.NET.Sdk a new C# project names (Godot writes its own full version). */
+/** What Godot writes in a new .csproj, by minor release: its own SDK version and the .NET its builds target. */
+const CSHARP_FILES: Record<string, { sdk: string; framework: string; android: string; needs: string }> = {
+  "4.7": { sdk: "4.7.2", framework: "net8.0", android: "net9.0", needs: "8" },
+  "4.8": { sdk: "4.8.0", framework: "net10.0", android: "net10.0", needs: "10" },
+};
+
+/** The Godot engine version whose Godot.NET.Sdk a migrated C# project names (Godot writes its own full version). */
 export const GODOT_ENGINE_VERSION = "4.7.2";
 /** The .NET SDK the C# project file names: Godot's own NuGet SDK at the targeted Godot version. */
 export const GODOT_NET_SDK = `Godot.NET.Sdk/${GODOT_ENGINE_VERSION}`;
 /** The target framework Godot 4.7 writes for a new C# project. */
 export const DOTNET_TARGET_FRAMEWORK = "net8.0";
-/** The target framework Godot 4.7 writes for Android builds (the export template's jar libraries need .NET 9). */
-export const DOTNET_ANDROID_TARGET_FRAMEWORK = "net9.0";
 
 /** The C# keywords Godot's IdentifierUtils.cs knows: a name that is one gets @ in front. */
 const CS_KEYWORDS = new Set(
@@ -174,16 +189,18 @@ export function sanitizeNamespace(name: string): string {
  * The .csproj of a new Godot C# project, byte for byte what Godot 4.7.2's editor writes
  * (GodotTools.ProjectEditor ProjectGenerator.GenAndSaveGameProject, run from the 4.7.2 .NET build to compare): the
  * Godot.NET.Sdk at Godot's own version, net8.0 with net9.0 for Android, EnableDynamicLoading, and a RootNamespace only
- * when the project name is not a valid namespace. Godot saves it without a BOM and without a final newline.
+ * when the project name is not a valid namespace. Godot saves it without a BOM and without a final newline. Godot 4.8's
+ * generator is the same but for net10.0 in both places (its source at the 4.8 tag, compared line by line).
  */
-export function csprojText(name: string): string {
+export function csprojText(name: string, godot: string = GODOT_TARGET): string {
+  const files = CSHARP_FILES[godot]!;
   const namespace = sanitizeNamespace(name);
   const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return [
-    `<Project Sdk="${GODOT_NET_SDK}">`,
+    `<Project Sdk="Godot.NET.Sdk/${files.sdk}">`,
     "  <PropertyGroup>",
-    `    <TargetFramework>${DOTNET_TARGET_FRAMEWORK}</TargetFramework>`,
-    `    <TargetFramework Condition=" '$(GodotTargetPlatform)' == 'android' ">${DOTNET_ANDROID_TARGET_FRAMEWORK}</TargetFramework>`,
+    `    <TargetFramework>${files.framework}</TargetFramework>`,
+    `    <TargetFramework Condition=" '$(GodotTargetPlatform)' == 'android' ">${files.android}</TargetFramework>`,
     "    <EnableDynamicLoading>true</EnableDynamicLoading>",
     ...(namespace !== name ? [`    <RootNamespace>${escape(namespace)}</RootNamespace>`] : []),
     "  </PropertyGroup>",
@@ -229,12 +246,25 @@ function mainSceneText(kind: ProjectKind, sceneUid: string, scriptUid: string): 
   return `${out.join("\n")}\n`;
 }
 
+/** The release of the installed Godot when new projects can be made for it, else GODOT_TARGET. */
+export async function installedRelease(explicit?: string): Promise<string> {
+  try {
+    const minor = minorOf(await godotVersion(findGodot(explicit)));
+    if (minor && TESTED_GODOTS.includes(minor)) return minor;
+  } catch {
+    // No Godot here, or one that does not say its version: the default is as good.
+  }
+  return GODOT_TARGET;
+}
+
 export function newProject(dir: string, options: NewProjectOptions = {}): NewProjectResult {
   const root = resolve(dir);
   const kind = options.kind ?? "2d";
   const renderer = options.renderer ?? "forward_plus";
   if (!(kind in PROJECT_KINDS)) throw new ScaffoldError(`"${kind}" is not a project kind; use 2d, 3d or ui`);
   if (!(renderer in RENDERER_FEATURES)) throw new ScaffoldError(`"${renderer}" is not a rendering method; use forward_plus, mobile or gl_compatibility`);
+  const godot = options.godot === undefined ? GODOT_TARGET : minorOf(options.godot);
+  if (!godot || !TESTED_GODOTS.includes(godot)) throw new ScaffoldError(`new projects are made for Godot ${TESTED_GODOTS.join(" or ")}, not "${options.godot}"`);
   const name = (options.name ?? basename(root)).trim();
   if (!name) throw new ScaffoldError("the project needs a name");
   if (/[\r\n]/.test(name)) throw new ScaffoldError("the project name must be one line");
@@ -255,7 +285,7 @@ export function newProject(dir: string, options: NewProjectOptions = {}): NewPro
   const scriptUid = isUidText(kept) ? kept : generateUid(new Set([sceneUid]));
   const files: [string, string][] = [
     // With main.tscn already there (force), the scene keeps its own uid, so the setting names it by path.
-    ["project.godot", projectGodotText(name, renderer, existsSync(join(root, "main.tscn")) ? "res://main.tscn" : sceneUid, options.dotnet ? name : undefined)],
+    ["project.godot", projectGodotText(name, renderer, existsSync(join(root, "main.tscn")) ? "res://main.tscn" : sceneUid, options.dotnet ? name : undefined, godot)],
     ["main.tscn", mainSceneText(kind, sceneUid, scriptUid)],
     ["main.gd", `extends ${PROJECT_KINDS[kind]}\n\n\nfunc _ready() -> void:\n\tpass\n`],
     ["main.gd.uid", `${scriptUid}\n`],
@@ -271,7 +301,7 @@ export function newProject(dir: string, options: NewProjectOptions = {}): NewPro
   if (options.dotnet) {
     // The assembly has the project's name, and the two files are named after it (Godot does the same).
     if (/[<>:"/\\|?*\x00-\x1f]/.test(name)) throw new ScaffoldError(`a C# project names its .csproj and .sln after the project, and "${name}" has characters a file name cannot hold; give a name without < > : " / \\ | ? *`);
-    files.push([`${name}.csproj`, csprojText(name)], [`${name}.sln`, slnText(name, `${name}.csproj`, randomUUID().toUpperCase())]);
+    files.push([`${name}.csproj`, csprojText(name, godot)], [`${name}.sln`, slnText(name, `${name}.csproj`, randomUUID().toUpperCase())]);
   }
   // The .editorconfig Godot's project manager writes (UTF-8 for external editors). In a C# project Godot's C#
   // templates indent with tabs; without the [*.cs] lines `dotnet format` (and godot_format) turns them into spaces.
@@ -297,13 +327,13 @@ export function newProject(dir: string, options: NewProjectOptions = {}): NewPro
   if (skipped.some((f) => f.startsWith("main."))) notes.push("a main.* file was already there and was kept: check that main.tscn, main.gd and main.gd.uid still belong together");
   if (options.mergeDriver && created.includes(".gitattributes")) notes.push("the merge driver itself lives in each clone's git config: run `godotwright merge --install` once per clone");
   if (options.mergeDriver && skipped.includes(".gitattributes")) notes.push(".gitattributes was already there: run `godotwright merge --install` to add the merge lines to it");
-  if (options.dotnet) notes.push(`C#: open the project with the .NET build of Godot ${GODOT_TARGET} (it needs the .NET SDK 8 or later); main.gd is GDScript, add C# scripts with godot_new op script and a .cs file. the .csproj names ${GODOT_NET_SDK}, as Godot ${GODOT_ENGINE_VERSION} writes it; another Godot version offers to update it`);
+  if (options.dotnet) notes.push(`C#: open the project with the .NET build of Godot ${godot} (it needs the .NET SDK ${CSHARP_FILES[godot]!.needs} or later); main.gd is GDScript, add C# scripts with godot_new op script and a .cs file. the .csproj names Godot.NET.Sdk/${CSHARP_FILES[godot]!.sdk}, as Godot ${godot} writes it; another Godot version offers to update it`);
   notes.push("Godot makes .godot/, icon.svg.import and missing .uid files on its first import (open the project, or run godot --headless --import)");
-  return { project: root, name, kind, renderer, mainScene: "res://main.tscn", created, skipped, notes };
+  return { project: root, name, kind, renderer, godot, mainScene: "res://main.tscn", created, skipped, notes };
 }
 
 export function formatNewProject(r: NewProjectResult): string {
-  const out = [`new project "${r.name}" at ${r.project}: Godot ${GODOT_TARGET}, ${RENDERER_FEATURES[r.renderer]}, main scene ${r.mainScene} (${PROJECT_KINDS[r.kind]})`];
+  const out = [`new project "${r.name}" at ${r.project}: Godot ${r.godot}, ${RENDERER_FEATURES[r.renderer]}, main scene ${r.mainScene} (${PROJECT_KINDS[r.kind]})`];
   out.push(`created ${r.created.length}: ${r.created.join(", ") || "nothing"}`);
   if (r.skipped.length) out.push(`skipped ${r.skipped.length} (already there, not overwritten): ${r.skipped.join(", ")}`);
   for (const n of r.notes) out.push(`note: ${n}`);

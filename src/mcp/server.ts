@@ -140,7 +140,7 @@ import { formatSignals, formatSignalsMermaid, signalFlow } from "../metrics/sign
 import { formatStats, projectStats } from "../metrics/stats.js";
 import { ScaffoldError } from "../scaffold/error.js";
 import { EXPORT_PLATFORMS, exportPreset, formatExportPreset } from "../scaffold/presets.js";
-import { formatNewProject, newProject } from "../scaffold/project.js";
+import { formatNewProject, installedRelease, newProject } from "../scaffold/project.js";
 import { formatNewScript, formatNewShader, newScript, newShader, SCRIPT_TEMPLATES, SHADER_KINDS } from "../scaffold/script.js";
 import { formatTranslations, translations } from "../scaffold/translations.js";
 import { editTilemap, formatTilemapPlan, formatTilemapReport, readTilemap, TilemapError, type TilemapEditArgs } from "../tilemap/tilemap.js";
@@ -1144,7 +1144,7 @@ const detailParam = z
     {
       title: "New project, script or shader from a template",
       description:
-        "Starts things the way Godot 4.7 expects them. op project: a new project in an empty folder (project.godot, a main scene with a typed root and its script, an icon, .gitignore, .gitattributes; kind 2d, 3d or ui; renderer forward_plus, mobile or gl_compatibility; `dotnet: true` adds the .csproj and .sln for C#). op script: a typed GDScript from a template that passes the review: node, character_2d, character_3d, area_trigger, state_machine, autoload, resource, ui_control, test_gut, test_gdunit4; the input actions a template reads are added to project.godot with a default key when missing, in the same godot_undo entry (input_actions: false lists them instead). A file that ends in .cs gets the C# form (node, character_2d, character_3d, area_trigger, autoload, resource, ui_control). op shader: canvas_item, spatial, particles, sky or fog (default by the main scene). Nothing that exists is overwritten. Scripts and shaders are written unless write is false; godot_undo takes them back.",
+        "Starts things the way your Godot (4.7 or 4.8) expects them. op project: a new project in an empty folder (project.godot, a main scene with a typed root and its script, an icon, .gitignore, .gitattributes; kind 2d, 3d or ui; renderer forward_plus, mobile or gl_compatibility; `dotnet: true` adds the .csproj and .sln for C#). op script: a typed GDScript from a template that passes the review: node, character_2d, character_3d, area_trigger, state_machine, autoload, resource, ui_control, test_gut, test_gdunit4; the input actions a template reads are added to project.godot with a default key when missing, in the same godot_undo entry (input_actions: false lists them instead). A file that ends in .cs gets the C# form (node, character_2d, character_3d, area_trigger, autoload, resource, ui_control). op shader: canvas_item, spatial, particles, sky or fog (default by the main scene). Nothing that exists is overwritten. Scripts and shaders are written unless write is false; godot_undo takes them back.",
       inputSchema: {
         path: pathParam,
         op: z.enum(["project", "script", "shader"]).describe("what to make"),
@@ -1152,6 +1152,7 @@ const detailParam = z
         name: z.string().optional().describe("project: the game's name (default: the folder's name)"),
         kind: z.enum(["2d", "3d", "ui"]).optional().describe("project: the root of the main scene (default 2d)"),
         renderer: z.enum(["forward_plus", "mobile", "gl_compatibility"]).optional().describe("project: the rendering method (default forward_plus)"),
+        godot: z.enum(["4.7", "4.8"]).optional().describe("project: the Godot release it is for (default: the installed one, else 4.7)"),
         merge_driver: z.boolean().optional().describe("project: also set up .gitattributes for godot_merge"),
         mcp: z.boolean().optional().describe("project: also write a .mcp.json that starts Godotwright"),
         dotnet: z.boolean().optional().describe("project: a C# (.NET) project, with <Name>.csproj and <Name>.sln"),
@@ -1169,7 +1170,7 @@ const detailParam = z
       try {
         if (args.op === "project") {
           if (!args.dir) return failure("op project needs dir (the folder for the new project)");
-          return text(formatNewProject(newProject(isAbsolute(args.dir) ? args.dir : resolve(base, args.dir), { ...(args.name ? { name: args.name } : {}), ...(args.kind ? { kind: args.kind } : {}), ...(args.renderer ? { renderer: args.renderer } : {}), ...(args.merge_driver ? { mergeDriver: true } : {}), ...(args.mcp ? { mcp: true } : {}), ...(args.dotnet ? { dotnet: true } : {}) })));
+          return text(formatNewProject(newProject(isAbsolute(args.dir) ? args.dir : resolve(base, args.dir), { godot: args.godot ?? (await installedRelease(options.godot)), ...(args.name ? { name: args.name } : {}), ...(args.kind ? { kind: args.kind } : {}), ...(args.renderer ? { renderer: args.renderer } : {}), ...(args.merge_driver ? { mergeDriver: true } : {}), ...(args.mcp ? { mcp: true } : {}), ...(args.dotnet ? { dotnet: true } : {}) })));
         }
         if (!args.file) return failure(`op ${args.op} needs file (the res:// path of the new file)`);
         const project = where(args.path);
