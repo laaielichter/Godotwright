@@ -71,6 +71,8 @@ too complex and signals nobody emits or hears.
 - `godot_perf` measures frame times (p50/p95/p99, the slowest frames and their cause) and compares with the last run.
 - `godot_leaks` loads, runs and frees a scene in cycles and names what grows per cycle (orphan nodes by class and
   script with where they were made and removed, nodes left behind, objects that are not nodes); 0 per cycle proves a fix.
+- `godot_world` looks a whole 3D scene over once it runs, also one that code builds: floating, buried or hidden objects,
+  the same mesh twice, flickering faces, cracks between ground tiles, missing collision; each with node and position.
 - `godot_screenshot` renders a scene or a model to a PNG.
 - `godot_look` judges how a frame looks (exposure, contrast, hidden, floating or blending objects, contact shadows,
   believable sizes) with a 0-100 score and an annotated picture; prove a visual change with `expect` claims such as

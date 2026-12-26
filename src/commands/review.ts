@@ -15,7 +15,7 @@ import type { Detail } from "../scan/format.js";
 import { BASE_FILES_HELP, BASE_HELP, collect, parseNumber, writeOut } from "./output.js";
 
 /** A repeatable option with fixed choices; a wrong value gets commander's own "Allowed choices are ..." message. */
-function choiceOption<T extends string>(flags: string, description: string, choices: readonly T[]): Option {
+export function choiceOption<T extends string>(flags: string, description: string, choices: readonly T[]): Option {
   return new Option(flags, description).choices(choices).argParser((value: string, previous: T[] | undefined) => {
     if (!(choices as readonly string[]).includes(value)) throw new InvalidArgumentError(`Allowed choices are ${choices.join(", ")}.`);
     return [...(previous ?? []), value as T];
@@ -53,7 +53,7 @@ export function reviewCommand(): Command {
     .option("--rule <id>", "show only findings of this rule, e.g. api/infer-variant (repeatable; the scores stay for the whole project)", collect, [])
     .addOption(choiceOption("--category <name>", "show only findings of this category (repeatable)", CATEGORIES))
     .addOption(choiceOption("--severity <level>", "show only findings of this severity (repeatable)", SEVERITIES))
-    .option("--target <version>", "Godot release the project moves to, 4.1 to 4.7 (default 4.7): only changes up to it count")
+    .option("--target <version>", "Godot release to check against, 4.0 to 4.8 (default: the one the project is on): what would break there")
     .option("--from <version>", "release the project comes from (default: the version saved in project.godot)")
     .option("--min-score <score>", "exit with code 1 when the overall score is lower", parseNumber)
     .option("--json", "print the report as JSON")

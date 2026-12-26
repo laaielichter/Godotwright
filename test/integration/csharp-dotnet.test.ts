@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -12,6 +13,8 @@ import { tempFolder } from "../helpers.js";
  * the SDK package holds Godot's C# API.
  */
 const DOTNET = findDotnet();
+/** True when an SDK of this major version is installed. */
+const sdk = (major: number): boolean => Boolean(DOTNET) && execFileSync(DOTNET!, ["--list-sdks"], { encoding: "utf8" }).split("\n").some((l) => l.startsWith(`${major}.`));
 
 describe.skipIf(!DOTNET)("dotnet build on a generated C# project", () => {
   it("builds every C# template without errors or warnings, and reports real compiler errors by file and line", async () => {
@@ -51,6 +54,15 @@ describe.skipIf(!DOTNET)("dotnet build on a generated C# project", () => {
     // The closing tag of the PropertyGroup, under Godot 4.7.2's Android TargetFramework line.
     expect(broken.diagnostics[0]).toMatchObject({ severity: "error", file: "res://CsGame.csproj", line: 6 });
     expect(broken.diagnostics[0]!.message).toMatch(/^MSB4025: The project file could not be loaded\./);
+  }, 300_000);
+
+  it.skipIf(!sdk(10))("builds a new project for Godot 4.8, which needs .NET 10", async () => {
+    const root = join(tempFolder("gw-dotnet-"), "net10");
+    newProject(root, { name: "NetTen", dotnet: true, godot: "4.8" });
+    newScript(root, "res://Player.cs", { template: "character_2d" });
+    const built = await buildCSharp(root);
+    expect(built.diagnostics).toEqual([]);
+    expect(built).toMatchObject({ status: "ok", errors: 0, warnings: 0 });
   }, 300_000);
 
   it("builds a project whose name is not a valid namespace", async () => {

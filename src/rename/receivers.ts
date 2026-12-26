@@ -163,7 +163,7 @@ export class Receivers {
     data: ProjectData,
     private readonly name: string,
   ) {
-    this.api = GodotApi.load();
+    this.api = GodotApi.forProject(data.map.project.godotVersion);
     this.pm = new ProjectModel(data, this.api);
     this.engineOwners = [...this.api.classes.values()]
       .filter((c) => !c.name.startsWith("@") && (this.api.ownMembers(c, name).some((e) => e.kind !== "theme_item" && e.kind !== "annotation") || (c.members ?? []).some((m) => m.setter === name || m.getter === name)))

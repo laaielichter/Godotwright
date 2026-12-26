@@ -21,7 +21,9 @@ Work on $ARGUMENTS (or what the user named).
    with margins; MultiMesh for many repeated objects.
 5. **Precision.** Past a few kilometres from the origin, float32 rounding shows in physics and in velocities computed
    from positions. Keep the active area near the origin or derive motion from physics.
-6. **Look at the placement the engine computed.** With a `godot_session` running, `godot_game` `layout` lists every
+6. **Look the whole world over.** `godot_world` runs the scene (give `frames` when code builds it) and reports what
+   hangs in the air, lies under the ground or inside something else, is placed twice, flickers, has a crack between two
+   tiles or no collision, each with its position. Run it after every generation step and fix the warnings. With a `godot_session` running, `godot_game` `layout` lists every
    3D object's position, size and lowest point and says what floats, what is buried and which scale looks like a unit
    mistake; `ray` shows what a ray hits.
 7. **Test with numbers.** A headless script that walks the network graph, measures terrain against roads every few

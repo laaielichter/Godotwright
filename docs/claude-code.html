@@ -11,7 +11,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Godotwright">
 <meta property="og:title" content="Godotwright for Claude Code: Godot 4 checks in Claude's loop">
-<meta property="og:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, eleven skills, eight subagents and 364 lessons from real projects. One command, MIT.">
+<meta property="og:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, eleven skills, eight subagents and 377 lessons from real projects. One command, MIT.">
 <meta property="og:url" content="https://laaielichter.github.io/Godotwright/claude-code.html">
 <meta property="og:image" content="https://laaielichter.github.io/Godotwright/assets/social.jpg">
 <meta property="og:image:width" content="1280">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Godotwright: make any coding agent better at Godot 4">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Godotwright for Claude Code: Godot 4 checks in Claude's loop">
-<meta name="twitter:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, skills, subagents and 364 lessons.">
+<meta name="twitter:description" content="Every Godot file Claude edits is reviewed right after the edit. Hooks, skills, subagents and 377 lessons.">
 <meta name="twitter:image" content="https://laaielichter.github.io/Godotwright/assets/social.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -280,7 +280,7 @@ footer a { color: var(--muted); }
   <section id="skills">
     <div class="wrap">
       <h2>Eleven skills</h2>
-      <p class="sub">Seven Claude uses on its own when the work calls for them, and four you start yourself. Each one leans on the MCP tools and on 364 lessons from real Godot 4 projects.</p>
+      <p class="sub">Seven Claude uses on its own when the work calls for them, and four you start yourself. Each one leans on the MCP tools and on 377 lessons from real Godot 4 projects.</p>
       <ul class="cards">
         <li><span class="when">Any Godot work</span><h3>godot</h3><p>The workflow: map the project, look up the exact Godot 4.7 API instead of guessing, review before and after each edit, check with Godot before finishing.</p></li>
         <li><span class="when">Errors and wrong behaviour</span><h3>debug</h3><p>From a Godot error, a crash or a body falling through a floor to the cause, the fix and the proof.</p></li>
@@ -295,7 +295,7 @@ footer a { color: var(--muted); }
         <li><span class="when">You start it</span><h3>/godotwright:dream</h3><p>Look back at past sessions: draft lessons for errors that keep coming back, hints for guessed API names, lessons to merge or retire, each with its evidence. Apply only what you approve; undo takes it back.</p></li>
       </ul>
       <h3 id="tools">The MCP tools behind them</h3>
-      <p class="sub">The plugin brings the full MCP server: 65 tools. The skills call them by name, for example <code>godot_api</code> before an engine call, <code>godot_review</code> after an edit, <code>godot_check</code> before Claude says it is done, and <code>godot_rename</code> for a rename that keeps scene connections and <code>.uid</code> files right. New in 0.12.0: <code>godot_explore</code>, a seeded monkey that plays the game headless and returns each error, crash, hang or broken claim with the smallest input that does it, kept as a repro that <code>godot_explore</code> op <code>replay</code> plays again; the <code>godot-test-engineer</code> subagent uses it. The server offers seven prompts next to the plugin's own commands: <code>fix-failing-check</code>, <code>review-and-fix</code>, <code>safe-rename</code>, <code>new-feature</code>, <code>port-godot3</code>, <code>performance-pass</code> and, new, <code>playtest</code> (plan, explore, fix the first finding, replay, keep the repro). Since 0.11.0 <code>godot_docs</code> writes the API docs of your own classes from their <code>##</code> doc comments, and <code>godot_review</code> also finds dead code and checks the Input Map, audio bus names, animation tracks, addons and export targets, so the hook after each edit catches more. <code>godot_logs</code> is what the <code>debug</code> skill reads first when you saw an error in a game you ran with F5 or F6, and <code>godot_uid</code> puts a <code>.uid</code> file back next to a script that moved outside the editor. Rendering cost (draw calls, shadows, video memory) goes to the separate <a href="https://laaielichter.github.io/godotwright-gameoptimizer/">Game Optimizer</a>; the <code>perf</code> skill gives its install line when it is not connected. <a href="./#tools">All tools</a></p>
+      <p class="sub">The plugin brings the full MCP server: 66 tools. The skills call them by name, for example <code>godot_api</code> before an engine call, <code>godot_review</code> after an edit, <code>godot_check</code> before Claude says it is done, and <code>godot_rename</code> for a rename that keeps scene connections and <code>.uid</code> files right. New in 0.12.0: <code>godot_explore</code>, a seeded monkey that plays the game headless and returns each error, crash, hang or broken claim with the smallest input that does it, kept as a repro that <code>godot_explore</code> op <code>replay</code> plays again; the <code>godot-test-engineer</code> subagent uses it. The server offers seven prompts next to the plugin's own commands: <code>fix-failing-check</code>, <code>review-and-fix</code>, <code>safe-rename</code>, <code>new-feature</code>, <code>port-godot3</code>, <code>performance-pass</code> and, new, <code>playtest</code> (plan, explore, fix the first finding, replay, keep the repro). Since 0.11.0 <code>godot_docs</code> writes the API docs of your own classes from their <code>##</code> doc comments, and <code>godot_review</code> also finds dead code and checks the Input Map, audio bus names, animation tracks, addons and export targets, so the hook after each edit catches more. <code>godot_logs</code> is what the <code>debug</code> skill reads first when you saw an error in a game you ran with F5 or F6, and <code>godot_uid</code> puts a <code>.uid</code> file back next to a script that moved outside the editor. Rendering cost (draw calls, shadows, video memory) goes to the separate <a href="https://laaielichter.github.io/godotwright-gameoptimizer/">Game Optimizer</a>; the <code>perf</code> skill gives its install line when it is not connected. <a href="./#tools">All tools</a></p>
     </div>
   </section>
 
@@ -319,7 +319,7 @@ footer a { color: var(--muted); }
     <div class="wrap">
       <h2>What it runs, writes and sends</h2>
       <ul class="facts">
-        <li><b>Runs:</b> <code>npx -y godotwright@0.16.0 mcp --tier premium</code>, an exact version of the <a href="https://www.npmjs.com/package/godotwright">npm package</a>, published from the repository by GitHub Actions with provenance. The tools that run Godot (<code>check</code>, <code>test</code>, <code>play</code>, <code>screenshot</code>) run your Godot 4.7 headless on your project.</li>
+        <li><b>Runs:</b> <code>npx -y godotwright@0.17.0 mcp --tier premium</code>, an exact version of the <a href="https://www.npmjs.com/package/godotwright">npm package</a>, published from the repository by GitHub Actions with provenance. The tools that run Godot (<code>check</code>, <code>test</code>, <code>play</code>, <code>screenshot</code>) run your Godot 4.7 headless on your project.</li>
         <li><b>Hooks:</b> run <code>node</code> with the plugin’s <code>hooks/run.mjs</code>, which starts the same pinned version. They read the file you edited and the output of commands, and keep a small state file per session.</li>
         <li><b>Writes:</b> only inside your project. Tools that change files show the change first and write only when asked.</li>
         <li><b>Sends:</b> nothing. There is no telemetry; opt-in sharing of anonymous counters is off by default (<a href="https://github.com/laaielichter/Godotwright/blob/main/PRIVACY.md">PRIVACY.md</a>).</li>

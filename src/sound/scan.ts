@@ -55,7 +55,7 @@ const PICKUP_HANDLER = /^_on_\w*(?:body|area)_entered$/;
 
 export function scanSound(path: string): SoundScan {
   const data = loadProject(path);
-  const pm = new ProjectModel(data, GodotApi.load());
+  const pm = new ProjectModel(data, GodotApi.forProject(data.map.project.godotVersion));
   const own = (file: string) => !data.external.has(file) && !file.startsWith("res://addons/");
   const issues: SoundIssue[] = [];
   const add = (f: Finding) => issues.push({ rule: f.rule, severity: f.severity, file: f.file, ...(f.line ? { line: f.line } : {}), message: f.message });

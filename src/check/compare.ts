@@ -4,6 +4,7 @@ import { basename, join, relative, sep } from "node:path";
 import { plural } from "../scan/format.js";
 import { projectRootOf } from "../scan/scan.js";
 import { checkProject, type CheckOptions, type CheckResult } from "./check.js";
+import { ENGINE_NOTE } from "./engine-note.js";
 import { formatDiagnostic, type Diagnostic } from "./log.js";
 
 /**
@@ -70,9 +71,6 @@ function safeRealpath(path: string): string {
   }
 }
 
-/** The note each check adds when the binary is not the release Godotwright targets: it differs by design. */
-const VERSION_NOTE = /^Godot \S+ found; Godotwright targets Godot /;
-
 /**
  * The key two runs share for the same problem: severity, file, line and the message with its numbers left out, so a
  * count, an address or an engine line number that differs between the releases does not make it look new.
@@ -83,7 +81,7 @@ export function diagnosticKey(d: Diagnostic): string {
 }
 
 export function diffDiagnostics(base: CheckResult, other: CheckResult): { onlyOther: Diagnostic[]; onlyBase: Diagnostic[]; same: number } {
-  const relevant = (list: Diagnostic[]) => list.filter((d) => !(d.source === "engine" && VERSION_NOTE.test(d.message)));
+  const relevant = (list: Diagnostic[]) => list.filter((d) => !(d.source === "engine" && ENGINE_NOTE.test(d.message)));
   const a = relevant(base.diagnostics);
   const b = relevant(other.diagnostics);
   const inA = new Set(a.map(diagnosticKey));

@@ -22,6 +22,7 @@ import { metricsCommand } from "./commands/metrics.js";
 import { newCommand, presetCommand, translationsCommand } from "./commands/scaffold.js";
 import { tilemapCommand } from "./commands/tilemap.js";
 import { collisionsCommand } from "./commands/collisions.js";
+import { worldCommand } from "./commands/world.js";
 import { leaksCommand } from "./commands/leaks.js";
 import { logsCommand } from "./commands/logs.js";
 import { perfCommand } from "./commands/perf.js";
@@ -50,13 +51,13 @@ import { scanCommand } from "./commands/scan.js";
 import { shaderCommand } from "./commands/shader.js";
 import { docsCommand } from "./commands/docs.js";
 import { maybeShare, takeShareNotice } from "./learn/share.js";
-import { GODOT_TARGET, VERSION } from "./version.js";
+import { NEWEST_GODOT, VERSION } from "./version.js";
 
 export function createProgram(): Command {
   return withPathOption(new Command()
     .name("godotwright")
     .description(
-      `AAA coding toolkit for Godot ${GODOT_TARGET}. Makes any coding agent better at Godot.`,
+      `AAA coding toolkit for Godot 4 (up to ${NEWEST_GODOT}). Makes any coding agent better at Godot.`,
     )
     .version(VERSION, "-v, --version", "print the version")
     .helpOption("-h, --help", "show help")
@@ -106,6 +107,7 @@ export function createProgram(): Command {
     .addCommand(presetCommand())
     .addCommand(translationsCommand())
     .addCommand(collisionsCommand())
+    .addCommand(worldCommand())
     .addCommand(usagesCommand())
     .addCommand(renameCommand())
     .addCommand(uidCommand())

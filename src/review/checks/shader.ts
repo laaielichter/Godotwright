@@ -1,3 +1,4 @@
+import { shaderModeComesIn, shaderNameComesIn, shaderTypeComesIn } from "../../api/history.js";
 import { closest, type GodotApi } from "../../api/api.js";
 import type { ApiShaderType } from "../../api/types.js";
 import { isWrite, knownRenderMode, parseShader, resolveInclude, type ParsedShader, type ShaderToken } from "../../godot/shader.js";
@@ -6,7 +7,7 @@ import { finding, type Finding } from "../rules.js";
 import type { ProjectModel } from "../model.js";
 
 /**
- * Review of shader code (.gdshader, .gdshaderinc and Shader resources stored in scenes) against Godot 4.7's own
+ * Review of shader code (.gdshader, .gdshaderinc and Shader resources stored in scenes) against the project's Godot version's own
  * tables: the built-ins of each shader type and processor function, its render modes, and the Godot 3 to 4 renames.
  */
 
@@ -146,9 +147,14 @@ function checkType(ctx: Context): void {
   if (!parsed.type) {
     ctx.out.push(finding("api/shader-type", ctx.path, ctx.at(1), `No shader_type: start the shader with shader_type ${types[0]}; (or ${types.slice(1).join(", ")}).`));
   } else if (!api.shaderType(parsed.type)) {
+    const since = shaderTypeComesIn(api, parsed.type);
+    if (since) {
+      ctx.out.push(finding("api/needs-newer-godot", ctx.path, ctx.at(parsed.typeLine ?? 1), `shader_type ${parsed.type} needs Godot ${since}; Godot ${api.minor} has ${types.join(", ")}.`));
+      return;
+    }
     const near = closest(parsed.type, types);
     ctx.out.push(
-      finding("api/shader-type", ctx.path, ctx.at(parsed.typeLine ?? 1), `Unknown shader_type ${parsed.type}${near.length ? `: did you mean ${near[0]}?` : ""} Godot 4.7 has ${types.join(", ")}.`),
+      finding("api/shader-type", ctx.path, ctx.at(parsed.typeLine ?? 1), `Unknown shader_type ${parsed.type}${near.length ? `: did you mean ${near[0]}?` : ""} Godot ${api.minor} has ${types.join(", ")}.`),
     );
   }
 }
@@ -223,6 +229,11 @@ function checkRenderModes(ctx: Context, type: ApiShaderType): void {
   ] as const) {
     for (const mode of list) {
       if (knownRenderMode(mode.name, modes) || shaderRename(api, mode.name) !== undefined) continue;
+      const since = shaderModeComesIn(api, parsed.type!, modes === type.renderModes ? "renderModes" : "stencilModes", mode.name);
+      if (since) {
+        ctx.out.push(finding("api/needs-newer-godot", ctx.path, ctx.at(mode.line), `The ${word} ${mode.name} needs Godot ${since}; the shader does not compile in Godot ${api.minor}.`));
+        continue;
+      }
       const near = closest(mode.name, all(modes));
       ctx.out.push(
         finding(
@@ -270,7 +281,6 @@ function checkBuiltins(ctx: Context, type: ApiShaderType, declared: Set<string>)
     }
     if (!/^[A-Z][A-Z0-9_]*$/.test(tok.t) || Object.hasOwn(REMOVED_TEXTURES, tok.t) || Object.hasOwn(GODOT3_GONE, tok.t) || shaderRename(api, tok.t) !== undefined) continue;
     const places = api.shaderBuiltin(tok.t);
-    if (places.length === 0) continue;
     const here = scopes.map((s) => type.functions[s]?.builtins[tok.t]).find((t) => t !== undefined);
     if (here !== undefined) {
       if (!here.startsWith("const ") || !isWrite(tokens, n)) continue;
@@ -288,6 +298,13 @@ function checkBuiltins(ctx: Context, type: ApiShaderType, declared: Set<string>)
       );
       continue;
     }
+    const since = shaderNameComesIn(api, shaderType, scopes, tok.t);
+    if (since) {
+      once(`${tok.t}:${fn.name}`, () => finding("api/needs-newer-godot", ctx.path, ctx.at(tok.line), `${tok.t} in ${shaderType} ${where} needs Godot ${since}; the shader does not compile in Godot ${api.minor}.`));
+      continue;
+    }
+    // No Godot has it: a constant or macro of an include, or a typo Godot itself names.
+    if (places.length === 0) continue;
     once(`${tok.t}:${fn.name}`, () => finding("api/shader-builtin-misplaced", ctx.path, ctx.at(tok.line), misplacedMessage(api, shaderType, type, fn.name, main, tok)));
   }
 }
@@ -369,7 +386,9 @@ function checkPerformance(ctx: Context): void {
     const usesAlpha = tokens.some((t) => t.t === "ALPHA" && t.fn >= 0);
     const fragment = parsed.functions.findIndex((f) => f.name === "fragment");
     const discard = tokens.find((t) => t.t === "discard" && t.fn === fragment);
-    if (discard && fragment >= 0 && !screenRead && !blended && !usesAlpha) {
+    // A shader that tests IN_SHADOW_PASS already keeps its colour work out of the shadow maps.
+    const splitsShadow = tokens.some((t) => t.t === "IN_SHADOW_PASS" && t.fn === fragment);
+    if (discard && fragment >= 0 && !splitsShadow && !screenRead && !blended && !usesAlpha) {
       ctx.out.push(
         finding(
           "performance/shader-discard",

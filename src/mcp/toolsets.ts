@@ -38,7 +38,7 @@ export const TOOLSETS = {
   ],
   // The whole change, read from the files: what changed by meaning, what it reaches, the physics layers, and the API docs.
   verify: ["godot_diff", "godot_impact", "godot_merge", "godot_bisect", "godot_collisions", "godot_metrics", "godot_docs"],
-  run: ["godot_test", "godot_play", "godot_scenario", "godot_explore", "godot_perf", "godot_leaks", "godot_screenshot"],
+  run: ["godot_test", "godot_play", "godot_scenario", "godot_explore", "godot_perf", "godot_leaks", "godot_world", "godot_screenshot"],
   game: ["godot_session", "godot_game", "godot_editor", "godot_logs"],
   // How the game looks, feels and sounds: judged frames, values tried live, recordings; and the game the user runs (F5).
   look: ["godot_look", "godot_tune", "godot_capture"],

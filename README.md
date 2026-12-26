@@ -3,12 +3,12 @@
 </p>
 <h1 align="center">Godotwright</h1>
 <p align="center"><b>Big worlds. Better code. Keep creating.</b><br>
-The Godot 4.7 toolkit for coding agents: an MCP server, a CLI and a Claude Code plugin. It checks what your agent writes against the real Godot 4.7 API, runs Godot headless, merges scenes by meaning and finds the commit that broke it.<br>
+The Godot 4 toolkit for coding agents: a CLI, MCP server and Claude Code plugin for offline API lookup, GDScript review, headless checks and tests, and scene-aware Git merges.<br>
 Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. No editor plugin needed; there is an optional one.</p>
 <p align="center">
   <a href="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/godotwright"><img src="https://img.shields.io/npm/v/godotwright" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/Godot-4.7-478cbf?logo=godotengine&logoColor=white" alt="Godot 4.7">
+  <img src="https://img.shields.io/badge/Godot-4-478cbf?logo=godotengine&logoColor=white" alt="Godot 4">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <a href="https://glama.ai/mcp/servers/laaielichter/Godotwright"><img src="https://glama.ai/mcp/servers/laaielichter/Godotwright/badges/score.svg" alt="Godotwright MCP server – quality and maintenance score on Glama"></a>
   <a href="https://mcpservers.org/servers/laaielichter/godotwright"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org" height="20"></a>
@@ -34,11 +34,15 @@ Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. N
 
 Coding agents learned Godot from years of Godot 3 tutorials. They write `yield`, `export var` and `KinematicBody2D`,
 invent methods, and wire signals to nodes that are not in the scene. Godotwright is the check between the agent and your
-project: the real Godot 4.7 API offline, a scored review of every script, headless Godot runs, and safe edits.
+project: the official Godot 4 API offline, a scored review of every script, headless Godot runs, and safe edits.
 
-## Godot 4.8 compatibility
+## Your Godot version, 4.0 to 4.8
 
-The development branch has passed the real-engine integration suite on Godot 4.8 stable and 4.7.2 on Linux. The bundled offline class and shader reference is still Godot 4.7 until the 4.8 database is regenerated and verified. Published packages may lag the development branch.
+Every project is checked against **its own** Godot version, from 4.0 to 4.8 (the one in `project.godot`): the class
+reference of all nine releases is bundled. `Trail3D` in a 4.7 project is an error that says
+"New in Godot 4.8", a typed `Dictionary[K, V]` in a 4.3 project too, and `godot_api` gives the signature your version has.
+`godotwright review --target 4.8` says what breaks when you move, and `godotwright api changes:4.7..4.8` what is new.
+The integration tests run in Godot 4.7.2 and 4.8 on Linux. [How it is checked](docs/reference.md#the-api-of-your-godot-version)
 
 ## Install in your agent
 
@@ -98,7 +102,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | Your agent... | On its own | With Godotwright |
 | --- | --- | --- |
 | writes GDScript | `yield`, `export var`, `KinematicBody2D`: Godot 3 habits | each line flagged with the Godot 4 fix; `migrate` rewrites the mechanical part |
-| calls an engine method | guesses a name from memory | looks it up in the bundled Godot 4.7 class reference |
+| calls an engine method | guesses a name from memory | looks it up in the bundled Godot class reference |
 | uses a node that may not be there | `get_node_or_null()`, then `.position`: a null crash at run time | the review follows the value to the use without a check, and names exports no scene sets |
 | leaves an old helper behind, or names an audio bus or input action from memory | a `_function` nothing calls; a sound that plays on Master because the bus name is wrong; one key on two actions | the review finds dead code, checks bus names against the bus layout and audits the Input Map, all from the files |
 | targets the web or a phone | `OS.execute`, threads and disk paths that work in the editor and fail in the build | checked against `export_presets.cfg`, with the files the export filters leave out |
@@ -107,7 +111,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | says "it works" | without running anything | `check`, `test` and `play` run it headless and report `file:line` |
 | tests the feature it just wrote | scripts the path it had in mind, so the test and the code agree and both are wrong | `explore` lets a seeded monkey press the inputs and click the buttons, and returns each error, crash, hang or broken claim with the smallest input that does it |
 | hears "it breaks when I press F5" | sees an empty log, says there are no errors and changes the wrong lines | `logs` reads the game's own log file: each error with `file:line`, its call chain and the lessons for it |
-| writes a shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` in a 2D shader | reviewed against Godot 4.7's shader tables and compiled headless; `fix` renames the Godot 3 names |
+| writes a shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` in a 2D shader | reviewed against Godot's shader tables and compiled headless; `fix` renames the Godot 3 names |
 | merges two branches that changed one scene | a conflict, or a clean merge of a file Godot cannot load | a git merge driver merges nodes by path and properties one by one, with resource ids renumbered |
 | hears "it worked yesterday" | reads forty diffs | `bisect` names the first commit with the problem |
 | restructures a scene | hand-edits the `.tscn` and misses a path | `scene` renames, moves and duplicates nodes; children, connections and NodePaths follow |
@@ -122,6 +126,16 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | is asked why the game runs slow | guesses at draw calls and shadows | the `perf` skill measures frame times, then hands rendering cost to the [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) |
 
 ## What is new
+
+### New in 0.17.0
+
+- **The API of your own Godot version**, 4.0 to 4.8, in the review, the lookups and the edits: what came later is an
+  error that names the release. `review --target 4.8` says what breaks when you move.
+- **`godot_world`**: a whole 3D world looked over for what floats, is buried, placed twice, flickers or has no collision,
+  also when code builds it.
+- **Godot 4.8 upgrade rules**, each measured in both engines, and new projects for the Godot you have.
+
+See [0.17.0 in the changelog](CHANGELOG.md#0170-your-godot-version-and-the-whole-world-66-tools) for the full list.
 
 ### New in 0.16.0
 
@@ -442,7 +456,7 @@ ran in an editor with a window (play, stop, screenshot). Not run yet: Windows an
 
 ### Earlier
 
-- **Shaders.** `godot_shader` reviews every shader against Godot 4.7's own shader tables (Godot 3 names, built-ins in
+- **Shaders.** `godot_shader` reviews every shader against Godot's own shader tables (Godot 3 names, built-ins in
   the wrong place, read-only built-ins written, colours without `source_color`) and compiles it with Godot headless,
   which finds every language error without a GPU; `gpu: true` also draws it, for what only the driver rejects.
 - **The real build.** `godot_export_run` exports headless, reads the `.pck` without Godot, checks it against what the
@@ -450,8 +464,9 @@ ran in an editor with a window (play, stop, screenshot). Not run yet: Windows an
 - **Scene integrity.** Duplicate, invalid and stale uids, broken resource ids and edits Godot drops on the next editor
   save, found from the files and repaired by `godot_fix` across files.
 - **Proof that stays.** `godot_scenario` keeps a passing play run as a regression test; screenshot steps in scenarios and named
-  baselines, compared with moved areas and blank pictures named; JUnit XML for your CI's test tab; `godot_leaks` names what grows per cycle and where it is made.
-- **Upgrades.** Godot 4.6 and 4.7 changes as review rules and fixes, `target` for a project on an older 4.x, and
+  baselines, compared with moved areas and blank pictures named; `godot_world` looks a whole 3D world over for what floats,
+  is buried, flickers or has no collision; JUnit XML for your CI's test tab; `godot_leaks` names what grows per cycle and where it is made.
+- **Upgrades.** Godot 4.6, 4.7 and 4.8 changes as review rules and fixes, `target` for a project on an older 4.x, and
   `compare_godot` to see what a 4.8 beta breaks.
 - **Resources and imports.** `godot_resource_edit` edits `.tres` files and import settings and verifies the reimport.
 - **For agents and teams.** Tool sets (`--tools core` is about a fifth of the tool list), `--lean`, `--read-only`,
@@ -470,13 +485,13 @@ It follows values that can be null (`get_node_or_null()`, `Dictionary.get()`, an
 and finds typed functions that do not return on every path, edits an inherited scene keeps for a node its base renamed,
 and exported nodes and resources no scene sets. Keep a finding on purpose with `# godotwright-ignore: rule-id` or in
 `godotwright.json`, where the whole team and CI see it; `--rule`, `--category` and `--severity` show only part.
-`api` answers from the official Godot 4.7 class reference (1078 classes), offline. `check` runs Godot headless and
+`api` answers from the bundled official Godot class reference offline (see [Godot compatibility](#godot-48-compatibility)). `check` runs Godot headless and
 reports each error once, as `file:line`.
 
 **Change.** `rename` a function, signal, node or file everywhere; `project` edits settings, input actions and
 autoloads; `scene` makes scenes, adds, renames, moves and duplicates nodes, sets properties and groups, connects
 signals and attaches scripts; `tilemap` and `animation` edit TileMapLayer cells and AnimationPlayer tracks in the scene
-file. Each one checks names and types against Godot 4.7, shows a dry run first and touches only its own lines.
+file. Each one checks names and types against the bundled class reference, shows a dry run first and touches only its own lines.
 `format` formats GDScript to the official style guide, whitespace only. `new` makes a project, a typed script from a
 template or a shader. `migrate` ports Godot 3 scripts to Godot 4 where that is mechanical
 ([more on porting](https://laaielichter.github.io/Godotwright/godot-3-to-4.html)). After a `git mv` or a move in an
@@ -526,7 +541,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.16.0
+      - uses: laaielichter/godotwright@v0.17.0
         with: { comment: "true" }
 ```
 
@@ -601,7 +616,7 @@ godotwright model library furniture/dining-chair-oak-ladder --spec > my-chair.js
 `godotwright model brief <thing>` names the library assets of that thing too. Browse all of them with their Godot
 renders on the [asset library page](https://laaielichter.github.io/Godotwright/library.html); the full list is also in [LIBRARY.md](LIBRARY.md).
 
-## The 65 tools
+## The 66 tools
 
 <details>
 <summary>All MCP tools (most are also CLI commands; <code>--tools core</code> loads 13)</summary>
@@ -610,8 +625,8 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | --- | --- |
 | `godot_doctor` | Start here when something is broken: the review and Godot grouped by cause, most urgent first, each with its lesson and fix, then numbered next steps |
 | `godot_scan` | Map the project: scenes and node trees, scripts, signals, autoloads, input map |
-| `godot_api` | Exact Godot 4.7 lookup: signatures, inheritance, Godot 3 names |
-| `godot_api_search` | Search the Godot 4.7 class reference |
+| `godot_api` | Exact lookup in the bundled Godot API: signatures, inheritance, Godot 3 names |
+| `godot_api_search` | Search the bundled Godot class reference |
 | `godot_review` | AAA review with scores; also reviews unsaved code (`code` + `file`), or only what changed (`only_new`); `rules`, `categories` and `severities` narrow the list, not the scores; findings kept on purpose (`# godotwright-ignore:`, `godotwright.json`) are counted apart; `from`/`target` for upgrades between 4.x releases; `include_addons` adds `res://addons/` (a file named there is always reviewed) |
 | `godot_checklist` | Every AAA rule with its fix |
 | `godot_feedback` | Mark a review finding as wrong or right, or say whether a lesson helped, so Godotwright learns from it |
@@ -638,7 +653,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_scene_edit` | Make a scene, add (one or many), remove, rename, move and duplicate nodes, set properties and groups, connect signals, attach scripts and make instances editable in a `.tscn`; paths follow a rename or move; refuses a change Godot would drop on the next editor save |
 | `godot_resource_edit` | Edit a `.tres` (properties, sub_resources, uids kept) and import settings (`.import` options, per-animation, mesh, material and node options, importer switch); a written `.import` is reimported headless and checked |
 | `godot_migrate` | Rewrite Godot 3 GDScript, C# and shaders to Godot 4 where that is mechanical, and list what is left |
-| `godot_shader` | Review every shader against Godot 4.7's shader tables and compile it with Godot headless; `gpu: true` also draws it for GPU driver errors; errors as `file:line` |
+| `godot_shader` | Review every shader against Godot's shader tables and compile it with Godot headless; `gpu: true` also draws it for GPU driver errors; errors as `file:line` |
 | `godot_code` | Godot's own GDScript language server, kept warm: diagnostics at the project's warning levels, hover (inferred types and signatures), definition, references, symbols and completion, also for unsaved code. A `.cs` file is answered by the C# language server `csharp-ls` (you install it) with the same ops |
 | `godot_deps` | The project as a graph of files from where the game starts: unused files with their size (paths the code builds count), why a file is used, what a scene loads with it, scene loops Godot cannot load, and `graph` for a Mermaid dependency diagram |
 | `godot_undo` | Undo the last Godotwright writes (edits, renames with their moves, migrations, fixes, model builds), newest first; a file changed by hand since is left alone |
@@ -661,6 +676,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_playtest` | Play a 2D level to its goals with the real controls: completable or not, frames to the goal, unreachable goals with a map, stuck spots and soft locks; replay and save the run |
 | `godot_live` | The game the user runs with F5, through an optional addon (localhost, token, never in a release export): status, tree, values, layout, monitors, frame and GPU times with spikes, the real frame from the real GPU, input timelines |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
+| `godot_world` | Look over a whole 3D world as it stands once the scene runs, also one that code builds: what hangs in the air, lies under the ground or inside something else, is placed twice, flickers, does not meet or has no collision, each with node and position |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
 | `godot_model_brief` | One page before you build, for small models: the kind to start from, parts, size, rules and the order of tools |
@@ -711,7 +727,9 @@ agent round has been recorded on it yet.
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
 | Visual regression | screenshot baselines in scenarios and CI | screenshot diffs in one fork (grinry) | no | no |
 | Random-input playtest that shrinks a failure | yes, headless (`godot_explore`): seeded input and button clicks, the smallest input that still fails, kept as a test | playtests you script or record, in some | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 65), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| API of the project's own Godot version | yes, 4.0 to 4.8, offline, with what differs between two releases | not in the ones we read about (December 2026) | no | no |
+| Audit of a whole 3D world | yes, headless, on the real triangles of the running scene, so also a world that code builds (`godot_world`) | [GodotIQ](https://pypi.org/project/godotiq/) audits a scene file (floating, z-fighting, overlap, scale) | no | no |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 66), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 
@@ -723,7 +741,7 @@ drive the editor, Godotwright to check the code.
 ## FAQ
 
 **Does it need Godot installed?** Not for `scan`, `api`, `review`, `migrate`, `format`, `merge`, `bisect`, `uid`,
-`logs` or the edits. `check`, `test`, `play` and `screenshot` run Godot 4.7 headless.
+`logs` or the edits. `check`, `test`, `play` and `screenshot` run your installed Godot 4 binary headless.
 
 **Does it need an editor plugin?** No. Everything works from the files. `godotwright editor install` adds an optional
 addon for the open editor: what is open and unsaved, save, reload, play, stop, screenshot, and undoable edits of the
@@ -741,7 +759,7 @@ default; see [PRIVACY.md](PRIVACY.md).
 **Is my game fast enough?** That is the job of the sister tool
 [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer): audit, fix, and prove each fix with a benchmark.
 
-**Older Godot 4 versions?** Most findings apply to every Godot 4 version; API lookups answer for 4.7.
+**Older Godot 4 versions?** The offline reference may include APIs unavailable in your version. Run headless checks with the same Godot version your project uses.
 
 **Small or local models?** Yes, any MCP client. The `cheap` profile walks small models through checked steps;
 see [what we measured](docs/cheap-models-code.md).

@@ -1,5 +1,8 @@
+import { NEWEST_GODOT } from "../version.js";
+import { comesIn, introducedIn } from "./history.js";
+import { MEMBER_LISTS, structure } from "./versions.js";
 import type { Detail } from "../scan/format.js";
-import { formatApiParams, formatMethodSignature, type GodotApi, type LookupResult, type SearchHit } from "./api.js";
+import { formatApiParams, formatMethodSignature, GLOBAL_SCOPES, GodotApi, type LookupResult, type SearchHit } from "./api.js";
 import type {
   ApiClass,
   ApiConstant,
@@ -10,10 +13,10 @@ import type {
   ApiThemeItem,
   EnumInfo,
 } from "./types.js";
-import { apiChanges, changesOf, formatChange, type ApiChange, removedClass, removedMember, renamedMember } from "./removed.js";
+import { apiChanges, changesOf, compareVersions, formatChange, type ApiChange, removedClass, removedMember, renamedMember } from "./removed.js";
 
-export function docsUrl(className: string): string {
-  return `https://docs.godotengine.org/en/4.7/classes/class_${className.toLowerCase()}.html`;
+export function docsUrl(className: string, minor: string = NEWEST_GODOT): string {
+  return `https://docs.godotengine.org/en/${minor}/classes/class_${className.toLowerCase()}.html`;
 }
 
 /** First paragraph, capped, for brief output. */
@@ -125,7 +128,7 @@ export function formatClass(api: GodotApi, cls: ApiClass, detail: Detail = "brie
     section("annotations", (cls.annotations ?? []).map((a) => a.name));
   }
   if (chain.length > 1) out.push(`inherited members: see ${chain.slice(1, 4).join(", ")}${chain.length > 4 ? ", ..." : ""}`);
-  out.push(`docs: ${docsUrl(cls.name)}`);
+  out.push(`docs: ${docsUrl(cls.name, api.minor)}`);
   return out;
 }
 
@@ -156,6 +159,12 @@ export function formatLookup(api: GodotApi, result: LookupResult, detail: Detail
   const out: string[] = [];
   if (result.entries.length === 0 && result.shader) return `${formatShader(result.shader, detail).join("\n")}\n`;
   if (result.entries.length === 0) {
+    const later = laterEntry(api, result.query);
+    if (later) {
+      out.push(`not in Godot ${api.minor}: ${result.query} is new in Godot ${later.release}. Code for ${api.minor} cannot use it. In ${later.release}:`);
+      for (const entry of later.entries) out.push(...formatEntry(GodotApi.load(later.release), entry, "brief").map((l) => `  ${l}`));
+      return `${out.join("\n")}\n`;
+    }
     out.push(`not found in Godot ${api.version}: ${result.query}`);
     if (hints.length) out.push(`learned from earlier lookups, this usually means: ${hints.join(", ")}`);
     if (result.renamed) {
@@ -170,6 +179,7 @@ export function formatLookup(api: GodotApi, result: LookupResult, detail: Detail
   for (const entry of shown) {
     out.push(...formatEntry(api, entry, many && detail === "brief" && entry.kind !== "class" ? "brief" : detail));
     if (entry.kind !== "class") out.push(...entryChanges(api, entry).map((c) => `  ${formatChange(c)}`));
+    if (!many) out.push(...versionLines(api, entry, result.query));
     if (many) out.push("");
   }
   if (shown.length < result.entries.length) {
@@ -178,6 +188,106 @@ export function formatLookup(api: GodotApi, result: LookupResult, detail: Detail
   return `${out.join("\n").trimEnd()}\n`;
 }
 
+/** What a name this release does not have is in the first later release that has it; a class cut to its own lines. */
+function laterEntry(api: GodotApi, query: string): { release: string; entries: ApiEntry[] } | undefined {
+  const dot = query.indexOf(".");
+  const release = dot > 0 ? comesIn(api, query.slice(0, dot), query.slice(dot + 1)) : (comesIn(api, query) ?? comesIn(api, "", query));
+  if (!release) return undefined;
+  return { release, entries: GodotApi.load(release).lookup(query).entries.slice(0, 3) };
+}
+
+/** Since which release a single answer holds, and how a later one changes it. */
+function versionLines(api: GodotApi, entry: ApiEntry, query: string): string[] {
+  const out: string[] = [];
+  const className = entry.kind === "class" ? entry.name : GLOBAL_SCOPES.includes(entry.owner) ? "" : query.includes(".") && entry.kind !== "constant" ? (api.getClass(query.slice(0, query.indexOf(".")))?.name ?? entry.owner) : entry.owner;
+  const since = entry.kind === "class" ? introducedIn(className) : introducedIn(className, entry.name);
+  if (since) out.push(`  since Godot ${since}`);
+  if (entry.kind === "class") return out;
+  const own = JSON.stringify(structure(entry.item));
+  for (const release of GodotApi.releases().filter((r) => compareVersions(r, api.minor) > 0).reverse()) {
+    const newer = GodotApi.load(release);
+    const now = (className === "" ? newer.lookup(entry.name).entries : newer.member(className, entry.name)).filter((e) => e.kind === entry.kind);
+    if (now.length === 0) return [...out, `  gone in Godot ${release}`];
+    if (now.some((e) => JSON.stringify(structure(e.item)) === own)) continue;
+    const line = formatEntry(newer, now[0]!, "brief")[0]!;
+    // Something the line does not show (an enum name, a qualifier) is no news to who writes the code.
+    if (line !== formatEntry(api, entry, "brief")[0]) return [...out, `  from Godot ${release}: ${line}`];
+  }
+  return out;
+}
+
+/** The difference between two releases of the class reference: `changes:4.7..4.8`, or of one class `changes:4.7..4.8:Image`. */
+export function formatVersionDiff(query: string, detail: Detail = "brief"): { text: string; ok: boolean } {
+  const m = /^changes:\s*(4\.\d+)\s*(?:\.\.|-)\s*(4\.\d+)(?:\s*:\s*(@?\w+))?$/i.exec(query.trim());
+  const releases = GodotApi.releases();
+  const usage = `write changes:<from>..<to>, or changes:<from>..<to>:<Class>, with releases from ${releases.at(-1)} to ${releases[0]}: changes:${releases[1]}..${releases[0]}`;
+  if (!m) return { text: `${usage}\n`, ok: false };
+  const [from, to, only] = [m[1]!, m[2]!, m[3]];
+  if (!releases.includes(from) || !releases.includes(to) || compareVersions(from, to) >= 0) return { text: `cannot compare Godot ${from} with ${to}: ${usage}\n`, ok: false };
+  const older = GodotApi.load(from);
+  const newer = GodotApi.load(to);
+  if (only && !older.getClass(only) && !newer.getClass(only)) return { text: `no class ${only} in Godot ${from} or ${to}\n`, ok: false };
+  const wanted = (name: string) => !only || name.toLowerCase() === only.toLowerCase();
+  const added = newer.data.classes.filter((c) => !older.classes.has(c.name) && wanted(c.name));
+  const gone = older.data.classes.filter((c) => !newer.classes.has(c.name) && wanted(c.name));
+  const members: string[] = [];
+  const count = { added: 0, gone: 0, changed: 0 };
+  const breaking: string[] = [];
+  for (const cls of newer.data.classes) {
+    const before = older.classes.get(cls.name);
+    if (!before || !wanted(cls.name)) continue;
+    const lines: string[] = [];
+    if (cls.inherits !== before.inherits) lines.push(`  extends ${before.inherits ?? "nothing"} -> ${cls.inherits ?? "nothing"}`);
+    for (const list of MEMBER_LISTS) {
+      // Overloads and theme items are left to the class pages.
+      if (list === "constructors" || list === "operators" || list === "themeItems") continue;
+      const kind = LIST_KIND[list];
+      const then = new Map((before[list] ?? []).map((i) => [i.name, i]));
+      const now = new Map((cls[list] ?? []).map((i) => [i.name, i]));
+      const show = (api: GodotApi, item: { name: string }) => formatEntry(api, { kind, owner: cls.name, name: item.name, item } as ApiEntry, "brief")[0]!;
+      for (const [name, item] of now) {
+        const old = then.get(name);
+        if (!old) {
+          // Not new when a parent class had it before (it moved down, or got its own default).
+          if (older.member(cls.name, name).length) continue;
+          count.added++;
+          lines.push(`  + ${show(newer, item)}`);
+        } else if (show(older, old) !== show(newer, item)) {
+          count.changed++;
+          lines.push(`  ~ ${show(older, old)} -> ${show(newer, item)}`);
+          breaking.push(`${cls.name}.${name}`);
+        }
+      }
+      for (const [name, item] of then) {
+        if (now.has(name) || newer.member(cls.name, name).length) continue;
+        count.gone++;
+        lines.push(`  - ${show(older, item)}`);
+        breaking.push(`${cls.name}.${name}`);
+      }
+    }
+    if (lines.length) members.push(`${cls.name}:`, ...lines);
+  }
+  const out = [
+    `Godot ${older.version} -> ${newer.version}${only ? `, ${only}` : ""}: ${added.length} classes added, ${gone.length} gone; members: ${count.added} added, ${count.gone} gone, ${count.changed} changed`,
+  ];
+  if (added.length) out.push(`new classes: ${added.map((c) => c.name).join(", ")}`);
+  if (gone.length) out.push(`gone classes: ${gone.map((c) => c.name).join(", ")}`);
+  if (only || detail === "full") out.push(...members);
+  else {
+    if (breaking.length) out.push(`gone or changed: ${breaking.join(", ")}`);
+    if (members.length) out.push(`detail full lists every member; changes:${from}..${to}:<Class> one class. To find what this breaks in a project: review with target ${to}.`);
+  }
+  return { text: `${out.join("\n")}\n`, ok: true };
+}
+
+const LIST_KIND: Record<"methods" | "annotations" | "members" | "signals" | "constants", ApiEntry["kind"]> = {
+  methods: "method",
+  annotations: "annotation",
+  members: "property",
+  signals: "signal",
+  constants: "constant",
+};
+
 /** Upgrade-guide changes that affect a member; an engine property that holds a packed array gets the 4.7 element-write change. */
 function entryChanges(api: GodotApi, entry: ApiEntry): ApiChange[] {
   const own = changesOf(api, entry.owner, entry.name).filter((c) => c.kind !== "renamed");
@@ -185,7 +295,7 @@ function entryChanges(api: GodotApi, entry: ApiEntry): ApiChange[] {
   return packed ? [...own, ...apiChanges().filter((c) => c.id === "packed-element-write")] : own;
 }
 
-/** What happened to a name Godot 4.7 does not have: removed after an older 4.x release, or renamed. */
+/** What happened to a name this release does not have: removed after an older 4.x release, or renamed. */
 function historyLines(api: GodotApi, query: string): string[] {
   const dot = query.indexOf(".");
   if (dot < 0) {
@@ -198,7 +308,7 @@ function historyLines(api: GodotApi, query: string): string[] {
   if (renamed) return [`renamed in Godot ${renamed.to}: use ${cls}.${renamed.replacement}.${/^Renamed\b/.test(renamed.message) ? "" : ` ${renamed.message}`}`];
   const old = api.getClass(cls) ? removedMember(api, cls, name) : undefined;
   if (!old) return [];
-  return [old.compat ? `an old name: Godot ${old.last} documented it; Godot 4.7 still accepts it for old projects.` : `removed after Godot ${old.last}.`];
+  return [old.compat ? `an old name: Godot ${old.last} documented it; Godot ${NEWEST_GODOT} still accepts it for old projects.` : `removed after Godot ${old.last}.`];
 }
 
 export function formatSearch(api: GodotApi, hits: SearchHit[]): string {

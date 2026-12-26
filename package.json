@@ -2,7 +2,7 @@
   "name": "godotwright",
   "version": "0.17.0",
   "mcpName": "io.github.laaielichter/godotwright",
-  "description": "MCP server and CLI that makes Claude Code, Codex and any coding agent better at Godot 4: offline Godot 4.8 API, project map, headless checks, an AAA GDScript review, safe edits and renames, a git merge driver for scenes, a GDScript formatter, C# checks, GUT/GdUnit4 tests, play-testing with input, screenshots, and 3D models built and checked from code.",
+  "description": "MCP server and CLI that makes Claude Code, Codex and any coding agent better at Godot 4: the API of your Godot version (4.0 to 4.8) offline, project map, headless checks, an AAA GDScript review, safe edits and renames, a git merge driver for scenes, a GDScript formatter, C# checks, GUT/GdUnit4 tests, play-testing with input, screenshots, and 3D models built and checked from code.",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -28,6 +28,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
     "build:api": "node --experimental-strip-types scripts/build-api.ts",
+    "build:api-versions": "npm run build && node --experimental-strip-types scripts/build-api-versions.mjs",
     "build:library": "npm run build && node scripts/build-library.mjs",
     "build:rules-doc": "npm run build && node scripts/build-rules-doc.mjs",
     "render:library": "npm run build && node scripts/render-library.mjs --gallery && node scripts/render-library.mjs --site && node scripts/build-library-site.mjs",
@@ -101,13 +102,13 @@
     "url": "https://github.com/laaielichter/Godotwright/issues"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "commander": "^15.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vitest": "^5.1.2"
   }
 }

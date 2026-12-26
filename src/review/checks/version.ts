@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ApiMethod } from "../../api/types.js";
+import { NEWEST_GODOT, TESTED_GODOTS } from "../../version.js";
 import { parseProjectSettings } from "../../godot/project-settings.js";
 import type { Variant, VariantCall } from "../../godot/variant.js";
 import { compareVersions } from "../../api/removed.js";
@@ -11,7 +12,8 @@ import { bodyOf } from "./performance.js";
 
 /**
  * What changed between Godot releases (data/api-changes.json, from the official upgrade guides). Every rule here was
- * checked by running the same project in Godot 4.6.2 and 4.7.2.
+ * checked by running the same project in the release before the change and the one after it. Names and signatures need no rule: the review checks
+ * them against the class reference of the release itself (GodotApi.forProject).
  *
  * Two kinds:
  * - checkScriptVersion: code that is wrong in Godot 4.7 whatever version the project came from (always on).
@@ -19,9 +21,9 @@ import { bodyOf } from "./performance.js";
  *   are reported only while it moves from `from` to `target` (see versionRange).
  */
 
-/** The release the bundled class reference describes; the newest target review knows rules for. */
-export const NEWEST_TARGET = "4.7";
-export const OLDEST_TARGET = "4.1";
+/** The newest release of the bundled class reference, and so the newest target. */
+export const NEWEST_TARGET = NEWEST_GODOT;
+export const OLDEST_TARGET = "4.0";
 
 /** When each version-bound rule started to apply. With a target older than this, review leaves the rule out. */
 export const RULE_SINCE: Record<string, string> = {
@@ -33,6 +35,11 @@ export const RULE_SINCE: Record<string, string> = {
   "api/upgrade-area-mask": "4.7",
   "api/upgrade-world-boundary-jolt": "4.7",
   "api/upgrade-mesh-skeleton": "4.6",
+  "api/extends-own-inner-class": "4.8",
+  "api/image-compress-profile": "4.8",
+  "api/removed-world-callback": "4.8",
+  "api/can-instantiate-script-class": "4.8",
+  "api/fullscreen-shortcut-twice": "4.8",
 };
 
 export interface VersionRange {
@@ -49,12 +56,15 @@ export function minorVersion(value: string | undefined): string | undefined {
 }
 
 /**
- * The upgrade review works on: `from` defaults to the version in application/config/features, `target` to 4.7.
+ * The upgrade review works on: `from` defaults to the version in application/config/features. `target` defaults to the
+ * project's own release when that is one Godotwright is tested with (nothing asks such a project to move), else to the
+ * newest one.
  * Throws for a target review has no rules for (newer than the bundled class reference, or not a 4.x version), and for
  * a `from` that is not a 4.x version.
  */
 export function versionRange(projectVersion: string | undefined, options: { from?: string; target?: string } = {}): VersionRange {
-  const target = options.target === undefined ? NEWEST_TARGET : minorVersion(options.target);
+  const own = minorVersion(projectVersion);
+  const target = options.target === undefined ? (own && TESTED_GODOTS.includes(own) ? own : NEWEST_TARGET) : minorVersion(options.target);
   if (!target || compareVersions(target, OLDEST_TARGET) < 0) throw new Error(`target must be a Godot 4 version from ${OLDEST_TARGET} to ${NEWEST_TARGET}, e.g. 4.6`);
   if (compareVersions(target, NEWEST_TARGET) > 0) {
     throw new Error(
@@ -71,9 +81,55 @@ export function crosses(range: VersionRange, release: string): boolean {
   return range.from !== undefined && compareVersions(range.from, release) < 0 && compareVersions(release, range.target) <= 0;
 }
 
-/** Rules for code that is wrong in Godot 4.7, whatever version the project came from. */
+/** Rules for code that a release stopped accepting, whatever version the project came from (see RULE_SINCE). */
 export function checkScriptVersion(pm: ProjectModel, path: string): Finding[] {
-  return overrideMissingReturn(pm, path);
+  return [...overrideMissingReturn(pm, path), ...changedIn48(pm, path)];
+}
+
+/** Code that works in Godot 4.7 and not in 4.8; each case ran in 4.7.2 and 4.8. */
+function changedIn48(pm: ProjectModel, path: string): Finding[] {
+  const out: Finding[] = [];
+  const top = pm.scripts.get(path);
+  const script = pm.data.scripts.get(path);
+  if (!top || !script) return out;
+  // `extends Base` with `class Base` in the same file. By path or through the class_name Godot 4.8 still takes it.
+  const base = top.extendsRaw?.trim();
+  if (base && script.innerClasses.some((c) => c.name === base) && !pm.api.classes.has(base) && !pm.classNames.has(base)) {
+    const line = script.logicalLines.find((l) => /(?:^|\s)extends\s/.test(l.code))?.line ?? 1;
+    out.push(finding("api/extends-own-inner-class", path, line, `The script extends its own inner class ${base}: Godot 4.8 stops with "Could not find base class "${base}"" (4.7 loads it).`));
+  }
+  if (pm.api.inheritsFrom(pm.nativeOf(top), "Node3D")) {
+    for (const fn of script.functions) {
+      if (fn.name !== "_enter_world" && fn.name !== "_exit_world") continue;
+      const what = fn.name === "_enter_world" ? "NOTIFICATION_ENTER_WORLD" : "NOTIFICATION_EXIT_WORLD";
+      // A call by the script itself keeps it alive.
+      if (script.logicalLines.some((l) => l.line !== fn.line && new RegExp(`\\b${fn.name}\\b`).test(l.code))) continue;
+      out.push(finding("api/removed-world-callback", path, fn.line, `Godot 4.8 no longer calls ${fn.name}() (4.7 does, undocumented), and says nothing: this code stops running. Use _notification(what) with ${what}.`));
+    }
+  }
+  for (const l of script.logicalLines) {
+    if (/\.compress(?:_from_channels)?\s*\(/.test(l.code) && /\bASTC_FORMAT_\w+/.test(l.code)) {
+      out.push(finding("api/image-compress-profile", path, l.line, 'The third argument of Image.compress() is an Image.CompressProfile in Godot 4.8 (it was the ASTC format): the script stops with "Cannot pass a value of type "Image.ASTCFormat"".'));
+    }
+    if (l.code.includes("ClassDB")) {
+      const name = /\bClassDB\s*\.\s*can_instantiate\s*\(\s*&?"(\w+)"\s*\)/.exec(l.text)?.[1];
+      if (name && pm.classNames.has(name)) out.push(finding("api/can-instantiate-script-class", path, l.line, `ClassDB.can_instantiate("${name}") is always false in Godot 4.8: ${name} is a script's class_name, which it no longer looks at (4.7 says true).`));
+    }
+  }
+  return out;
+}
+
+/** An Input Map action on Alt+Enter in a project that changes the window mode itself: Godot 4.8 toggles on that key too. */
+export function checkFullscreenShortcut(pm: ProjectModel): Finding[] {
+  const { map, sources } = pm.data;
+  if (projectSetting(pm, "display/window/size/enable_toggle_fullscreen_shortcut") === false) return [];
+  if (map.inputActions.some((a) => a.name === "ui_toggle_fullscreen")) return [];
+  if (![...sources.values()].some((s) => /\bWINDOW_MODE_(?:EXCLUSIVE_)?FULLSCREEN\b|\bMODE_(?:EXCLUSIVE_)?FULLSCREEN\b/.test(s))) return [];
+  return map.inputActions
+    .filter((a) => a.events.includes("Key:Alt+Enter"))
+    .map((a) =>
+      finding("api/fullscreen-shortcut-twice", "res://project.godot", undefined, `Action "${a.name}" is on Alt+Enter, and since Godot 4.8 the engine toggles fullscreen on that key itself (ui_toggle_fullscreen): with the project's own toggle one press switches twice, so the window stays as it was.`),
+    );
 }
 
 /**
@@ -137,6 +193,12 @@ export function checkVersionChanges(pm: ProjectModel, range: VersionRange): Find
       if (n.props["audio_bus_override"] !== true) continue;
       if (n.type === "Area2D") overrides["2D"] = true;
       if (n.type === "Area3D") overrides["3D"] = true;
+    }
+  }
+
+  if (step("4.8")) {
+    for (const file of pm.data.files.filter((f) => f.endsWith(".csproj") && !f.startsWith("res://addons/"))) {
+      out.push(finding("quality/upgrade-note", file, undefined, "Godot 4.8 needs the .NET 10 SDK for C# projects (GH-123738): install it before you open the project there."));
     }
   }
 

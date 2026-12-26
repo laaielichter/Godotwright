@@ -43,6 +43,7 @@ export function checkNullFlow(pm: ProjectModel, path: string): Finding[] {
         const source = sourceOf(ctx, rhsCode!, ll.text.slice(offset));
         if (!source || source.deref) continue;
         if (source.cast && castChecked(ctx, source.cast, fn.params, body.slice(0, i + 1))) continue;
+        if (idChecked(rhsCode!, body.slice(0, i))) continue;
         const use = firstUse(body, i, name!);
         if (!use) continue;
         out.push(
@@ -346,6 +347,21 @@ function holdsNull(pm: ProjectModel, model: ClassModel, type: string): boolean {
   if (VALUE_TYPES.has(t.replace(/\[.*$/, ""))) return false;
   const resolved = pm.resolveTypeName(t, model);
   return resolved?.kind !== "enum";
+}
+
+/** `instance_from_id(id)` after `is_instance_id_valid(id)` on the same id: the script has made sure the object exists. */
+function idChecked(rhs: string, before: LogicalLine[]): boolean {
+  const call = /\binstance_from_id\s*\(/.exec(rhs);
+  if (!call) return false;
+  const open = call.index + call[0].length - 1;
+  const id = rhs.slice(open + 1, matchingParen(rhs, open)).replace(/\s+/g, "");
+  return before.some((l) => {
+    for (const m of l.code.matchAll(/\bis_instance_id_valid\s*\(/g)) {
+      const at = m.index! + m[0].length - 1;
+      if (l.code.slice(at + 1, matchingParen(l.code, at)).replace(/\s+/g, "") === id) return true;
+    }
+    return false;
+  });
 }
 
 /**

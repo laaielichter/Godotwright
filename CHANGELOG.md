@@ -2,15 +2,36 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
-## 0.17.0 (Godot 4.8 API reference)
+## 0.17.0 (your Godot version, and the whole world: 66 tools)
+
+### New
+
+- **The API of your project's own Godot version, 4.0 to 4.8.** The class reference of every Godot 4 minor release is bundled, as differences from 4.8 (about 120 KB), and the review, `godot_api`, `godot_api_search` and the scene, resource, settings and animation edits use the one in `config/features`. A class, member, argument, annotation or node type that came later is an error that says which release brought it (`Trail3D` in a 4.7 project: "New in Godot 4.8"). What works in your release and breaks in a later one is a warning, until that release is the `target`. For each release the data is the same as its engine's own API dump: methods, argument counts, parent classes and signals. (#331)
+- **`api/needs-newer-godot` and `api/unknown-annotation`.** GDScript your version cannot read (static variables, typed loop variables, raw strings, `when`, `is not`, typed dictionaries, `@abstract`, rest parameters), with the older way to write it; nodes, resources and properties in scenes it does not have; and shader built-ins, render modes, stencil modes and shader types it does not have. The limits were measured by compiling in real engines. (#331, #334)
+- **`godot_world` and `godotwright world`: look over a whole 3D world.** Runs a scene, also one that code builds, reads the real triangles of every visible mesh (MultiMesh copies, GridMap and CSG included) and reports with node and position what hangs in the air, lies under the ground or inside something else, is placed twice, flickers, does not meet at a tile border, has no collision, or is too far from the origin. (#333)
+- **Godot 4.8 upgrade rules**, each run in 4.7.2 and 4.8: a script that extends its own inner class, an ASTC format passed to `Image.compress()`, `_enter_world()`/`_exit_world()` that are no longer called, `ClassDB.can_instantiate()` with a `class_name`, and a fullscreen toggle on Alt+Enter that now switches twice. The other changes of the upgrade guide are shown by `godot_api`. (#331)
+- **`godot_api` with `changes:4.7..4.8`** lists what differs between two releases, or in one class (`changes:4.7..4.8:Image`). `target` answers for another release, and an answer says since when a name exists and how a later release changes it. (#331)
+- New rules from a large open world: `quality/cell-count-overflow` (a cell limit that overflows and lets a loop run for ever) and `api/multimesh-unplaced-instances`. (#327)
+- Lessons from real projects: bakes, caches, game modes, moving decks, crossings, glass, displays far from the origin, map drawing and merged vehicle parts. (#329, #330)
+- `model identify` knows the common things in Spanish, German and French. Thanks to @Beehtrix (#313, #314, #315).
 
 ### Changed
 
-- Bundle the Godot 4.8 stable offline class reference. The development-branch integration suite includes Godot 4.7.2 and 4.8 on Linux. Offline lookup data and the installed engine used for headless operations are separate. Default project scaffolding, C# SDK selection and verified migration rules still target Godot 4.7; the 4.8 reference does not establish full migration or cross-platform compatibility.
+- The bundled class reference is Godot 4.8 (1,112 classes), and CI runs the integration tests in Godot 4.7.2 and 4.8.
+- `godot_check` warns when the Godot that ran is not the project's version, instead of warning about every Godot that is not 4.7.
+- A project on 4.7 or 4.8 is reviewed as it is; without `target`, an older one gets the notes up to 4.8.
+- `new project` and `godot_new` make a project for the installed Godot, 4.7 or 4.8 (`--for`), with what its project manager writes; the C# project for 4.8 is built with .NET 10 in CI. (#332)
+- `shader-discard` names the `IN_SHADOW_PASS` way out, and per-frame rules give fewer false alarms. (#326, #327)
 
 ### Fixed
 
+- `migrate` follows a local variable, parameter, loop variable or match binding named `mode` block by block, so the rest of a RigidBody script is still migrated and the parameter is left alone. Thanks to @Yuzu482 (#318, #195).
 - The GDScript review now flags postfix increment and decrement, `else if`, and C-style ternaries, with GDScript alternatives and physical-line diagnostics. Thanks to @FLYING-SNUFALUF (#308, #191).
+- Six model cards were missing from the gallery. Thanks to @FLYING-SNUFALUF (#311).
+
+### Not yet checked
+
+- `godot_world` on Windows and macOS (#336).
 
 ## 0.16.0 (assets and the auto-loop: 65 tools)
 

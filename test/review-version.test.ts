@@ -27,18 +27,20 @@ describe("version ranges", () => {
     expect(compareVersions("4.6", "4.6")).toBe(0);
   });
 
-  it("takes the project's version unless from is given, and defaults the target to 4.7", () => {
-    expect(versionRange("4.5")).toEqual({ from: "4.5", target: "4.7" });
+  it("takes the project's version unless from is given, and defaults the target to a tested release or the newest", () => {
+    expect(versionRange("4.5")).toEqual({ from: "4.5", target: "4.8" });
     expect(versionRange("4.7")).toEqual({ target: "4.7" });
-    expect(versionRange(undefined)).toEqual({ target: "4.7" });
+    expect(versionRange("4.8")).toEqual({ target: "4.8" });
+    expect(versionRange(undefined)).toEqual({ target: "4.8" });
+    expect(versionRange("4.7", { target: "4.8" })).toEqual({ from: "4.7", target: "4.8" });
     expect(versionRange("4.7", { from: "4.6" })).toEqual({ from: "4.6", target: "4.7" });
     expect(versionRange("4.5", { target: "4.6" })).toEqual({ from: "4.5", target: "4.6" });
     expect(versionRange("4.6", { target: "4.6" })).toEqual({ target: "4.6" });
   });
 
   it("refuses targets it has no verified rules for, and points to the two-binary check", () => {
-    expect(() => versionRange("4.7", { target: "4.8" })).toThrow(/compare_godot/);
-    expect(() => versionRange("4.7", { target: "3.5" })).toThrow(/4.1 to 4.7/);
+    expect(() => versionRange("4.7", { target: "4.9" })).toThrow(/compare_godot/);
+    expect(() => versionRange("4.7", { target: "3.5" })).toThrow(/4.0 to 4.8/);
     expect(() => versionRange("4.5", { from: "banana" })).toThrow(/from must be/);
   });
 
@@ -309,7 +311,51 @@ describe("upgrade notes (only while the project moves from an older release)", (
 
   it("puts the upgrade in the report", () => {
     const root = makeProject({ "project.godot": project("4.5"), "main.tscn": scene });
-    expect(reviewProject(root).upgrade).toEqual({ from: "4.5", target: "4.7" });
+    expect(reviewProject(root).upgrade).toEqual({ from: "4.5", target: "4.8" });
     expect(reviewProject(makeProject({ "project.godot": project("4.7") })).upgrade).toBeUndefined();
+  });
+});
+
+describe("Godot 4.8 rules (each case ran in Godot 4.7.2 and 4.8)", () => {
+  const rules = /extends-own-inner|compress-profile|world-callback|can-instantiate|fullscreen/;
+  const at = (files: Record<string, string>, version = "4.8", options: ReviewOptions = {}) => lines({ "project.godot": project(version), ...files }, rules, options).map(ruleOnly);
+  const inner = "class Base extends Node:\n\tvar a := 1\n";
+
+  it("api/extends-own-inner-class: only the bare name breaks", () => {
+    expect(at({ "a.gd": `extends Base\n${inner}` })).toEqual(["res://a.gd:1: error [api/extends-own-inner-class]"]);
+    expect(at({ "a.gd": `class_name Own\nextends Own.Base\n${inner}`, "b.gd": `extends "res://b.gd".Base\n${inner}`, "c.gd": `extends Node\n${inner}` })).toEqual([]);
+  });
+
+  it("api/image-compress-profile: an ASTC format as the third argument", () => {
+    const call = (rest: string) => `extends Node\n\n\nfunc f(i: Image) -> void:\n\ti.compress(Image.COMPRESS_ASTC, Image.COMPRESS_SOURCE_GENERIC${rest})\n`;
+    expect(at({ "a.gd": call(", Image.ASTC_FORMAT_8x8") })).toEqual(["res://a.gd:5: error [api/image-compress-profile]"]);
+    expect(at({ "a.gd": call("") })).toEqual([]);
+  });
+
+  it("api/removed-world-callback: on a Node3D that does not call it itself", () => {
+    const script = (base: string, more = "") => `extends ${base}\n\n\nfunc _enter_world() -> void:\n\tprint(1)\n${more}`;
+    expect(at({ "a.gd": script("Node3D") })).toEqual(["res://a.gd:4: warning [api/removed-world-callback]"]);
+    expect(at({ "a.gd": script("Node"), "b.gd": script("Node3D", "\n\nfunc _ready() -> void:\n\t_enter_world()\n") })).toEqual([]);
+  });
+
+  it("api/can-instantiate-script-class: a class_name of the project", () => {
+    const ask = (name: string) => `extends Node\n\n\nfunc f() -> bool:\n\treturn ClassDB.can_instantiate("${name}")\n`;
+    expect(at({ "thing.gd": "class_name MyThing\nextends Node\n", "a.gd": ask("MyThing"), "b.gd": ask("Sprite2D") })).toEqual(["res://a.gd:5: warning [api/can-instantiate-script-class]"]);
+  });
+
+  it("api/fullscreen-shortcut-twice: Alt+Enter in a project that sets the window mode", () => {
+    const key = '\n[input]\n\nfull={\n"deadzone": 0.5,\n"events": [Object(InputEventKey,"device":-1,"alt_pressed":true,"keycode":4194309)]\n}\n';
+    const toggle = "extends Node\n\n\nfunc _input(e: InputEvent) -> void:\n\tif e.is_action_pressed(\"full\"):\n\t\tDisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)\n";
+    expect(at({ "project.godot": project("4.8", key), "a.gd": toggle })).toEqual(["res://project.godot: warning [api/fullscreen-shortcut-twice]"]);
+    expect(at({ "project.godot": project("4.8", `\n[display]\n\nwindow/size/enable_toggle_fullscreen_shortcut=false\n${key}`), "a.gd": toggle })).toEqual([]);
+    expect(at({ "project.godot": project("4.8", key), "a.gd": "extends Node\n" })).toEqual([]);
+  });
+
+  it("applies from 4.8 on: not to a 4.7 project, unless 4.8 is the target", () => {
+    const files = { "a.gd": `extends Base\n${inner}` };
+    expect(at(files, "4.7")).toEqual([]);
+    expect(at(files, "4.7", { target: "4.8" })).toEqual(["res://a.gd:1: error [api/extends-own-inner-class]"]);
+    // An older project gets the notes up to the newest release: it works there today, so a warning.
+    expect(at(files, "4.6")).toEqual(["res://a.gd:1: warning [api/extends-own-inner-class]"]);
   });
 });

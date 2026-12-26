@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { parseResourceFile } from "../godot/resource-file.js";
 import { asString, type Variant } from "../godot/variant.js";
 import { loadProject, projectRootOf } from "../scan/scan.js";
-import { GODOT_TARGET } from "../version.js";
+import { projectVersionOf } from "../api/project-api.js";
+import { minorOf } from "../api/versions.js";
+import { NEWEST_GODOT } from "../version.js";
 
 /**
  * What the exported game will hold, checked against what the code and the scenes load: the files an export preset
@@ -116,12 +118,12 @@ export function templateBases(env: NodeJS.ProcessEnv = process.env): string[] {
   ].filter(Boolean);
 }
 
-/** The export templates folder for a Godot version ("4.7.2.stable"; by default any 4.7 one), when installed. */
-export function templatesDir(version = `${GODOT_TARGET}`): string | undefined {
+/** The export templates folder for a Godot version ("4.7.2.stable"; or any of a minor release, "4.8"), when installed. */
+export function templatesDir(version: string): string | undefined {
   for (const base of templateBases()) {
     if (!existsSync(base)) continue;
     try {
-      const found = readdirSync(base).find((d) => (version.includes(".stable") || /\.[a-z]/.test(version) ? d === version : d.startsWith(version)));
+      const found = readdirSync(base).find((d) => (version.includes(".stable") || /\.[a-z]/.test(version) ? d === version : d.startsWith(`${version}.`)));
       if (found) return join(base, found);
     } catch {
       // Unreadable: treat as missing.
@@ -234,8 +236,9 @@ export function checkExport(path: string, options: { preset?: string } = {}): Ex
       }
     }
   }
-  const templates = presets.length ? templatesDir() : undefined;
-  if (presets.length && !templates) notes.push(`no export templates for Godot ${GODOT_TARGET} found on this machine (Editor > Manage Export Templates); exporting needs them`);
+  const minor = minorOf(projectVersionOf(root)) ?? NEWEST_GODOT;
+  const templates = presets.length ? templatesDir(minor) : undefined;
+  if (presets.length && !templates) notes.push(`no export templates for Godot ${minor} found on this machine (Editor > Manage Export Templates); exporting needs them`);
   return { project: root, presets, problems, ...(templates ? { templates } : {}), notes };
 }
 

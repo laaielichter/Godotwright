@@ -321,8 +321,8 @@ export function editProjectSettings(path: string, edit: SettingsEdit, options: {
  */
 export function applySettingsEdit(root: string, original: string, edit: SettingsEdit): { text: string; plan: SettingsPlan } {
   const doc = new Document(original);
-  const api = GodotApi.load();
   const settings = parseProjectSettings(original);
+  const api = GodotApi.forProject(settings.godotVersion);
   const warnings: string[] = [];
 
   switch (edit.op) {

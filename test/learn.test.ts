@@ -121,7 +121,7 @@ describe("message templates", () => {
   it("drops paths, names and numbers", () => {
     expect(messageTemplate('Identifier "secret_inventory" not declared in the current scope.')).toBe('Identifier "<s>" not declared in the current scope.');
     expect(messageTemplate("Failed loading resource: res://levels/boss_7.tscn. Make sure resources have been imported")).toBe("Failed loading resource: <path>");
-    expect(messageTemplate("Cannot open file /home/roel/My Game/a.gd at line 12")).toBe("Cannot open file <path>");
+    expect(messageTemplate("Cannot open file /home/alex/My Game/a.gd at line 12")).toBe("Cannot open file <path>");
     // The last word of a path with a space must not survive as a plain word.
     expect(messageTemplate("Cannot open project at C:\\Users\\John Smith")).toBe("Cannot open project at <path>");
     expect(messageTemplate("too   many\nspaces 0xFF -3.5")).toBe("too many spaces <n> <n>");

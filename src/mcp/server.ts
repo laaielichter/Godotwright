@@ -21,7 +21,8 @@ import { formatChecked, formatIdentify } from "../archetype/format.js";
 import { identify } from "../archetype/identify.js";
 import { loadLibrary } from "../archetype/library.js";
 import { GodotApi } from "../api/api.js";
-import { formatLookup, formatSearch } from "../api/format.js";
+import { formatLookup, formatSearch, formatVersionDiff } from "../api/format.js";
+import { apiFor } from "../api/project-api.js";
 import {
   checkLearning,
   lookupLearning,
@@ -139,7 +140,7 @@ import { formatSignals, formatSignalsMermaid, signalFlow } from "../metrics/sign
 import { formatStats, projectStats } from "../metrics/stats.js";
 import { ScaffoldError } from "../scaffold/error.js";
 import { EXPORT_PLATFORMS, exportPreset, formatExportPreset } from "../scaffold/presets.js";
-import { formatNewProject, newProject } from "../scaffold/project.js";
+import { formatNewProject, installedRelease, newProject } from "../scaffold/project.js";
 import { formatNewScript, formatNewShader, newScript, newShader, SCRIPT_TEMPLATES, SHADER_KINDS } from "../scaffold/script.js";
 import { formatTranslations, translations } from "../scaffold/translations.js";
 import { editTilemap, formatTilemapPlan, formatTilemapReport, readTilemap, TilemapError, type TilemapEditArgs } from "../tilemap/tilemap.js";
@@ -186,7 +187,9 @@ import {
   formatSettingsPlan,
   type SettingsEdit,
 } from "../settings/edit.js";
-import { GODOT_TARGET, VERSION } from "../version.js";
+import { NEWEST_GODOT, VERSION } from "../version.js";
+import { WORLD_RULES, type WorldRule } from "../world/audit.js";
+import { formatWorld, WorldError, worldReport } from "../world/world.js";
 import { renderInstructions } from "./instructions.js";
 import { CheckOutput, DoctorOutput, ExploreOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, exploreData, exploreListData, explorePlanData, exploreReplayData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
@@ -319,7 +322,8 @@ export function createServer(options: ServerOptions = {}): McpServer {
     return registerTool(name, { ...(config as object), inputSchema: strictParams(name, shape) } as never, run as never);
   }) as typeof server.registerTool;
 
-  const detailParam = z
+  const apiTargetParam = z.string().optional().describe("Godot release, e.g. 4.5 (default: the project's)");
+const detailParam = z
     .enum(["brief", "full"])
     .optional()
     .describe(
@@ -372,22 +376,27 @@ export function createServer(options: ServerOptions = {}): McpServer {
   tool(
     "godot_api",
     {
-      title: "Look up the Godot 4.8 API",
+      title: "Look up the Godot API",
       description:
-        "Exact lookup in the official Godot 4.8 class reference, offline: `Class`, `Class.member`, `Class.Enum.VALUE`, `@annotation` or a global function. A class gives its parents, properties with defaults, methods, signals and enums; a member gives its exact signature and description, found through inheritance. Use it before calling any engine API you are not sure about; when you do not know the exact name, use godot_api_search first. `detail` brief gives the signature and the first paragraph; full gives the whole entry. An unknown name returns an error with close matches, and a Godot 3 name with its Godot 4 name. It changes no project files; when learning is on, it counts the lookup in Godotwright's local learning file so later misses get better hints (GODOTWRIGHT_LEARN=0 turns that off).",
+        "Exact lookup in the official Godot class reference, offline, as the project's Godot version (4.0 to 4.8) has it: `Class`, `Class.member`, `Class.Enum.VALUE`, `@annotation` or a global function. A class gives its parents, properties with defaults, methods, signals and enums; a member its exact signature and description, found through inheritance. Use it before calling any engine API you are not sure about; without the exact name, godot_api_search first. An unknown name is an error with close matches, the Godot 4 name of a Godot 3 one, or the later release that brought it. `changes:4.7..4.8` (or `changes:4.7..4.8:Image`) lists what differs between two releases. Changes no project files; lookups count in the local learning file (GODOTWRIGHT_LEARN=0: off).",
       inputSchema: {
         query: z
           .string()
           .describe(
             "e.g. CharacterBody2D.move_and_slide, Node.ready, @export_range, lerp, Tween",
           ),
+        target: apiTargetParam,
         detail: detailParam,
       },
       annotations: writesLearning,
     },
-    async ({ query, detail }) =>
+    async ({ query, target, detail }) =>
       guard(() => {
-        const api = GodotApi.load();
+        if (/^changes:/i.test(query.trim())) {
+          const diff = formatVersionDiff(query, detail ?? profile.detail);
+          return diff.ok ? text(diff.text) : failure(diff.text);
+        }
+        const api = apiFor(target, base);
         const { result, hints } = lookupLearning(api, query);
         const out = formatLookup(api, result, detail ?? profile.detail, hints);
         return result.entries.length ? text(out) : failure(out);
@@ -397,10 +406,11 @@ export function createServer(options: ServerOptions = {}): McpServer {
   tool(
     "godot_api_search",
     {
-      title: "Search the Godot 4.8 API",
+      title: "Search the Godot API",
       description:
-        "Search the Godot 4.8 class reference offline by words: class, method, property and signal names, keywords and descriptions, best matches first. Use it when you know what you need but not its name ('raycast 3d', 'change scene'), then call godot_api on the best match for its full entry. For where your own project uses a name, use godot_usages. Returns one line per match with its kind and signature, e.g. `method CharacterBody2D.is_on_floor() -> bool const`, or 'no matches'. `limit` caps the list (default 10, at most 50). Read-only.",
+        "Search the class reference of the project's Godot version offline by words: names, keywords and descriptions, best matches first. Use it when you know what you need but not its name ('raycast 3d', 'change scene'), then godot_api on the best match. For your own project's names: godot_usages. One line per match with its kind and signature, or 'no matches'. Read-only.",
       inputSchema: {
+        target: apiTargetParam,
         query: z
           .string()
           .describe("words, e.g. 'raycast 3d', 'change scene', 'is on floor'"),
@@ -414,9 +424,9 @@ export function createServer(options: ServerOptions = {}): McpServer {
       },
       annotations: readOnly,
     },
-    async ({ query, limit }) =>
+    async ({ query, target, limit }) =>
       guard(() => {
-        const api = GodotApi.load();
+        const api = apiFor(target, base);
         return text(formatSearch(api, api.search(query, limit ?? 10)));
       }),
   );
@@ -426,7 +436,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "AAA review",
       description:
-        "Static AAA review, no Godot needed: API correctness (Godot 3 code, unknown classes, members and signals, argument counts, input actions), performance, code quality, structure. A 0-100 score per category, then one line per finding (`res://file.gd:12: error [rule] message`); `detail` full adds fixes. `files`, `rules`, `categories`, `severities` narrow the list, not the scores. `code` + `file`: review unsaved GDScript. `only_new` in a fix loop: new findings in full, seen ones short, the number fixed. Older 4.x projects also get the changes up to 4.7 (`from`/`target`). Writes nothing in the project (the last review and rule counts go to Godotwright's state folder; a read-only server does not keep the review). Keep a finding on purpose: `# godotwright-ignore: rule-id` on its line or the one above, or godotwright.json review.rules {id: off|error|warning|info}; counted in `ignored`. Engine-only errors: godot_check; all rules: godot_checklist.",
+        "Static AAA review, no Godot needed: API correctness (Godot 3 code, unknown classes, members and signals, argument counts, input actions), performance, code quality, structure. A 0-100 score per category, then one line per finding (`res://file.gd:12: error [rule] message`); `detail` full adds fixes. `files`, `rules`, `categories`, `severities` narrow the list, not the scores. `code` + `file`: review unsaved GDScript. `only_new` in a fix loop: new findings in full, seen ones short, the number fixed. API names and signatures are those of the project's Godot version; `target` checks against another one (what breaks in 4.8?). Writes nothing in the project (the last review and rule counts go to Godotwright's state folder; a read-only server does not keep the review). Keep a finding on purpose: `# godotwright-ignore: rule-id` on its line or the one above, or godotwright.json review.rules {id: off|error|warning|info}; counted in `ignored`. Engine-only errors: godot_check; all rules: godot_checklist.",
       inputSchema: {
         path: pathParam,
         files: z
@@ -451,7 +461,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         target: z
           .string()
           .optional()
-          .describe("release it moves to, 4.1 to 4.7 (default 4.7)"),
+          .describe("release to check against, 4.0 to 4.8 (default: the project's)"),
         from: z
           .string()
           .optional()
@@ -1136,7 +1146,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
     {
       title: "New project, script or shader from a template",
       description:
-        "Starts things the way Godot 4.7 expects them. op project: a new project in an empty folder (project.godot, a main scene with a typed root and its script, an icon, .gitignore, .gitattributes; kind 2d, 3d or ui; renderer forward_plus, mobile or gl_compatibility; `dotnet: true` adds the .csproj and .sln for C#). op script: a typed GDScript from a template that passes the review: node, character_2d, character_3d, area_trigger, state_machine, autoload, resource, ui_control, test_gut, test_gdunit4; the input actions a template reads are added to project.godot with a default key when missing, in the same godot_undo entry (input_actions: false lists them instead). A file that ends in .cs gets the C# form (node, character_2d, character_3d, area_trigger, autoload, resource, ui_control). op shader: canvas_item, spatial, particles, sky or fog (default by the main scene). Nothing that exists is overwritten. Scripts and shaders are written unless write is false; godot_undo takes them back.",
+        "Starts things the way your Godot (4.7 or 4.8) expects them. op project: a new project in an empty folder (project.godot, a main scene with a typed root and its script, an icon, .gitignore, .gitattributes; kind 2d, 3d or ui; renderer forward_plus, mobile or gl_compatibility; `dotnet: true` adds the .csproj and .sln for C#). op script: a typed GDScript from a template that passes the review: node, character_2d, character_3d, area_trigger, state_machine, autoload, resource, ui_control, test_gut, test_gdunit4; the input actions a template reads are added to project.godot with a default key when missing, in the same godot_undo entry (input_actions: false lists them instead). A file that ends in .cs gets the C# form (node, character_2d, character_3d, area_trigger, autoload, resource, ui_control). op shader: canvas_item, spatial, particles, sky or fog (default by the main scene). Nothing that exists is overwritten. Scripts and shaders are written unless write is false; godot_undo takes them back.",
       inputSchema: {
         path: pathParam,
         op: z.enum(["project", "script", "shader"]).describe("what to make"),
@@ -1144,6 +1154,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
         name: z.string().optional().describe("project: the game's name (default: the folder's name)"),
         kind: z.enum(["2d", "3d", "ui"]).optional().describe("project: the root of the main scene (default 2d)"),
         renderer: z.enum(["forward_plus", "mobile", "gl_compatibility"]).optional().describe("project: the rendering method (default forward_plus)"),
+        godot: z.enum(["4.7", "4.8"]).optional().describe("project: the Godot release it is for (default: the installed one, else 4.7)"),
         merge_driver: z.boolean().optional().describe("project: also set up .gitattributes for godot_merge"),
         mcp: z.boolean().optional().describe("project: also write a .mcp.json that starts Godotwright"),
         dotnet: z.boolean().optional().describe("project: a C# (.NET) project, with <Name>.csproj and <Name>.sln"),
@@ -1161,7 +1172,7 @@ export function createServer(options: ServerOptions = {}): McpServer {
       try {
         if (args.op === "project") {
           if (!args.dir) return failure("op project needs dir (the folder for the new project)");
-          return text(formatNewProject(newProject(isAbsolute(args.dir) ? args.dir : resolve(base, args.dir), { ...(args.name ? { name: args.name } : {}), ...(args.kind ? { kind: args.kind } : {}), ...(args.renderer ? { renderer: args.renderer } : {}), ...(args.merge_driver ? { mergeDriver: true } : {}), ...(args.mcp ? { mcp: true } : {}), ...(args.dotnet ? { dotnet: true } : {}) })));
+          return text(formatNewProject(newProject(isAbsolute(args.dir) ? args.dir : resolve(base, args.dir), { godot: args.godot ?? (await installedRelease(options.godot)), ...(args.name ? { name: args.name } : {}), ...(args.kind ? { kind: args.kind } : {}), ...(args.renderer ? { renderer: args.renderer } : {}), ...(args.merge_driver ? { mergeDriver: true } : {}), ...(args.mcp ? { mcp: true } : {}), ...(args.dotnet ? { dotnet: true } : {}) })));
         }
         if (!args.file) return failure(`op ${args.op} needs file (the res:// path of the new file)`);
         const project = where(args.path);
@@ -2175,6 +2186,42 @@ export function createServer(options: ServerOptions = {}): McpServer {
       } catch (error) {
         if (error instanceof GodotNotFoundError) return failure(`${error.message}\nUse godot_review for the static checks without Godot.`);
         if (error instanceof PlayError || error instanceof ProjectNotFoundError) return failure(error.message);
+        throw error;
+      }
+    },
+  );
+
+  tool(
+    "godot_world",
+    {
+      title: "Audit a 3D world: floating, buried, flickering, open",
+      description:
+        "Look over a whole 3D world for what is placed wrong, before anyone walks through it. Runs the scene (also a world that code builds: give `frames`), reads every visible mesh where it really is, MultiMesh copies, GridMap and CSG included, and reports with node and position: world/floating (hangs in the air, by how much), world/buried, world/hidden-inside, world/duplicate (the same mesh twice in one place), world/z-fighting (faces in one plane), world/seam (ground tiles that do not meet), world/no-collision (nothing to stop a body) and world/far-from-origin (32-bit positions get coarse). What repeats is one line with a count. `ignore` leaves out what is meant that way (\"*cloud*\"). An error result when there are warnings. It judges the shape of the world; for how it looks use godot_look, for whether the level can be finished godot_playtest. Changes nothing in the project.",
+      inputSchema: {
+        path: pathParam,
+        scene: z.string().optional().describe("the res:// scene (default: the main scene)"),
+        frames: z.number().int().min(0).max(100_000).optional().describe("frames to run first (default 10)"),
+        ignore: z.array(z.string()).optional().describe('node names or paths as globs: ["*cloud*"]'),
+        rules: z.array(z.enum(Object.keys(WORLD_RULES) as [WorldRule, ...WorldRule[]])).optional().describe("only these rules"),
+        limit: z.number().int().min(1).max(500).optional().describe("findings to list (default 20)"),
+        timeout_seconds: z.number().int().min(10).max(3600).optional().describe("timeout of the run (default 300)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ path, scene, frames, ignore, rules, limit, timeout_seconds }) => {
+      try {
+        const report = await worldReport(where(path), {
+          godot: options.godot,
+          ...(scene ? { scene } : {}),
+          ...(frames !== undefined ? { frames } : {}),
+          ...(ignore ? { ignore } : {}),
+          ...(rules ? { rules } : {}),
+          timeoutMs: (timeout_seconds ?? 300) * 1000,
+        });
+        const body = formatWorld(report, limit ?? 20);
+        return report.ok ? text(body) : failure(body);
+      } catch (error) {
+        if (error instanceof WorldError || error instanceof GodotNotFoundError || error instanceof ProjectNotFoundError) return failure(error.message);
         throw error;
       }
     },
@@ -3584,7 +3631,7 @@ function formatReviewFor(
 }
 
 function checklist(tier: Tier): string {
-  const out: string[] = [`AAA checklist (Godot ${GODOT_TARGET})`];
+  const out: string[] = [`AAA checklist (Godot 4, up to ${NEWEST_GODOT})`];
   for (const category of CATEGORIES) {
     out.push("", `${category}:`);
     for (const rule of Object.values(RULES).filter(

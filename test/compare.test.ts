@@ -58,9 +58,9 @@ describe("compareGodot", () => {
     ]);
     expect(result.onlyBase.map((d) => `${d.severity} ${d.file}:${d.line}`)).toEqual(["warning res://a.gd:7"]);
     expect(result.same).toBe(1);
-    // The version note ("Godot 4.8 found; Godotwright targets 4.7") is not a difference.
-    expect(result.other.diagnostics.some((d) => /Godotwright targets/.test(d.message))).toBe(true);
-    expect(result.onlyOther.some((d) => /Godotwright targets/.test(d.message))).toBe(false);
+    // The version note ("Godot 4.8 found; the project is on Godot 4.7") is not a difference.
+    expect(result.other.diagnostics.some((d) => /the project is on Godot 4\.7/.test(d.message))).toBe(true);
+    expect(result.onlyOther.some((d) => /the project is on Godot 4\.7/.test(d.message))).toBe(false);
 
     // The second binary ran on a copy without .godot/ and .git/; the project's import cache is untouched.
     const runs = readFileSync(next.calls, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { root: string; git: boolean });

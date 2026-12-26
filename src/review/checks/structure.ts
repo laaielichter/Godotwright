@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { finding, type Finding } from "../rules.js";
+import { minorOf } from "../../api/versions.js";
+import { TESTED_GODOTS } from "../../version.js";
 import type { GType, ProjectModel } from "../model.js";
 import { checkIntegrity } from "./integrity.js";
 
@@ -143,8 +145,9 @@ export function checkStructure(pm: ProjectModel, options: StructureOptions = {})
   if (!ignoresGodotDir(root)) out.push(finding("structure/no-gitignore", "res://.gitignore", undefined, "No .gitignore here or above ignores .godot/."));
 
   // Engine version.
-  if (map.project.godotVersion && !map.project.godotVersion.startsWith("4.7")) {
-    out.push(finding("structure/engine-version", "res://project.godot", undefined, `The project was last saved with Godot ${map.project.godotVersion}; Godotwright targets 4.7.${options.upgrade?.from ? ` Upgrade findings cover ${options.upgrade.from} to ${options.upgrade.target}; once the project is saved in ${options.upgrade.target}, review with from ${options.upgrade.from} to keep them.` : ""}`));
+  const minor = minorOf(map.project.godotVersion);
+  if (map.project.godotVersion && !(minor && TESTED_GODOTS.includes(minor))) {
+    out.push(finding("structure/engine-version", "res://project.godot", undefined, `The project was last saved with Godot ${map.project.godotVersion}; Godotwright is tested with Godot ${TESTED_GODOTS.join(" and ")}. Names and signatures are checked against Godot ${pm.api.minor}.${options.upgrade?.from ? ` Upgrade findings cover ${options.upgrade.from} to ${options.upgrade.target}; once the project is saved in ${options.upgrade.target}, review with from ${options.upgrade.from} to keep them.` : ""}`));
   }
 
   // Scripts nothing refers to.

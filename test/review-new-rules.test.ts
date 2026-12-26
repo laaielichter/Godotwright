@@ -138,6 +138,12 @@ describe("null/* (null flow in a function)", () => {
     ]);
   });
 
+  it("accepts is_instance_id_valid() on the same id as the check for instance_from_id()", () => {
+    const code = (id: string) => `func f(ids: Array[int]) -> void:\n\tfor id in ids:\n\t\tif not is_instance_id_valid(${id}):\n\t\t\tcontinue\n\t\tvar o := instance_from_id(id) as Node3D\n\t\to.show()\n`;
+    expect(script(code("id"), "null/freed-object")).toEqual([]);
+    expect(script(code("ids[0]"), "null/freed-object")).toHaveLength(1);
+  });
+
   it("reports the other sources: find_child, groups, instance_from_id, get_ref, Dictionary.get, a cast of a parameter, load()", () => {
     expect(script('func f() -> void:\n\tvar c := find_child("Camera2D")\n\tc.make_current()\n', "null/node-lookup")).toHaveLength(1);
     expect(script('func f() -> void:\n\tvar p := get_tree().get_first_node_in_group("player")\n\tp.queue_free()\n', "null/node-lookup")).toHaveLength(1);
@@ -334,5 +340,27 @@ describe("structure/orphan-override", () => {
     // A parent_id_path that still finds the parent: Godot puts the node in its place.
     const withIds = base.replace('[node name="RightHand" type="Node2D" parent="."]', '[node name="RightHand" type="Node2D" parent="." unique_id=77]');
     expect(lines(files({ "base.tscn": withIds, "inherited.tscn": inherited('\n[node name="Gun" type="Node2D" parent="Hand" parent_id_path=PackedInt32Array(77)]\n') }), rule)).toEqual([]);
+  });
+});
+
+describe("performance/load-per-frame and node-lookup-per-frame behind a gate", () => {
+  const hits = (body: string) => script(`var done := false\nvar wait := 0.0\nvar node: Node\n\n\nfunc _process(delta: float) -> void:\n${body}`, "performance/").filter((f) => /load-per-frame|node-lookup/.test(f)).length;
+
+  it("stays quiet when the statement runs once, now and then, or on a key press", () => {
+    expect(hits('\tif not done:\n\t\tdone = true\n\t\tif ResourceLoader.exists("res://main.gd"): load("res://main.gd").call("attach", self)\n')).toBe(0);
+    expect(hits('\tif done: return\n\tif delta < 0.0:\n\t\treturn\n\tdone = true\n\tvar s: Script = load("res://main.gd")\n\tprint(s)\n')).toBe(0);
+    expect(hits('\twait -= delta\n\tif wait > 0.0:\n\t\treturn\n\twait = 0.5\n\tvar n := get_node_or_null("A")\n\tprint(n)\n')).toBe(0);
+    expect(hits('\twait -= delta\n\tif wait <= 0.0:\n\t\twait = 2.0\n\t\tvar n := get_node_or_null("A")\n\t\tprint(n)\n')).toBe(0);
+    expect(hits('\tif Input.is_action_just_pressed("ui_accept"):\n\t\tvar s: Script = load("res://main.gd")\n\t\tprint(s)\n')).toBe(0);
+  });
+
+  it("still reports what runs every frame", () => {
+    // The gate is never closed, only when something was found, or by another statement than one that always runs.
+    expect(hits('\tif not done:\n\t\tvar n := get_node_or_null("A")\n\t\tprint(n)\n')).toBe(1);
+    expect(hits('\tif not done:\n\t\tvar n := get_node_or_null("A")\n\t\tif n:\n\t\t\tdone = true\n')).toBe(1);
+    expect(hits('\tif done: return\n\tvar n := get_node_or_null("A")\n\tif n == null: return\n\tdone = true\n')).toBe(1);
+    expect(hits('\twait -= delta\n\tif wait > 0.0:\n\t\tvar n := get_node_or_null("A")\n\t\tprint(n)\n')).toBe(1);
+    expect(hits('\tif wait > 5.0 and done: return\n\tvar n := get_node_or_null("A")\n\twait = 0.0\n\tprint(n)\n')).toBe(1);
+    expect(hits('\tvar s: Script = load("res://main.gd")\n\tprint(s)\n')).toBe(1);
   });
 });
