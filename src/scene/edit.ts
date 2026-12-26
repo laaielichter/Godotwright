@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { JournalWriter } from "../journal/journal.js";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { GodotApi, closest } from "../api/api.js";
+import { apiOfProject } from "../api/project-api.js";
 import { blocksOf, contentEnd, propSpan, type Block, type Splice } from "../godot/blocks.js";
 import { outlineCSharp, sameGodotName, scriptClass } from "../godot/csharp.js";
 import { csharpClassIndex, godotTypeOf, resolveCSharpClass } from "../scan/csharp.js";
@@ -343,7 +344,7 @@ function createScene(scenePath: string, edit: Extract<SceneEdit, { op: "create_s
   const resPath = toResPath(root, full);
   if (existsSync(full)) throw new SceneError(`${resPath} already exists and create_scene never overwrites a file; change it with the other ops (add_node, set, ...), or give another path`);
   if (!edit.type === !edit.instance) throw new SceneError(`create_scene needs the root's type (Node2D), or an instance (res://base.tscn) for a scene that inherits from another, not both`);
-  const api = GodotApi.load();
+  const api = apiOfProject(root);
   const lines: string[] = [];
   let cls: string | undefined;
   const ext: string[] = [];
@@ -429,7 +430,7 @@ function planEdit(ctx: { root: string; resPath: string }, original: string, edit
   const lines = original.split(eol);
   const blocks = blocksOf(lines);
   const scene = withLoadPaths(parseResourceText(original), resPath);
-  const api = GodotApi.load();
+  const api = apiOfProject(root);
   const splices: Splice[] = [];
   const warnings: string[] = [];
   const extAdded: { id: string; type: string; path: string }[] = [];

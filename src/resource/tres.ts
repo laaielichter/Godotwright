@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { GodotApi, closest } from "../api/api.js";
+import { apiOfProject } from "../api/project-api.js";
 import { applySplices, blocksOf, contentEnd, propSpan, type Block, type Splice } from "../godot/blocks.js";
 import { parseResourceText } from "../godot/scene.js";
 import { typedValue } from "../godot/typed-value.js";
@@ -36,11 +37,11 @@ const short = (text: string) => (text.length > 120 ? `${text.slice(0, 117)}...` 
 
 /**
  * Applies `ops` to a .tres (or to the sub_resources of a .tscn) as text, one after the other, touching only the
- * lines of each change. Property names and types come from the Godot 4.7 reference (and the script's exports);
+ * lines of each change. Property names and types come from the class reference of the project's Godot version (and the script's exports);
  * sub_resources stay ordered before their first use, and the uid lines are never rewritten.
  */
 export function planTres(root: string, resPath: string, original: string, ops: ResourceOp[]): TextPlan {
-  const api = GodotApi.load();
+  const api = apiOfProject(root);
   const eol = original.includes("\r\n") ? "\r\n" : "\n";
   const isScene = resPath.endsWith(".tscn");
   let text = original;

@@ -110,7 +110,7 @@ function resolved(data: ProjectData, res: ResourceFile, node: SceneNode, depth =
 
 export function collisionMap(path: string, options: LoadOptions = {}): CollisionReport {
   const data = loadProject(path, options);
-  const api = GodotApi.load();
+  const api = GodotApi.forProject(data.map.project.godotVersion);
   const names: CollisionReport["names"] = { "2D": {}, "3D": {} };
   for (const [key, value] of Object.entries(data.map.settings)) {
     const m = /^layer_names\/(2d|3d)_physics\/layer_(\d+)$/.exec(key);

@@ -279,7 +279,7 @@ describe("checkProject", () => {
     expect(result.steps.map((s) => s.name)).toEqual(["check"]);
     expect(godotCalls(godot).some((args) => args.includes("--import"))).toBe(false);
     expect(result.diagnostics.map((d) => `${d.severity}: ${d.message}`)).toEqual([
-      "warning: Godot 4.6.1.stable.official.fake found; Godotwright targets Godot 4.7.x",
+      "warning: Godot 4.6.1.stable.official.fake found; Godotwright is tested with Godot 4.7 and 4.8",
       "error: checker did not finish (exit code 0); last output: boom",
     ]);
   });

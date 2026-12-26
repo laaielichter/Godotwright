@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { GodotApi, closest, nearest } from "../api/api.js";
+import { closest, nearest } from "../api/api.js";
+import { apiOfProject } from "../api/project-api.js";
 import { contentEnd, propSpan, type Block } from "../godot/blocks.js";
 import { parseResourceText, type SceneNode } from "../godot/scene.js";
 import { typedValue } from "../godot/typed-value.js";
@@ -459,7 +460,7 @@ function checkPath(at: Located, type: "value" | "method", path: string, warnings
     warnings.push(`the class of ${node.path} is unknown, so the property ${first} is not checked`);
     return out;
   }
-  const api = GodotApi.load();
+  const api = apiOfProject(doc.root);
   const member = api.member(cls, first).find((e) => e.kind === "property");
   if (member) {
     if (first !== property) return out;
@@ -489,7 +490,7 @@ function checkPath(at: Located, type: "value" | "method", path: string, warnings
 
 /** One key value as Godot text, typed by the property where its type is known. */
 function valueText(doc: Doc, label: string, value: unknown, check: PathCheck): string {
-  const api = GodotApi.load();
+  const api = apiOfProject(doc.root);
   const isResource = check.type !== undefined && api.getClass(check.type) !== undefined && api.inheritsFrom(check.type, "Resource");
   const type = isResource || check.type === "Variant" ? undefined : check.type;
   const typed = (text: string): string => typedValue(label, text, type, fail, check.enumValues);
@@ -518,7 +519,7 @@ function methodKey(doc: Doc, label: string, key: KeyInput, check: PathCheck, mul
   if (typeof method !== "string" || !METHOD_NAME.test(method)) throw fail(`${label}: a method key needs method (a method name) and may have args`);
   if (!Array.isArray(args)) throw fail(`${label}: args must be a list`);
   if (check.cls) {
-    const api = GodotApi.load();
+    const api = apiOfProject(doc.root);
     if (!api.hasMethod(check.cls, method) && !check.script?.funcs.has(method)) {
       const names = [...api.ancestors(check.cls).flatMap((c) => (c.methods ?? []).map((m) => m.name)), ...(check.script?.funcs.keys() ?? [])];
       const near = closest(method, names, 3);

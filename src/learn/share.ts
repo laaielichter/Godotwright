@@ -3,7 +3,7 @@ import { distance, GodotApi } from "../api/api.js";
 import { bundledLessons } from "../lessons/library.js";
 import type { LessonStats } from "../lessons/types.js";
 import { RULES } from "../review/rules.js";
-import { GODOT_TARGET, VERSION } from "../version.js";
+import { NEWEST_GODOT, VERSION } from "../version.js";
 import { learningFile, readLearning, saveLearning, updateLearning, type ApiMiss, type LearningData, type RuleStats, type Snapshot } from "./store.js";
 import { shareableTemplate } from "./template.js";
 
@@ -181,7 +181,7 @@ export function buildReport(data: LearningData, api: GodotApi, install = data.sh
   const delta = snapshotDelta(snapshot, data.sharing.sent);
   if (Object.values(delta).every((part) => Object.keys(part).length === 0)) return undefined;
   const platform = process.platform === "linux" ? "linux" : process.platform === "darwin" ? "macos" : process.platform === "win32" ? "windows" : "other";
-  return { report: { schema: 1, godotwright: VERSION, godot: GODOT_TARGET, platform, install, ...delta }, snapshot };
+  return { report: { schema: 1, godotwright: VERSION, godot: NEWEST_GODOT, platform, install, ...delta }, snapshot };
 }
 
 export interface ShareOptions {

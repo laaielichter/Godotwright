@@ -9,7 +9,8 @@ import { asString } from "../godot/variant.js";
 import { JournalWriter } from "../journal/journal.js";
 import { findProjectRoot, isInside } from "../project/files.js";
 import { projectRootOf } from "../scan/scan.js";
-import { GODOT_TARGET } from "../version.js";
+import { projectVersionOf } from "../api/project-api.js";
+import { engineNote } from "../check/engine-note.js";
 import { checkContents, kb, type ContentsReport } from "./contents.js";
 import { BOM_MESSAGE, hasBom, parsePresets, templateBases, type ExportPreset } from "./export.js";
 import { assertWritable } from "../project/protect.js";
@@ -250,7 +251,8 @@ export async function prepare(path: string, presetName: string, mode: ExportRun[
   const line = await deps.version(bin);
   result.godot = bin;
   result.godotVersion = line;
-  if (!line.startsWith(`${GODOT_TARGET}.`)) result.diagnostics.push({ severity: "warning", message: `Godot ${line} found; Godotwright targets Godot ${GODOT_TARGET}.x`, source: "engine" });
+  const engine = engineNote(line, projectVersionOf(root));
+  if (engine) result.diagnostics.push({ severity: "warning", message: engine, source: "engine" });
   return { root, result, preset, options: presetOptions(text, preset.index), bin, version: templateVersion(line) };
 }
 

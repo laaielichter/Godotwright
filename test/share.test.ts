@@ -61,7 +61,7 @@ function learnFromSecretProject(): string {
       diagnostics: [
         { severity: "error", file: "res://heist_planner.gd", line: 4, message: `Identifier "vault_codes" not declared. In ${root}/heist_planner.gd`, source: "script" },
         { severity: "error", file: "res://heist_planner.gd", line: 9, message: "Function unlockVault not found in base SecretVault", source: "script" },
-        { severity: "error", message: "Cannot open C:\\Users\\roel\\Heist Game\\x.pck for reading", source: "import" },
+        { severity: "error", message: "Cannot open C:\\Users\\alex\\Heist Game\\x.pck for reading", source: "import" },
       ],
     },
     report,
@@ -120,14 +120,14 @@ describe("the report", () => {
     const built = buildReport(readLearning(), api, "install-id");
     expect(built).toBeDefined();
     const json = JSON.stringify(built!.report);
-    for (const secret of ["ecret", "eist", "ault", "Vault", "roel", root, "res://", ".gd", "C:", "\\\\", "/tmp"]) expect(json, secret).not.toContain(secret);
+    for (const secret of ["ecret", "eist", "ault", "Vault", "alex", root, "res://", ".gd", "C:", "\\\\", "/tmp"]) expect(json, secret).not.toContain(secret);
     expect(json).not.toContain("dismissed\":{\"");
   });
 
   it("holds what helps: rule counts, Godot API misses and templates", () => {
     learnFromSecretProject();
     const { report } = buildReport(readLearning(), api, "install-id")!;
-    expect(report).toMatchObject({ schema: 1, godot: "4.7", install: "install-id" });
+    expect(report).toMatchObject({ schema: 1, godot: "4.8", install: "install-id" });
     expect(Object.keys(report)).toEqual(["schema", "godotwright", "godot", "platform", "install", "rules", "apiMisses", "missedByReview", "unparsed", "lessons"]);
     expect(report.rules["api/unknown-member"]).toMatchObject({ reported: 1, contradicted: 1 });
     expect(report.apiMisses).toEqual({ "Node2D.lookat": { count: 1, resolved: { "Node2D.look_at": 1 } } });

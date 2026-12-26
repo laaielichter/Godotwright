@@ -18,4 +18,4 @@ export { formatShaderReport, shaderReport, type ShaderOptions, type ShaderReport
 export { checkShaders, formatShaderCheck, type ShaderCheckOptions, type ShaderCheckResult } from "./shaders/shaders.js";
 export { loadProject, ProjectNotFoundError, scanProject, type ProjectData } from "./scan/scan.js";
 export type * from "./scan/types.js";
-export { GODOT_TARGET, VERSION } from "./version.js";
+export { GODOT_TARGET, NEWEST_GODOT, TESTED_GODOTS, VERSION } from "./version.js";

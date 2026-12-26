@@ -145,7 +145,7 @@ describe("review of the messy fixture", () => {
     expect(brief).toMatch(/api\s+0/);
     expect(brief).not.toContain("fix:");
     const full = formatReview(report, "full");
-    expect(full).toContain("fix: Pass the arguments the Godot 4.7 signature expects");
+    expect(full).toContain("fix: Pass the arguments the signature in the project's Godot version expects");
   });
 });
 
@@ -747,7 +747,7 @@ describe("rules that had no test", () => {
 
   it("structure/engine-version: a project last saved with Godot 4.6", () => {
     expect(ruleLines({ "project.godot": PROJECT.replace('"4.7"', '"4.6"') }, "structure/engine-version")).toEqual([
-      "res://project.godot: info [structure/engine-version] The project was last saved with Godot 4.6; Godotwright targets 4.7. Upgrade findings cover 4.6 to 4.7; once the project is saved in 4.7, review with from 4.6 to keep them.",
+      "res://project.godot: info [structure/engine-version] The project was last saved with Godot 4.6; Godotwright is tested with Godot 4.7 and 4.8. Names and signatures are checked against Godot 4.6. Upgrade findings cover 4.6 to 4.8; once the project is saved in 4.8, review with from 4.6 to keep them.",
     ]);
   });
 
@@ -1170,7 +1170,7 @@ describe("members older Godot 4 releases had", () => {
     const found = all("func setup(follow: PathFollow2D, agent: NavigationAgent2D) -> void:\n\tfollow.lookahead = 4.0\n\tagent.time_horizon = 2.0\n");
     expect(found[0]).toContain('warning [api/unsafe-member] "lookahead" is not a member of PathFollow2D');
     expect(found[0]).toContain("It was removed after Godot 4.0.");
-    expect(found[1]).toContain('info [api/unsafe-member] "time_horizon" on NavigationAgent2D is an old name: Godot 4.0 documented it, and Godot 4.7 still accepts it only so old projects load.');
+    expect(found[1]).toContain('info [api/unsafe-member] "time_horizon" on NavigationAgent2D is an old name: Godot 4.0 documented it, and Godot 4.8 still accepts it only so old projects load.');
     expect(found[1]).toContain("time_horizon_agents");
   });
 

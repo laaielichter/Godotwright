@@ -1,6 +1,8 @@
 import { closest } from "../../api/api.js";
 import { resolveResPath } from "../../project/files.js";
-import { removedClass, removedMember, removedNote, renamedMember } from "../../api/removed.js";
+import { comesIn, newerNote, versionNote } from "../../api/history.js";
+import { removedMember, renamedMember } from "../../api/removed.js";
+import { NEWEST_GODOT } from "../../version.js";
 import { matchingParen, splitAnnotations, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
 import { docType, native, VALUE_TYPES, type ClassModel, type GType, type MemberResult, type ProjectModel } from "../model.js";
@@ -183,6 +185,8 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     out.push(finding(rule, path, line, message, severity));
   };
   const api = pm.api;
+  /** The release the project is checked against, as the messages name it. */
+  const godot = `Godot ${api.minor}`;
 
   const typeLabel = (type: GType): string =>
     type.kind === "native" ? type.name : type.kind === "script" ? (type.model.name ?? type.model.path) : "enum";
@@ -237,8 +241,9 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (options.foreignClasses) continue;
       const hint = renameHint(name, "type");
       if (!hint && (isConstAlias(name, from) || unresolvedBase(from))) continue;
-      const near = hint ? "" : suggest(name, [...api.classes.keys(), ...pm.classNames.keys()]);
-      report("api/unknown-type", line, `Type "${name}" does not exist in Godot 4.7 or this project.${removedNote(removedClass(name))}${hint}${near}`);
+      const version = versionNote(api, name);
+      const near = hint || version ? "" : suggest(name, [...api.classes.keys(), ...pm.classNames.keys()]);
+      report("api/unknown-type", line, `Type "${name}" does not exist in ${godot} or this project.${version}${hint}${near}`);
     }
   };
 
@@ -254,7 +259,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       const line = model.owner ? model.firstLine : (script.logicalLines.find((l) => /^(@\w+\s+)*(class_name\b.*\b)?extends\b/.test(l.text))?.line ?? 1);
       const name = model.extendsRaw.replace(/^"|"$/g, "");
       const hint = renameHint(name, "type");
-      report("api/unknown-type", line, `Cannot extend "${name}": it does not exist in Godot 4.7 or this project.${removedNote(removedClass(name))}${hint}`);
+      report("api/unknown-type", line, `Cannot extend "${name}": it does not exist in ${godot} or this project.${versionNote(api, name)}${hint}`);
     }
     for (const fn of model.outline.functions) {
       for (const p of [...fn.params, ...(fn.rest ? [fn.rest] : [])]) checkTypeName(p.type, fn.line, model);
@@ -788,13 +793,19 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       }
     }
 
-    function checkArgs(name: string, args: { min: number; max: number } | undefined, tokens: Token[], open: number): void {
+    /** `owner` is the class the method is on ("" for a global function), so a signature that grew later is named. */
+    function checkArgs(name: string, args: { min: number; max: number } | undefined, tokens: Token[], open: number, owner?: string): void {
       if (!args || tokens[open]?.t !== "(") return;
       const n = argCount(tokens, open);
       if (n >= args.min && n <= args.max) return;
       const expected = args.min === args.max ? `${args.min}` : args.max === Number.POSITIVE_INFINITY ? `at least ${args.min}` : `${args.min} to ${args.max}`;
       const godot3 = name === "move_and_slide" && n > 0 ? " In Godot 4 set `velocity` and call move_and_slide() without arguments." : "";
-      report("api/wrong-arguments", ll.line, `${name}() takes ${expected} argument${expected === "1" || expected === "at least 1" ? "" : "s"}, but ${n} ${n === 1 ? "is" : "are"} given.${godot3}`);
+      const later =
+        owner === undefined || (owner !== "" && !api.getClass(owner))
+          ? undefined
+          : comesIn(api, owner, name, (m) => n >= (m.params ?? []).filter((p) => p.default === undefined).length && (m.qualifiers?.includes("vararg") || n <= (m.params ?? []).length));
+      const newer = later ? ` Godot ${later} takes ${n}; ${godot} does not.` : "";
+      report("api/wrong-arguments", ll.line, `${name}() takes ${expected} argument${expected === "1" || expected === "at least 1" ? "" : "s"}, but ${n} ${n === 1 ? "is" : "are"} given.${newer}${godot3}`);
     }
 
     function nodeText(tok: Token, base: number): string {
@@ -851,7 +862,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       const found = own ?? outerMember(name);
       if (found) {
         if (found.kind !== "method") return undefined;
-        checkArgs(name, found.args, tokens, k + 1);
+        checkArgs(name, found.args, tokens, k + 1, found.owner);
         if (name === "add_image" || name === "update_image") imageUnitArgs({ type: native(pm.nativeOf(model)), exact: false }, name, tokens, k + 1);
         if (own) {
           engineCall({ type: selfType, exact: false }, name, tokens, k + 1, base);
@@ -863,7 +874,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (global) {
         const vararg = global.qualifiers?.split(" ").includes("vararg") ?? false;
         const params = global.params ?? [];
-        checkArgs(name, { min: params.filter((p) => p.default === undefined).length, max: vararg ? Number.POSITIVE_INFINITY : params.length }, tokens, k + 1);
+        checkArgs(name, { min: params.filter((p) => p.default === undefined).length, max: vararg ? Number.POSITIVE_INFINITY : params.length }, tokens, k + 1, "");
         const ret = global.returnEnum ? "int" : global.returns;
         return { type: ret && ret !== "void" && ret !== "Variant" ? native(ret) : undefined, exact: false };
       }
@@ -893,7 +904,8 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
           ...(api.getClass("@GDScript")?.methods ?? []).map((x) => x.name),
         ];
         const where = model.name ? `"${model.name}"` : `this script (${pm.nativeOf(model)})`;
-        message = `Function "${name}()" does not exist in ${where}, its parents or the global scope.${hint}${hint ? "" : suggest(name, names)}`;
+        const newer = newerNote(api, pm.nativeOf(model), name) || newerNote(api, "", name);
+        message = `Function "${name}()" does not exist in ${where}, its parents or the global scope.${newer}${hint}${hint || newer ? "" : suggest(name, names)}`;
         said.set(name, message);
       }
       report("api/unknown-function", ll.line, message);
@@ -929,10 +941,11 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         const hint = removedHint || renameHint(name, "type");
         // A constant or inner class of a base that does not resolve, or a const alias of a broken preload.
         if (!hint && (unresolvedBase(model) || isConstAlias(name, model))) return undefined;
+        const version = versionNote(api, name);
         report(
           "api/unknown-type",
           ll.line,
-          `"${name}" is not a class, singleton, autoload or variable in Godot 4.7 or this project.${hint}${hint ? "" : suggest(name, [...api.classes.keys(), ...pm.classNames.keys()])}`,
+          `"${name}" is not a class, singleton, autoload or variable in ${godot} or this project.${version}${hint}${hint || version ? "" : suggest(name, [...api.classes.keys(), ...pm.classNames.keys()])}`,
         );
       } else {
         bareGodot3Name(name);
@@ -944,15 +957,21 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
      * A Godot 3 property or constant written as a bare name (`rect_position = ...`, `BUTTON_LEFT`): no local, member of
      * the class or its parents, autoload, singleton, class or global has the name (resolveName looked), so Godot 4 stops
      * with "Identifier not declared in the current scope". Reported like `self.rect_position`, and only when the class
-     * (or the global scope, for a constant) has the Godot 4 name, so the hint is right.
+     * (or the global scope, for a constant) has the Godot 4 name, so the hint is right. A property or constant that a
+     * later Godot 4 release brought is reported the same way.
      */
     function bareGodot3Name(name: string): void {
+      const newer = newerNote(api, pm.nativeOf(model), name) || newerNote(api, "", name);
+      if (newer && !pm.chain(model).some((c) => c.dynamic) && !unresolvedBase(model) && !declaredInChain(name)) {
+        report("api/unknown-member", ll.line, `"${name}" does not exist on ${typeLabel(selfType)} in ${godot}.${newer}`);
+        return;
+      }
       const renamed = api.renamedMember(name);
       if (!renamed || (renamed.kind !== "property" && renamed.kind !== "constant")) return;
       if (pm.chain(model).some((c) => c.dynamic) || unresolvedBase(model) || declaredInChain(name)) return;
       const global = renamed.kind === "constant" && api.globalOwners(renamed.to).includes("@GlobalScope");
       if (!global && !pm.memberOf(selfType, renamed.to)) return;
-      report("api/unknown-member", ll.line, `"${name}" does not exist on ${typeLabel(selfType)} in Godot 4.7.${renameHint(name, "member")}`);
+      report("api/unknown-member", ll.line, `"${name}" does not exist on ${typeLabel(selfType)} in ${godot}.${renameHint(name, "member")}`);
     }
 
     /**
@@ -972,7 +991,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (type.kind === "native" && type.name === "Dictionary" && !type.meta && !isCall) return undefined;
       const found = pm.memberOf(type, name);
       if (found) {
-        if (isCall && found.kind === "method") checkArgs(name, found.args, currentTokens, currentOpen);
+        if (isCall && found.kind === "method") checkArgs(name, found.args, currentTokens, currentOpen, found.owner);
         if (isCall) return found.kind === "method" ? { type: found.type?.kind === "native" || found.type?.kind === "script" ? found.type : undefined, exact: false } : undefined;
         if (found.kind === "method") return { type: native("Callable"), exact: false };
         if (found.kind === "class") return { type: found.type, exact: true };
@@ -1016,20 +1035,21 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         report(
           "api/unsafe-member",
           ll.line,
-          `${what} on ${label} is an old name: Godot ${old.last} documented it, and Godot 4.7 still accepts it only so old projects load. Move to the current name.${hint}${hint ? "" : suggest(name, names)}`,
+          `${what} on ${label} is an old name: Godot ${old.last} documented it, and Godot ${NEWEST_GODOT} still accepts it only so old projects load. Move to the current name.${hint}${hint ? "" : suggest(name, names)}`,
           "info",
         );
         return;
       }
-      const gone = removedNote(old);
+      const gone = versionNote(api, type.kind === "native" ? type.name : pm.nativeOf(type.model), name);
+      const near = hint || gone ? "" : suggest(name, names);
       // A known Godot 3 name that no class below defines is certainly wrong.
       if (certain || hint) {
-        report("api/unknown-member", ll.line, `${what} does not exist on ${label} in Godot 4.7.${gone}${hint}${hint ? "" : suggest(name, names)}`, named ? "warning" : undefined);
+        report("api/unknown-member", ll.line, `${what} does not exist on ${label} in ${godot}.${gone}${hint}${near}`, named ? "warning" : undefined);
       } else {
         report(
           "api/unsafe-member",
           ll.line,
-          `${what} is not a member of ${label} or of any class below it in Godot 4.7 or this project.${gone}${hint}${hint ? "" : suggest(name, names)}`,
+          `${what} is not a member of ${label} or of any class below it in ${godot} or this project.${gone}${hint}${near}`,
         );
       }
     }
@@ -1168,7 +1188,7 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
         report(
           "api/wrong-argument-type",
           ll.line,
-          `${found.owner}.${name}() argument ${i + 1} is "${p.name}: ${shown}" in Godot 4.7, but ${passed} is passed.${godot3?.at === i ? ` ${godot3.hint}` : ""}`,
+          `${found.owner}.${name}() argument ${i + 1} is "${p.name}: ${shown}" in ${godot}, but ${passed} is passed.${godot3?.at === i ? ` ${godot3.hint}` : ""}`,
         );
         return;
       }

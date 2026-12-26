@@ -562,8 +562,8 @@ export function newScript(project: string, resPath: string, options: NewScriptOp
   if (!SCRIPT_TEMPLATES.includes(template)) throw new ScaffoldError(`"${template}" is not a script template; use one of ${SCRIPT_TEMPLATES.join(", ")}`);
   const file = cleanResPath(resPath, ["gd", "cs"], "a script");
   refuseExisting(root, file);
-  const api = GodotApi.load();
   const data = loadProject(root);
+  const api = GodotApi.forProject(data.map.project.godotVersion);
   const notes: string[] = [];
   if (file.toLowerCase().endsWith(".cs")) return newCSharpScript(root, file, template, options);
 
@@ -612,8 +612,8 @@ export function newScript(project: string, resPath: string, options: NewScriptOp
 
 /** A new C# script: the class has the name of the file, as Godot needs. */
 function newCSharpScript(root: string, file: string, template: ScriptTemplate, options: NewScriptOptions): NewScriptResult {
-  const api = GodotApi.load();
   const data = loadProject(root);
+  const api = GodotApi.forProject(data.map.project.godotVersion);
   const notes: string[] = [];
   if (!(CSHARP_TEMPLATES as readonly string[]).includes(template)) throw new ScaffoldError(`the ${template} template is GDScript only; C# templates: ${CSHARP_TEMPLATES.join(", ")}`);
   const className = file.slice(file.lastIndexOf("/") + 1).replace(/\.cs$/i, "");

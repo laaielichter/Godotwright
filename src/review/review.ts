@@ -16,8 +16,10 @@ import { checkMissingReturn } from "./checks/returns.js";
 import { checkNullFlow } from "./checks/nullflow.js";
 import { checkOrphanOverrides } from "./checks/overrides.js";
 import { checkUnsetExports } from "./checks/exports.js";
-import { checkScriptVersion, checkVersionChanges, crosses, NEWEST_TARGET, RULE_SINCE, versionRange, type VersionRange } from "./checks/version.js";
+import { checkFullscreenShortcut, checkScriptVersion, checkVersionChanges, crosses, NEWEST_TARGET, RULE_SINCE, versionRange, type VersionRange } from "./checks/version.js";
 import { compareVersions } from "../api/removed.js";
+import { laterProblem, upgradeCheck } from "./checks/upgrade.js";
+import { checkLanguage, checkSceneRelease } from "./checks/newer.js";
 import { checkUndocumentedApi, UNDOCUMENTED_API_RULE } from "./checks/docs.js";
 import { checkExportTargets, checkScriptExportTargets } from "./checks/exporttargets.js";
 import { checkUi } from "./checks/ui.js";
@@ -63,8 +65,10 @@ export interface ReviewOptions {
    */
   focus?: string[];
   /**
-   * The Godot release the project moves to (e.g. "4.6"); default 4.7. Rules for changes after it are left out, and
-   * the upgrade notes cover the releases from `from` up to it.
+   * The Godot release the project moves to (e.g. "4.6"): names and signatures are checked against that release, rules
+   * for changes after it are left out, and the upgrade notes cover the releases from `from` up to it. By default the
+   * project is checked against its own release, and one older than Godotwright is tested with also gets the notes up
+   * to the newest.
    */
   target?: string;
   /** The release the project comes from; default the version in application/config/features. */
@@ -167,8 +171,9 @@ function* reviewSteps(path: string, options: ReviewOptions): Generator<undefined
   // A constant of 200 KB (base64, a table) is read as its name, type and an empty literal: see long-lines.ts.
   collapseLongLiterals(data);
   yield;
-  const api = GodotApi.load();
   const range = versionRange(data.map.project.godotVersion, { from: options.from, target: options.target });
+  // Names, signatures and types are those of the release the project is on; a target asks how it would be there.
+  const api = options.target === undefined ? GodotApi.forProject(data.map.project.godotVersion) : GodotApi.load(range.target);
   const pm = new ProjectModel(data, api);
   yield;
   // Base project files are context, not under review.
@@ -191,9 +196,13 @@ function* reviewSteps(path: string, options: ReviewOptions): Generator<undefined
   const typing: TypingStats = { typed: 0, total: 0 };
   const focus = options.focus ? new Set(options.focus) : undefined;
   const focused = (file: string) => !focus || focus.has(withoutSubResource(file));
+  const apiOptions = { foreignClasses, inputActions, inputActionsOpen: openActions, migrating: crosses(range, "4.7") };
+  const upgrade = api.minor === range.target ? undefined : upgradeCheck(data, api, range.target);
   for (const script of data.scripts.keys()) {
     if (!inScope(script) || !focused(script)) continue;
-    findings.push(...checkScriptApi(pm, script, { foreignClasses, inputActions, inputActionsOpen: openActions, migrating: crosses(range, "4.7") }));
+    const now = checkScriptApi(pm, script, apiOptions);
+    findings.push(...now, ...(upgrade?.(script, now, apiOptions) ?? []));
+    findings.push(...checkLanguage(pm, script));
     findings.push(...checkScriptVersion(pm, script));
     findings.push(...checkScriptPerformance(pm, script));
     findings.push(...checkScriptPhysics(pm, script));
@@ -230,7 +239,9 @@ function* reviewSteps(path: string, options: ReviewOptions): Generator<undefined
   yield;
   findings.push(...checkUnsetExports(pm).filter(project));
   yield;
-  findings.push(...checkVersionChanges(pm, range).filter(project));
+  findings.push(...checkVersionChanges(pm, range).filter(project), ...checkFullscreenShortcut(pm).filter(project));
+  yield;
+  findings.push(...checkSceneRelease(pm).filter(project));
   yield;
   findings.push(...checkUi(pm).filter(project));
   yield;
@@ -253,6 +264,9 @@ function* reviewSteps(path: string, options: ReviewOptions): Generator<undefined
   // A target before 4.7: rules for changes that came later do not apply yet.
   const applies = (f: Finding) => !RULE_SINCE[f.rule] || compareVersions(RULE_SINCE[f.rule]!, range.target) <= 0;
   if (range.target !== NEWEST_TARGET) findings.splice(0, findings.length, ...findings.filter(applies));
+  // Without a target the project is judged as it is today: what only a later release breaks is no error yet.
+  const later = (f: Finding) => RULE_SINCE[f.rule] !== undefined && compareVersions(RULE_SINCE[f.rule]!, api.minor) > 0;
+  if (range.from && options.target === undefined) findings.splice(0, findings.length, ...findings.map((f) => (later(f) ? laterProblem(f, api.minor, RULE_SINCE[f.rule]!) : f)));
 
   // What the project decided on purpose (godotwright.json "review", godotwright-ignore comments): ignored findings leave
   // the list, the scores and the exit code, and are counted. Before learning: an ignore is not feedback.
