@@ -60,6 +60,10 @@ Install and connect: `npx -y godotwright mcp --tier cheap` (short output, strict
 
 `godotwright deps unused|why <file>|of <file>|cycles|graph [file] [--depth n] [--later] [--path dir]` (godot_deps): follows what loads what from where the game starts (main scene, autoloads, every res:// path in project.godot, export include filters, the shipped file list in godotwright.json, add-ons, tests, editor scripts) through ext_resource, preload, load, class_name, folders and file names the code builds paths from, textures next to models and import settings. `unused` lists files nothing reaches, biggest first; `why` gives the chain from the game to a file; `of` lists what a scene loads with it and what it can load later; `cycles` finds scenes that load each other through ext_resource, which Godot cannot load (it says "[ext_resource] referenced non-existent resource" about a file that is there). `graph` draws a Mermaid dependency diagram from the specified file or the main scene, with a depth limit and optional runtime loads.
 
+## The API of the project's Godot version
+
+`godotwright api <Class|Class.member|@annotation>` (godot_api): the official class reference as the project's Godot version (4.0 to 4.8, from config/features) has it, offline: signature, defaults, since when, how a later release changes it. A name from a later release is an error that says which. `--target 4.5` answers for another release, `api changes:4.7..4.8[:Class]` lists what differs. `godotwright review --target 4.8` finds what breaks in a project when it moves.
+
 ## Godot's own view of a script
 
 `godotwright code diagnostics|hover|definition|completion <file> [--line n --column n] [--code file|-]` (godot_code): asks Godot's own GDScript language server, started headless as an editor and kept warm for 10 minutes: diagnostics at the project's warning levels, the inferred type or signature under the cursor, where a name is defined, what can follow. `--code` analyses text that is not saved yet.
