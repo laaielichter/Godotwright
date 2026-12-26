@@ -413,7 +413,7 @@ describe("MCP server (cheap profile)", () => {
     const review = textOf(await client.callTool({ name: "godot_review", arguments: { path: root, target: "4.6" } }));
     expect(review).toContain("; upgrade 4.5 -> 4.6");
     expect(review).toContain("[api/upgrade-mesh-skeleton]");
-    const later = (await client.callTool({ name: "godot_review", arguments: { path: root, target: "4.8" } })) as Result;
+    const later = (await client.callTool({ name: "godot_review", arguments: { path: root, target: "4.9" } })) as Result;
     expect(later.isError).toBe(true);
     expect(textOf(later)).toContain("compare_godot");
   });

@@ -1,4 +1,4 @@
-import { GODOT_TARGET } from "../version.js";
+import { NEWEST_GODOT } from "../version.js";
 
 /**
  * The server instructions per profile, filtered by the tools that are enabled, so an agent is never told to call
@@ -8,7 +8,7 @@ import { GODOT_TARGET } from "../version.js";
  * start with "#." are numbered steps; the first line's "| Follow these steps:" goes when no step is left.
  */
 const CHEAP: string[] = [
-  `Godotwright gives you checked Godot ${GODOT_TARGET} knowledge for this project.| Follow these steps:`,
+  `Godotwright gives you checked Godot 4 knowledge (up to ${NEWEST_GODOT}) for this project.| Follow these steps:`,
   "#. In a project you do not know yet, or when something is broken and you do not know where to start, call godot_doctor: what is wrong, in which order to fix it, and why.",
   "#. Call godot_scan once to learn the scenes, scripts, signals and input actions.",
   "#. Before you use an engine class, method, property or signal you are not sure about, call godot_api. Never guess API names; Godot 3 names do not work in Godot 4.",
@@ -38,9 +38,9 @@ const CHEAP: string[] = [
 ];
 
 const PREMIUM: string[] = [
-  `Godotwright gives you checked Godot ${GODOT_TARGET} knowledge for this project.`,
+  `Godotwright gives you checked Godot 4 knowledge (up to ${NEWEST_GODOT}) for this project.`,
   "- godot_scan maps the project (scenes and node trees, scripts with signatures, autoloads, input map, key settings).",
-  "- godot_api and godot_api_search answer from the official Godot 4.7 class reference, offline. Use them instead of memory for exact signatures, and to translate Godot 3 names.",
+  "- godot_api and godot_api_search answer from the official class reference of the project's Godot version (4.0 to 4.8), offline. Use them instead of memory for exact signatures, and to translate Godot 3 names.",
   "- godot_review is a static AAA review with scores (api, performance, quality, structure). It needs no Godot. Pass code + file to review code before you write it, or files to focus on what you changed.",
   "- godot_check runs Godot headless (import, load every script and scene, compile every shader, optionally run the main scene) and reports errors as file:line; `shaders: true` also draws every shader on the GPU.",
   "- godot_code asks Godot's own GDScript language server (kept warm): diagnostics with the project's warning levels, hover (inferred types and signatures), definition, references, symbols and completion, also for unsaved code. Use it for engine-exact answers about a script. A .cs file goes to csharp-ls with the same ops; when it is not installed the answer names the install command.",

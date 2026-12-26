@@ -40,6 +40,12 @@ project: the official Godot 4 API offline, a scored review of every script, head
 
 The published npm package, [v0.16.0](https://www.npmjs.com/package/godotwright/v/0.16.0), bundles the Godot 4.7.2 class reference (1,078 classes). The `main` branch bundles Godot 4.8 stable (1,112 classes), and its Linux integration suite runs against Godot 4.7.2 and 4.8. The 4.8 class reference is not in the published npm package yet. Headless checks use your installed engine.
 
+On `main` every project is checked against **its own** Godot version, from 4.0 to 4.8 (the one in `project.godot`): the class
+reference of all nine releases is bundled, 104 KB on top of the newest. `Trail3D` in a 4.7 project is an error that says
+"New in Godot 4.8", a typed `Dictionary[K, V]` in a 4.3 project too, and `godot_api` gives the signature your version has.
+`godotwright review --target 4.8` says what breaks when you move, and `godotwright api changes:4.7..4.8` what is new.
+[How it is checked](docs/reference.md#the-api-of-your-godot-version)
+
 ## Install in your agent
 
 | Client | How |
@@ -107,7 +113,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | says "it works" | without running anything | `check`, `test` and `play` run it headless and report `file:line` |
 | tests the feature it just wrote | scripts the path it had in mind, so the test and the code agree and both are wrong | `explore` lets a seeded monkey press the inputs and click the buttons, and returns each error, crash, hang or broken claim with the smallest input that does it |
 | hears "it breaks when I press F5" | sees an empty log, says there are no errors and changes the wrong lines | `logs` reads the game's own log file: each error with `file:line`, its call chain and the lessons for it |
-| writes a shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` in a 2D shader | reviewed against Godot 4.7's shader tables and compiled headless; `fix` renames the Godot 3 names |
+| writes a shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` in a 2D shader | reviewed against Godot's shader tables and compiled headless; `fix` renames the Godot 3 names |
 | merges two branches that changed one scene | a conflict, or a clean merge of a file Godot cannot load | a git merge driver merges nodes by path and properties one by one, with resource ids renumbered |
 | hears "it worked yesterday" | reads forty diffs | `bisect` names the first commit with the problem |
 | restructures a scene | hand-edits the `.tscn` and misses a path | `scene` renames, moves and duplicates nodes; children, connections and NodePaths follow |
@@ -442,7 +448,7 @@ ran in an editor with a window (play, stop, screenshot). Not run yet: Windows an
 
 ### Earlier
 
-- **Shaders.** `godot_shader` reviews every shader against Godot 4.7's own shader tables (Godot 3 names, built-ins in
+- **Shaders.** `godot_shader` reviews every shader against Godot's own shader tables (Godot 3 names, built-ins in
   the wrong place, read-only built-ins written, colours without `source_color`) and compiles it with Godot headless,
   which finds every language error without a GPU; `gpu: true` also draws it, for what only the driver rejects.
 - **The real build.** `godot_export_run` exports headless, reads the `.pck` without Godot, checks it against what the
@@ -451,7 +457,7 @@ ran in an editor with a window (play, stop, screenshot). Not run yet: Windows an
   save, found from the files and repaired by `godot_fix` across files.
 - **Proof that stays.** `godot_scenario` keeps a passing play run as a regression test; screenshot steps in scenarios and named
   baselines, compared with moved areas and blank pictures named; JUnit XML for your CI's test tab; `godot_leaks` names what grows per cycle and where it is made.
-- **Upgrades.** Godot 4.6 and 4.7 changes as review rules and fixes, `target` for a project on an older 4.x, and
+- **Upgrades.** Godot 4.6, 4.7 and 4.8 changes as review rules and fixes, `target` for a project on an older 4.x, and
   `compare_godot` to see what a 4.8 beta breaks.
 - **Resources and imports.** `godot_resource_edit` edits `.tres` files and import settings and verifies the reimport.
 - **For agents and teams.** Tool sets (`--tools core` is about a fifth of the tool list), `--lean`, `--read-only`,
@@ -638,7 +644,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_scene_edit` | Make a scene, add (one or many), remove, rename, move and duplicate nodes, set properties and groups, connect signals, attach scripts and make instances editable in a `.tscn`; paths follow a rename or move; refuses a change Godot would drop on the next editor save |
 | `godot_resource_edit` | Edit a `.tres` (properties, sub_resources, uids kept) and import settings (`.import` options, per-animation, mesh, material and node options, importer switch); a written `.import` is reimported headless and checked |
 | `godot_migrate` | Rewrite Godot 3 GDScript, C# and shaders to Godot 4 where that is mechanical, and list what is left |
-| `godot_shader` | Review every shader against Godot 4.7's shader tables and compile it with Godot headless; `gpu: true` also draws it for GPU driver errors; errors as `file:line` |
+| `godot_shader` | Review every shader against Godot's shader tables and compile it with Godot headless; `gpu: true` also draws it for GPU driver errors; errors as `file:line` |
 | `godot_code` | Godot's own GDScript language server, kept warm: diagnostics at the project's warning levels, hover (inferred types and signatures), definition, references, symbols and completion, also for unsaved code. A `.cs` file is answered by the C# language server `csharp-ls` (you install it) with the same ops |
 | `godot_deps` | The project as a graph of files from where the game starts: unused files with their size (paths the code builds count), why a file is used, what a scene loads with it, scene loops Godot cannot load, and `graph` for a Mermaid dependency diagram |
 | `godot_undo` | Undo the last Godotwright writes (edits, renames with their moves, migrations, fixes, model builds), newest first; a file changed by hand since is left alone |

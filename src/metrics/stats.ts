@@ -121,7 +121,7 @@ export function countLines(source: string): LineCount {
 export function projectStats(path: string, options: MetricsOptions = {}): StatsReport {
   const data = loadProject(path, options);
   const own = (file: string): boolean => !data.external.has(withoutSubResource(file)) && (options.includeAddons || !file.startsWith("res://addons/"));
-  const pm = new ProjectModel(data, GodotApi.load());
+  const pm = new ProjectModel(data, GodotApi.forProject(data.map.project.godotVersion));
 
   const lines: LineCount = { total: 0, code: 0, comment: 0, blank: 0 };
   const typing: TypingStats = { typed: 0, total: 0 };

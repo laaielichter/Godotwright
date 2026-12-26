@@ -1,5 +1,5 @@
 {
- "target": "4.7.2-stable",
+ "target": "4.8-stable",
  "from": [
   "4.0",
   "4.1",
@@ -8,11 +8,14 @@
   "4.4",
   "4.5",
   "4.6",
-  "4.7"
+  "4.7",
+  "4.8"
  ],
  "classes": {
   "AnimationTrackEditPlugin": "4.0",
-  "EditorSceneFormatImporterFBX": "4.2"
+  "EditorSceneFormatImporterFBX": "4.2",
+  "GDScriptEditorTranslationParserPlugin": "4.1",
+  "IPUnix": "4.1"
  },
  "members": {
   "AudioEffectSpectrumAnalyzer.get_tap_back_pos": "4.6",
@@ -22,6 +25,9 @@
   "GDExtension.close_library": "4.2",
   "GDExtension.initialize_library": "4.2",
   "GDExtension.open_library": "4.2",
+  "GDScriptTextDocument.codeLens": "4.7",
+  "GDScriptTextDocument.colorPresentation": "4.7",
+  "GDScriptTextDocument.foldingRange": "4.7",
   "GraphEdit.arrange_nodes_button_hidden": "4.1",
   "GraphEdit.get_scroll_ofs": "4.1",
   "GraphEdit.get_snap": "4.1",
@@ -108,6 +114,7 @@
   "TileMap.set_quadrant_size": "4.1"
  },
  "compat": {
+  "AnimationNodeBlendSpace2D.triangles": "4.7",
   "AnimationPlayer.method_call_mode": "4.1",
   "AnimationPlayer.playback_active": "4.1",
   "AnimationPlayer.playback_process_mode": "4.1",

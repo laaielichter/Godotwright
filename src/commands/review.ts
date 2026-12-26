@@ -53,7 +53,7 @@ export function reviewCommand(): Command {
     .option("--rule <id>", "show only findings of this rule, e.g. api/infer-variant (repeatable; the scores stay for the whole project)", collect, [])
     .addOption(choiceOption("--category <name>", "show only findings of this category (repeatable)", CATEGORIES))
     .addOption(choiceOption("--severity <level>", "show only findings of this severity (repeatable)", SEVERITIES))
-    .option("--target <version>", "Godot release the project moves to, 4.1 to 4.7 (default 4.7): only changes up to it count")
+    .option("--target <version>", "Godot release to check against, 4.0 to 4.8 (default: the one the project is on): what would break there")
     .option("--from <version>", "release the project comes from (default: the version saved in project.godot)")
     .option("--min-score <score>", "exit with code 1 when the overall score is lower", parseNumber)
     .option("--json", "print the report as JSON")

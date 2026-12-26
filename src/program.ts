@@ -50,13 +50,13 @@ import { scanCommand } from "./commands/scan.js";
 import { shaderCommand } from "./commands/shader.js";
 import { docsCommand } from "./commands/docs.js";
 import { maybeShare, takeShareNotice } from "./learn/share.js";
-import { GODOT_TARGET, VERSION } from "./version.js";
+import { NEWEST_GODOT, VERSION } from "./version.js";
 
 export function createProgram(): Command {
   return withPathOption(new Command()
     .name("godotwright")
     .description(
-      `AAA coding toolkit for Godot ${GODOT_TARGET}. Makes any coding agent better at Godot.`,
+      `AAA coding toolkit for Godot 4 (up to ${NEWEST_GODOT}). Makes any coding agent better at Godot.`,
     )
     .version(VERSION, "-v, --version", "print the version")
     .helpOption("-h, --help", "show help")

@@ -1,6 +1,131 @@
 {
- "source": "upgrading_to_godot_4.6.rst and upgrading_to_godot_4.7.rst (godot-docs master), checked against Godot 4.6.2 and 4.7.2",
+ "source": "upgrading_to_godot_4.6.rst, upgrading_to_godot_4.7.rst and upgrading_to_godot_4.8.rst (godot-docs master), checked against Godot 4.6.2, 4.7.2 and 4.8",
  "changes": [
+  {
+   "id": "extends-own-inner-class",
+   "to": "4.8",
+   "kind": "behaviour",
+   "class": "GDScript",
+   "message": "A script can no longer extend its own inner class by its bare name (extends Base, with class Base in the same file): it does not load (\"Could not find base class\").",
+   "fix": "Move the inner class to a script of its own and extend that.",
+   "gh": "GH-121171",
+   "verified": "4.7.2 vs 4.8",
+   "rules": [
+    "api/extends-own-inner-class"
+   ]
+  },
+  {
+   "id": "image-compress-profile",
+   "to": "4.8",
+   "kind": "signature",
+   "class": "Image",
+   "member": "compress",
+   "message": "The third parameter is profile: Image.CompressProfile, no longer astc_format: Image.ASTCFormat. An ASTC_FORMAT_* there is a parse error.",
+   "fix": "Leave the argument out, or pass an Image.COMPRESS_PROFILE_* value.",
+   "gh": "GH-115003",
+   "verified": "4.7.2 vs 4.8",
+   "rules": [
+    "api/image-compress-profile"
+   ]
+  },
+  {
+   "id": "image-compress-channels-profile",
+   "to": "4.8",
+   "kind": "signature",
+   "class": "Image",
+   "member": "compress_from_channels",
+   "message": "The third parameter is profile: Image.CompressProfile, no longer astc_format: Image.ASTCFormat. An ASTC_FORMAT_* there is a parse error.",
+   "fix": "Leave the argument out, or pass an Image.COMPRESS_PROFILE_* value.",
+   "gh": "GH-115003",
+   "verified": "4.8 class reference (compress() was run in 4.7.2 and 4.8)",
+   "rules": [
+    "api/image-compress-profile"
+   ]
+  },
+  {
+   "id": "node3d-world-callbacks",
+   "to": "4.8",
+   "kind": "removed",
+   "class": "Node3D",
+   "message": "The undocumented callbacks _enter_world() and _exit_world() are gone: Godot no longer calls them, and nothing says so.",
+   "fix": "Use _notification(what) with NOTIFICATION_ENTER_WORLD and NOTIFICATION_EXIT_WORLD.",
+   "gh": "GH-111504",
+   "verified": "4.7.2 vs 4.8",
+   "rules": [
+    "api/removed-world-callback"
+   ]
+  },
+  {
+   "id": "can-instantiate-script-class",
+   "to": "4.8",
+   "kind": "behaviour",
+   "class": "ClassDB",
+   "member": "can_instantiate",
+   "message": "It no longer knows the class_name of a script: false where Godot 4.7 said true.",
+   "fix": "Look the name up in ProjectSettings.get_global_class_list(), or load the script and call can_instantiate() on it.",
+   "gh": "GH-123379",
+   "verified": "4.7.2 vs 4.8",
+   "rules": [
+    "api/can-instantiate-script-class"
+   ]
+  },
+  {
+   "id": "toggle-fullscreen-shortcut",
+   "to": "4.8",
+   "kind": "behaviour",
+   "class": "InputMap",
+   "message": "There is a built-in action ui_toggle_fullscreen on Alt+Enter that switches the window to fullscreen and back.",
+   "fix": "Remove a fullscreen toggle of your own on that key, or turn off display/window/size/enable_toggle_fullscreen_shortcut.",
+   "gh": "GH-39708",
+   "verified": "4.7.2 vs 4.8 (a project's own toggle on Alt+Enter goes fullscreen in 4.7.2 and stays windowed in 4.8)",
+   "rules": [
+    "api/fullscreen-shortcut-twice"
+   ]
+  },
+  {
+   "id": "gyro-auto-calibration",
+   "to": "4.8",
+   "kind": "behaviour",
+   "class": "Input",
+   "member": "set_joy_motion_sensors_auto_calibration_enabled",
+   "message": "Gamepad gyro sensors are calibrated automatically by default, also after a manual calibration ends.",
+   "fix": "Turn it off per gamepad with set_joy_motion_sensors_auto_calibration_enabled(device, false).",
+   "gh": "GH-121487",
+   "verified": "guide only (needs a gamepad)"
+  },
+  {
+   "id": "depth-resolve",
+   "to": "4.8",
+   "kind": "behaviour",
+   "class": "CompositorEffect",
+   "member": "access_resolved_depth",
+   "message": "The depth buffer is resolved after the transparent pass only when this is true.",
+   "fix": "Set access_resolved_depth = true on an effect that reads the depth there.",
+   "gh": "GH-124378",
+   "verified": "guide only (rendering)"
+  },
+  {
+   "id": "editor-main-screen",
+   "to": "4.8",
+   "kind": "behaviour",
+   "class": "EditorInterface",
+   "member": "get_editor_main_screen",
+   "message": "Main screens are docks now: this no longer returns a real main screen, and a plugin works only when it adds its control in the frame it enters the tree.",
+   "gh": "GH-113051",
+   "verified": "guide only (editor)"
+  },
+  {
+   "id": "dotnet-10",
+   "to": "4.8",
+   "kind": "behaviour",
+   "class": "CSharpScript",
+   "message": "C# projects need the .NET 10 SDK (and Visual Studio 2026 where that is used).",
+   "gh": "GH-123738",
+   "verified": "guide only",
+   "rules": [
+    "quality/upgrade-note"
+   ]
+  },
   {
    "id": "packed-element-write",
    "to": "4.7",

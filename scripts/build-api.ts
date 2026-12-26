@@ -325,18 +325,23 @@ export function readShaderTypes(source: string): Record<string, ShaderModeData> 
   return out;
 }
 
+/** Every class of the reference in a Godot source checkout, by name. */
+export function readClasses(source: string, version: string) {
+  const minor = /^\d+\.\d+/.exec(version)?.[0];
+  if (!minor) throw new Error(`Invalid Godot version: ${version}`);
+  docsUrl = `https://docs.godotengine.org/en/${minor}`;
+  return xmlFiles(source)
+    .map((file) => convertClass(parseXml(readFileSync(file, "utf8"))))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function main(): void {
   const [source, version = "4.7.2-stable", commit = ""] = process.argv.slice(2);
   if (!source) {
     console.error("usage: npm run build:api -- <godot-source-dir> [version] [commit]");
     process.exit(1);
   }
-  const minor = /^\d+\.\d+/.exec(version)?.[0];
-  if (!minor) throw new Error(`Invalid Godot version: ${version}`);
-  docsUrl = `https://docs.godotengine.org/en/${minor}`;
-  const classes = xmlFiles(source)
-    .map((file) => convertClass(parseXml(readFileSync(file, "utf8"))))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  const classes = readClasses(source, version);
   const renames = readRenames(source);
   const shaders = readShaderTypes(source);
   const data = { godot: version, commit, license: "MIT (Godot Engine contributors)", classes, renames, ...(Object.keys(shaders).length ? { shaders } : {}) };

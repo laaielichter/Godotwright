@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-166 rules used by `godotwright review`, including checks for shaders and C# scripts.
+173 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -14,6 +14,7 @@ to preview available mechanical fixes.
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
 | `api/bind-swaps-arguments` | error | bind() puts the tweened value first | bind() adds its arguments after the caller's; use tween_property(object, "shader_parameter/name", ...) or a lambda. |
+| `api/can-instantiate-script-class` | warning | ClassDB asked about a script class | Look the name up in ProjectSettings.get_global_class_list(): since Godot 4.8 ClassDB.can_instantiate() is false for a class_name. |
 | `api/connect-called-handler` | error | Signal connects a handler call result | Pass the handler itself to connect(), e.g. `connect(_on_pressed)`, instead of calling it. |
 | `api/coroutine-without-await` | error | Coroutine result used without await | Call the function with `await` where its result is used; a function that awaits is a coroutine. |
 | `api/csharp-callback` | warning | C# engine callback Godot never calls | Override the callback with its C# name and parameters: `public override void _Ready()`, `public override void _Process(double delta)`. |
@@ -23,9 +24,12 @@ to preview available mechanical fixes.
 | `api/debug-only-monitor` | info | Debug-only monitor read in every build | Read orphan-node and static-memory monitors only when OS.is_debug_build() is true; they are 0 in release exports. |
 | `api/duplicate-declaration` | error | Declared twice | Remove the second declaration (a merge or a patch often adds the same code twice), or rename one. |
 | `api/export-without-type` | error | Export without type or default | Give it a type (`@export var speed: float`) or a default value (`@export var speed := 200.0`). |
+| `api/extends-own-inner-class` | error | Script extends its own inner class | Move the inner class to a script of its own and extend that: Godot 4.8 no longer finds it as a base. |
 | `api/freed-check-order` | warning | Type test before the freed check | Check is_instance_valid(x) first and test `x is T` after it: a type test on a freed object is itself an error. |
+| `api/fullscreen-shortcut-twice` | warning | Alt+Enter toggles fullscreen twice | Remove the project's own toggle, or turn off display/window/size/enable_toggle_fullscreen_shortcut. |
 | `api/get-meta-null-default` | warning | get_meta() with a null default | Check has_meta() first, or pass a default that is not null: with null, Godot prints an error when the entry is missing. |
 | `api/godot3-syntax` | error | Godot 3 syntax | Use the Godot 4 form shown in the message. |
+| `api/image-compress-profile` | error | ASTC format passed as compress profile | Leave the third argument of Image.compress() out, or pass an Image.COMPRESS_PROFILE_* value (Godot 4.8). |
 | `api/image-load-res` | warning | Image read from a res:// source file | Use load("res://...") as Texture2D: an exported game ships the imported texture, not the source image. |
 | `api/image-unit-bool` | error | Bool passed as RichTextLabel image unit | Pass RichTextLabel.IMAGE_UNIT_PIXEL or IMAGE_UNIT_PERCENT: width_unit and height_unit are an enum in Godot 4.7. |
 | `api/impossible-type-test` | error | Type test that can never be true | Test or cast against a type the value can be: a parent or child class of its static type. |
@@ -34,6 +38,7 @@ to preview available mechanical fixes.
 | `api/missing-return` | error | Not every code path returns a value | Return a value of the declared type on every path (a return after the loop, or an else branch that returns), or declare the function -\> void. |
 | `api/multimesh-format-after-count` | warning | MultiMesh format set after instance_count | Set use_custom_data, use_colors and transform_format while instance_count is 0, then set instance_count. |
 | `api/multimesh-unplaced-instances` | warning | MultiMesh shown before its instances have a transform | Set every transform right after instance_count, assign a zero-filled buffer, or keep visible_instance_count at 0 until they are set: before Godot 4.8 a new buffer holds old video memory. |
+| `api/needs-newer-godot` | error | Needs a newer Godot than the project's | Write it the way the project's Godot version reads it, or move the project: open it in the newer Godot, which updates config/features in project.godot. |
 | `api/node-only-member` | error | @onready or node export outside a Node | Remove @onready or the node export: only classes that inherit Node can use them. |
 | `api/open-compressed-gzip` | error | Plain .gz file opened with open_compressed() | Read the bytes and unpack them: FileAccess.get_file_as_bytes(path).decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP). |
 | `api/other-language-syntax` | error | Syntax from another language | Use `+= 1` or `-= 1`, `elif`, or `a if condition else b` as shown in the message. |
@@ -43,6 +48,7 @@ to preview available mechanical fixes.
 | `api/parse-into-typed` | warning | Parsed data put straight into a typed variable | Parse into a Variant, check it with `is Dictionary` or `is Array`, then use it: a missing or broken input gives null and stops the function. |
 | `api/physics-change-in-callback` | warning | Physics change while Godot reports overlaps | In a body/area entered or exited handler, add physics nodes with add_child.call_deferred() and change monitoring or disabled with set_deferred(). |
 | `api/redefines-native-member` | error | Member already defined in native class | Remove the declaration to use the inherited member, or rename it. |
+| `api/removed-world-callback` | warning | Callback Godot no longer calls | Use _notification(what) with NOTIFICATION_ENTER_WORLD and NOTIFICATION_EXIT_WORLD: they work in every Godot 4. |
 | `api/rpc-any-peer-unchecked` | info | any_peer RPC that does not check the caller | Check multiplayer.get_remote_sender_id() or multiplayer.is_server() before acting on the call. |
 | `api/rpc-without-annotation` | error | RPC to a function without @rpc | Put @rpc above the function that is called over the network. |
 | `api/shader-builtin-misplaced` | error | Shader built-in not available here | Use the built-in in a shader type and processor function that has it (godot_api shader:\<type\>.\<function\> lists them); pass it to your own functions as a parameter. |
@@ -52,19 +58,20 @@ to preview available mechanical fixes.
 | `api/shader-render-mode` | error | Unknown render mode | Use a render mode of this shader type (godot_api shader:\<type\> lists them). |
 | `api/shader-type` | error | Missing or unknown shader_type | Start the shader with shader_type spatial, canvas_item, particles, sky, fog or texture_blit. |
 | `api/timer-start-outside-tree` | warning | Timer started before it is in the tree | Call add_child(timer) before timer.start(), or set autostart = true before adding it. |
+| `api/unknown-annotation` | error | Unknown annotation | Use an annotation GDScript has (look it up with godotwright api @name). |
 | `api/unknown-function` | error | Unknown function | Call a function that exists on this class, its parents or the global scope. |
 | `api/unknown-input-action` | error | Unknown input action | Add the action to Project Settings \> Input Map, or fix the name. |
-| `api/unknown-member` | error | Unknown member | Use a member that exists on this type in Godot 4.7 (check with godotwright api). |
+| `api/unknown-member` | error | Unknown member | Use a member that exists on this type in the project's Godot version (check with godotwright api). |
 | `api/unknown-signal` | error | Unknown signal | Declare the signal, or use one that exists on this class. |
-| `api/unknown-type` | error | Unknown type | Use a class that exists in Godot 4.7 or a class_name from this project. |
+| `api/unknown-type` | error | Unknown type | Use a class that exists in the project's Godot version or a class_name from this project. |
 | `api/unsafe-member` | warning | Member not on the static type | Give the variable the right type (or cast with `as`) so the member can be checked. |
 | `api/upgrade-area-mask` | warning | Audio player relies on the old area_mask default | Set area_mask = 1 on players that an Area with audio_bus_override must reroute (the default became 0 in Godot 4.7). |
 | `api/upgrade-mesh-skeleton` | warning | Mesh relies on the old parent-skeleton default | Set skeleton = NodePath("..") on the mesh, or enable animation/compatibility/default_parent_skeleton_in_mesh_instance_3d. |
 | `api/upgrade-world-boundary-jolt` | info | WorldBoundaryShape3D distance flips under Jolt | Check the sign of plane.d once: Godot 4.7 reads it the other way round under Jolt Physics, so a value written for an older Godot needs the opposite sign. |
 | `api/viewport-world-borrowed` | info | world_3d read from another viewport | Use find_world_3d() (or find_world_2d()): world_3d is null on a viewport that shows its parent's world. |
 | `api/void-return-value` | error | Value returned from a void function | Remove the returned value, or give the function a return type. |
-| `api/wrong-argument-type` | error | Literal of the wrong kind in an engine call | Pass a value of the parameter's type, in the Godot 4.7 order (check with godotwright api): Godot 3 had other arguments in some of these calls. |
-| `api/wrong-arguments` | error | Wrong number of arguments | Pass the arguments the Godot 4.7 signature expects (check with godotwright api). |
+| `api/wrong-argument-type` | error | Literal of the wrong kind in an engine call | Pass a value of the parameter's type, in the Godot 4 order (check with godotwright api): Godot 3 had other arguments in some of these calls. |
+| `api/wrong-arguments` | error | Wrong number of arguments | Pass the arguments the signature in the project's Godot version expects (check with godotwright api). |
 | `api/zero-impulse` | warning | apply_impulse() with a zero impulse | Pass the impulse first, apply_impulse(impulse, position), or call apply_central_impulse(impulse): Godot 3's order was (position, impulse). |
 | `null/dictionary-get` | warning | Dictionary.get() without a default used without a check | Pass a default (`get(key, default)`), or check `key in dict` or the result before using it. |
 | `null/failed-cast` | warning | `as` cast used without a check | Test the value with `is` first, or check the result: `as` gives null when the value is not of that type. |
@@ -153,7 +160,7 @@ to preview available mechanical fixes.
 | `structure/duplicate-input-binding` | info | One input bound to two actions | Give one of the actions another key, button or axis, unless they are never read in the same state. |
 | `structure/duplicate-resource-id` | error | Resource id used twice | Give one of the two sections a new id and point its references at it. |
 | `structure/duplicate-uid` | error | Two files share a uid | Give the copy a new uid with godot_fix (stamps a valid one and updates references to the copy); the file most references name keeps it, or, when references name the uid alone, the file Godot loads for it now. |
-| `structure/engine-version` | info | Engine version | Open and save the project in Godot 4.7. |
+| `structure/engine-version` | info | Engine version | Open and save the project in Godot 4.7 or 4.8. |
 | `structure/export-feature-tag-unknown` | info | Feature tag no export preset sets | Use a built-in feature tag, or add the tag to custom_features of the preset that should have it. |
 | `structure/export-filter-excludes-used` | warning | File the game loads is left out of the export | Take the file out of the preset's exclude_filter, or name it in include_filter ("*.txt" or its path) when it is a plain data file. |
 | `structure/file-naming` | info | File naming | Use snake_case for files and folders, as the Godot docs recommend. |
