@@ -244,6 +244,14 @@ Godotwright gets better with every use, without collecting anything personal.
     nine engines, and the official demo projects get no new finding.
     *Not yet:* shader tables per release.
 
+41. **The whole world, not one view.** `godot_look` judges what one camera sees, and an agent that generates a town cannot
+    see that a lamp post hangs 40 cm in the air behind the church. `godot_world` (`godotwright world`) runs the scene,
+    reads the real triangles of everything in it and reports what floats, is buried or lost inside something, is placed
+    twice, flickers, does not meet or has no collision. ([docs/reference.md](docs/reference.md#look-over-a-whole-3d-world))
+    *Done when:* a world built by code with one of each problem gets exactly those findings in Godot 4.7.2 and 4.8, and the
+    official 3D demos no false one.
+    *Not yet:* a picture of each finding; areas nobody can reach; water that runs through a building.
+
 ## After layer 1
 
 - Release on npm and the MCP Registry.
@@ -292,6 +300,7 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 36: Outside the tools: uid sync and check (`godot_uid`, `godotwright uid sync|check`), the errors of a game the user ran (`godot_logs`, `godotwright logs`), review ignores in code and `godotwright.json` (#150) and filters by rule, category and severity (#220), null flow, orphaned overrides, unset exports and missing returns (#190)
 - [x] Step 38: How the game plays and sounds (`godot_feel`, `godot_sound`, `godot_playtest`)
 - [x] Step 39: Models that import right (`godot_asset`) and the running game in the edit loop (the auto-loop hooks)
+- [x] Step 41: The whole world (`godot_world`, `godotwright world`)
 - [x] Step 40: The API of the project's own Godot (4.0 to 4.8), and the Godot 4.8 upgrade rules
 - [x] Step 37: What nobody scripted (`godot_explore`, `godotwright explore`: a seeded monkey with shrinking, kept repros, the `click` step)
 - [x] Step 21, part 4: recipes placed inside a model spec (#149)

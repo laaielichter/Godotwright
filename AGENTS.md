@@ -172,6 +172,10 @@ node dist/cli.js --help
   Fixtures: `test/fixtures/{feel-platformer,playtest-maze,sfx-silent}`; Godot tests:
   `test/integration/playfeel-godot.test.ts`.
 - `src/metrics/`: `godot_metrics`: `complexity.ts`, `signals.ts` (signal flow and its three bug lists), `stats.ts`.
+- `src/world/`: `godot_world`: `probe.ts` is the GDScript that writes the triangles of every visible mesh and where each
+  object is (a second run with a window when there are MultiMeshes), `geometry.ts` the triangle tree and the tests on
+  it, `audit.ts` the rules (pure, tested without Godot in `test/world.test.ts`), `world.ts` the run and the text. A new
+  rule must stay quiet on `test/fixtures/world`'s look-alikes and on the official 3D demos.
 - `src/tilemap/`: `godot_tilemap`: `codec.ts` reads and writes `tile_map_data`, `plan.ts` is the plan, journal and
   `load_steps` code that `src/animation/` shares. `src/animation/`: `godot_animation`.
 - `src/scaffold/`: `godot_new` (`project.ts`, `script.ts` with the templates), `godot_preset` (`presets.ts`) and
