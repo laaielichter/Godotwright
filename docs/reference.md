@@ -37,7 +37,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [MCP prompts](#mcp-prompts)
 - [Answer size, unknown arguments and failed writes](#answer-size-unknown-arguments-and-failed-writes)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
-- [Lean mode](#lean-mode-two-tools-instead-of-65)
+- [Lean mode](#lean-mode-two-tools-instead-of-66)
 - [Structured results](#structured-results)
 - [Progress and cancel](#progress-and-cancel)
 - [Protected paths](#protected-paths)
@@ -2208,7 +2208,7 @@ scripts, and Godot rewrites its cache in `.godot/`. For a project you do not tru
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
 
-## Lean mode: two tools instead of 65
+## Lean mode: two tools instead of 66
 
 ```sh
 godotwright mcp --lean                  # or GODOTWRIGHT_LEAN=1
