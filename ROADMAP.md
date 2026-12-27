@@ -259,14 +259,6 @@ Godotwright gets better with every use, without collecting anything personal.
     only difference found, in Godot 4.7.2 and 4.8.
     *Not yet:* values that a damaged file changes without an error; WebRTC; peers with their own `MultiplayerAPI`.
 
-42. **What breaks at the player's home.** An agent tests a save by loading the one it just wrote, and multiplayer with two
-    windows on one machine. `godot_saves` loads the file as a crash, a full disk or an older version leaves it, and the
-    saves kept from each release; `godot_netplay` puts delay, loss, a late join and a broken connection between a server
-    and its clients and compares what each holds. ([docs/reference.md](docs/reference.md#test-save-files))
-    *Done when:* a fragile loader is caught and a sturdy one is not, and the counter a late client never hears of is the
-    only difference found, in Godot 4.7.2 and 4.8.
-    *Not yet:* values that a damaged file changes without an error; WebRTC; peers with their own `MultiplayerAPI`.
-
 ## After layer 1
 
 - Release on npm and the MCP Registry.
