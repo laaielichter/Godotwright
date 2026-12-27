@@ -126,6 +126,18 @@ describe("godot_api by version", () => {
     for (const wrong of ["changes:", "changes:4.8..4.7", "changes:4.7..4.9", "changes:4.7..4.8:Nope"]) expect(formatVersionDiff(wrong).ok, wrong).toBe(false);
   });
 
+  it("lists theme items added or changed between two releases", () => {
+    const added = formatVersionDiff("changes:4.7..4.8:BaseButton").text;
+    expect(added).toContain("members: 6 added, 0 gone, 0 changed");
+    expect(added).toContain("+ BaseButton theme constant click_margin: int = 0");
+    expect(added).toContain("+ BaseButton theme sound focus_sound: AudioStream");
+    const changed = formatVersionDiff("changes:4.1..4.2:Button").text;
+    expect(changed).toContain("~ Button theme constant h_separation: int = 2 -> Button theme constant h_separation: int = 4");
+    // A theme item still provided by a parent class is not reported as gone or added.
+    expect(formatVersionDiff("changes:4.7..4.8:Button").text).toContain("members: 0 added, 0 gone, 0 changed");
+    expect(formatVersionDiff("changes:4.7..4.8").text).toContain("members: 395 added, 11 gone, 33 changed");
+  });
+
   it("answers on the command line, with an exit code", async () => {
     const old = await runCli(["api", "Trail3D", "--target", "4.7"]);
     expect(old.exitCode).toBe(1);
