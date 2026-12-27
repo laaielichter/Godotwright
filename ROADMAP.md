@@ -251,6 +251,14 @@ Godotwright gets better with every use, without collecting anything personal.
     official 3D demos no false one.
     *Not yet:* a picture of each finding; areas nobody can reach; water that runs through a building.
 
+42. **What breaks at the player's home.** An agent tests a save by loading the one it just wrote, and multiplayer with two
+    windows on one machine. `godot_saves` loads the file as a crash, a full disk or an older version leaves it, and the
+    saves kept from each release; `godot_netplay` puts delay, loss, a late join and a broken connection between a server
+    and its clients and compares what each holds. ([docs/reference.md](docs/reference.md#test-save-files))
+    *Done when:* a fragile loader is caught and a sturdy one is not, and the counter a late client never hears of is the
+    only difference found, in Godot 4.7.2 and 4.8.
+    *Not yet:* values that a damaged file changes without an error; WebRTC; peers with their own `MultiplayerAPI`.
+
 ## After layer 1
 
 - Release on npm and the MCP Registry.
@@ -300,6 +308,7 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 38: How the game plays and sounds (`godot_feel`, `godot_sound`, `godot_playtest`)
 - [x] Step 39: Models that import right (`godot_asset`) and the running game in the edit loop (the auto-loop hooks)
 - [x] Step 41: The whole world (`godot_world`, `godotwright world`)
+- [x] Step 42: Saves and multiplayer (`godot_saves`, `godot_netplay`)
 - [x] Step 40: The API of the project's own Godot (4.0 to 4.8), and the Godot 4.8 upgrade rules
 - [x] Step 37: What nobody scripted (`godot_explore`, `godotwright explore`: a seeded monkey with shrinking, kept repros, the `click` step)
 - [x] Step 21, part 4: recipes placed inside a model spec (#149)

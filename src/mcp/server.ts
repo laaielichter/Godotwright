@@ -100,6 +100,7 @@ import {
   type View,
 } from "../screenshot/screenshot.js";
 import { PlayError, formatPlay, playScene } from "../play/play.js";
+import { ProtectedPathError } from "../project/protect.js";
 import { explore, loadRepros, replayRepros } from "../explore/explore.js";
 import { formatExplore, formatReplay, formatRepros } from "../explore/format.js";
 import { ExploreError, formatPlan, planExplore } from "../explore/plan.js";
@@ -190,6 +191,8 @@ import {
 import { NEWEST_GODOT, VERSION } from "../version.js";
 import { WORLD_RULES, type WorldRule } from "../world/audit.js";
 import { formatWorld, WorldError, worldReport } from "../world/world.js";
+import { formatSaves, savesReport } from "../saves/saves.js";
+import { formatNetplay, netplayReport } from "../netplay/netplay.js";
 import { renderInstructions } from "./instructions.js";
 import { CheckOutput, DoctorOutput, ExploreOutput, ReviewOutput, TestOutput, checkData, compareData, doctorData, exploreData, exploreListData, explorePlanData, exploreReplayData, reviewData, testData } from "./structured.js";
 import { ALL_TOOLS, WRITE_ONLY_TOOLS, enabledTools, readOnlyRefusal } from "./toolsets.js";
@@ -2222,6 +2225,88 @@ const detailParam = z
         return report.ok ? text(body) : failure(body);
       } catch (error) {
         if (error instanceof WorldError || error instanceof GodotNotFoundError || error instanceof ProjectNotFoundError) return failure(error.message);
+        throw error;
+      }
+    },
+  );
+
+  tool(
+    "godot_saves",
+    {
+      title: "Test save files: load, compare, damage",
+      description:
+        "Does a saved game survive? Plays the game with an empty user:// folder of its own (the player's saves are not touched), saves, loads that save in a new run and compares the values in `watch`; then loads the file as players end up with it: missing, empty, cut in half, garbled, without each key (a save of an older version), with null or another type in it (JSON and ConfigFile; other formats are damaged as bytes). Reports each script error with file:line and which files cause it, a crash, and values that did not come back. `keep: \"1.2.0\"` keeps this save in .godotwright/saves/1.2.0/: every later call loads it again, so a new version of the game keeps reading old saves. An error result when there are problems. A push_error() by the game counts as handled.",
+      inputSchema: {
+        path: pathParam,
+        save: z.string().describe('how the game saves: a call on an autoload or node, "SaveManager.save_game()", or input, "30 press quick_save", "30 click Menu/Save"'),
+        load: z.string().optional().describe("how it loads, the same way (default: by itself at the start)"),
+        input: z.string().optional().describe('input before the save: "1 hold right 40"'),
+        watch: z.array(z.string()).optional().describe('values that must come back: ["GameState.coins", "Player.position"]'),
+        scene: z.string().optional().describe("the res:// scene (default: the main scene)"),
+        frames: z.number().int().min(20).max(100_000).optional().describe("frames of each run (default 120)"),
+        keep: z.string().optional().describe("keep this save under this version name"),
+        damage: z.boolean().optional().describe("false: only save, load and compare"),
+        max: z.number().int().min(1).max(500).optional().describe("damaged files to try (default 40)"),
+        timeout_seconds: z.number().int().min(5).max(3600).optional().describe("timeout of each run (default 60)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ path, save, load, input, watch, scene, frames, keep, damage, max, timeout_seconds }) => {
+      try {
+        const report = await savesReport(where(path), {
+          save,
+          ...(options.godot ? { godot: options.godot } : {}),
+          ...(load ? { load } : {}),
+          ...(input ? { input } : {}),
+          ...(watch ? { watch } : {}),
+          ...(scene ? { scene } : {}),
+          ...(frames !== undefined ? { frames } : {}),
+          ...(keep !== undefined ? { keep } : {}),
+          ...(damage !== undefined ? { damage } : {}),
+          ...(max !== undefined ? { max } : {}),
+          ...(timeout_seconds !== undefined ? { timeoutMs: timeout_seconds * 1000 } : {}),
+        });
+        const body = formatSaves(report);
+        return report.ok ? text(body) : failure(body);
+      } catch (error) {
+        if (error instanceof PlayError || error instanceof GodotNotFoundError || error instanceof ProjectNotFoundError || error instanceof ProtectedPathError) return failure(error.message);
+        throw error;
+      }
+    },
+  );
+
+  tool(
+    "godot_netplay",
+    {
+      title: "Test multiplayer: server, clients, bad network",
+      description:
+        "Test a multiplayer game with itself. Starts a server and `clients` as Godot processes on this machine (headless, real time, each with its own user://), puts a network with `latency`, `jitter` and `loss` between them (ENet over UDP, WebSocket over TCP), lets each do its `steps`, and compares at the end what every client holds with the server: the `watch` values, the nodes under each MultiplayerSpawner and the properties of each MultiplayerSynchronizer. Reports who did not connect or was dropped, script and RPC errors per instance, and every difference. `late: true` lets the last client join halfway, which shows state that is only sent by RPC. Steps: \"client1 90 hold right 30\", \"server 60 Game.start()\", \"client2 150 leave\", \"client2 150 cut 60\" (the connection is dead for 60 frames). `{port}` in `host` and `join` is the port to use; a game with a fixed port can be tested, but only on a perfect network. An error result when there are problems. Changes nothing in the project.",
+      inputSchema: {
+        path: pathParam,
+        host: z.string().describe('how the server starts: "Net.host({port})", or input: "5 click Menu/Host"'),
+        join: z.string().describe('how a client joins: "Net.join(\"127.0.0.1\", {port})"'),
+        clients: z.number().int().min(1).max(7).optional().describe("default 2"),
+        late: z.boolean().optional().describe("the last client joins halfway"),
+        steps: z.array(z.string()).optional().describe('"<server|client1|clients|all> <frame> <call, input, leave or cut>"; 60 frames are one second, clients join on frame 40'),
+        watch: z.array(z.string()).optional().describe('values all must agree on: ["GameState.score"]'),
+        scene: z.string().optional().describe("the res:// scene (default: the main scene)"),
+        frames: z.number().int().min(120).max(36_000).optional().describe("length (default 300, five seconds)"),
+        latency: z.number().min(0).max(2000).optional().describe("ms one way (100 is a bad connection)"),
+        jitter: z.number().min(0).max(2000).optional().describe("up to this many ms more per packet"),
+        loss: z.number().min(0).max(50).optional().describe("percent of packets lost (5 is a bad connection)"),
+        seed: z.number().int().min(0).optional().describe("another draw of jitter and loss"),
+        timeout_seconds: z.number().int().min(10).max(3600).optional().describe("timeout of the run"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ path, host, join, timeout_seconds, ...rest }) => {
+      try {
+        const given = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+        const report = await netplayReport(where(path), { host, join, ...given, ...(options.godot ? { godot: options.godot } : {}), ...(timeout_seconds !== undefined ? { timeoutMs: timeout_seconds * 1000 } : {}) });
+        const body = formatNetplay(report);
+        return report.ok ? text(body) : failure(body);
+      } catch (error) {
+        if (error instanceof PlayError || error instanceof GodotNotFoundError || error instanceof ProjectNotFoundError) return failure(error.message);
         throw error;
       }
     },
