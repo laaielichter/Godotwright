@@ -1,13 +1,13 @@
 # Installing Godotwright (for AI agents such as Cline)
 
-Godotwright is an MCP server for Godot 4.7 projects. It runs locally over stdio with `npx`; there is nothing to clone or
+Godotwright is an MCP server for Godot 4 projects. It runs locally over stdio with `npx`; there is nothing to clone or
 build, and it needs no API key.
 
 ## Requirements
 
 - Node.js 22.12 or newer (`node --version`).
 - A Godot 4 project (a folder with `project.godot`).
-- Optional: Godot 4.7, for the tools that run the game (`godot_check`, `godot_test`, `godot_play`, `godot_screenshot`,
+- Optional: Godot 4.7 or 4.8, for the tools that run the game (`godot_check`, `godot_test`, `godot_play`, `godot_screenshot`,
   `godot_session`, `godot_perf`). Godotwright finds it on `PATH`, in the usual install folders, or through the `GODOT`
   environment variable. Review, API lookup, the project map, migration, the formatter, the scene merge, bisect, uid
   sync, the log of a game the user ran (`godot_logs`) and the edits work without it.

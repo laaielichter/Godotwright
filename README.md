@@ -36,15 +36,13 @@ Coding agents learned Godot from years of Godot 3 tutorials. They write `yield`,
 invent methods, and wire signals to nodes that are not in the scene. Godotwright is the check between the agent and your
 project: the official Godot 4 API offline, a scored review of every script, headless Godot runs, and safe edits.
 
-## Godot 4.8 compatibility
+## Your Godot version, 4.0 to 4.8
 
-The published npm package, [v0.16.0](https://www.npmjs.com/package/godotwright/v/0.16.0), bundles the Godot 4.7.2 class reference (1,078 classes). The `main` branch bundles Godot 4.8 stable (1,112 classes), and its Linux integration suite runs against Godot 4.7.2 and 4.8. The 4.8 class reference is not in the published npm package yet. Headless checks use your installed engine.
-
-On `main` every project is checked against **its own** Godot version, from 4.0 to 4.8 (the one in `project.godot`): the class
-reference of all nine releases is bundled, about 120 KB on top of the newest. `Trail3D` in a 4.7 project is an error that says
+Every project is checked against **its own** Godot version, from 4.0 to 4.8 (the one in `project.godot`): the class
+reference of all nine releases is bundled. `Trail3D` in a 4.7 project is an error that says
 "New in Godot 4.8", a typed `Dictionary[K, V]` in a 4.3 project too, and `godot_api` gives the signature your version has.
 `godotwright review --target 4.8` says what breaks when you move, and `godotwright api changes:4.7..4.8` what is new.
-[How it is checked](docs/reference.md#the-api-of-your-godot-version)
+The integration tests run in Godot 4.7.2 and 4.8 on Linux. [How it is checked](docs/reference.md#the-api-of-your-godot-version)
 
 ## Install in your agent
 
@@ -128,6 +126,16 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | is asked why the game runs slow | guesses at draw calls and shadows | the `perf` skill measures frame times, then hands rendering cost to the [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) |
 
 ## What is new
+
+### New in 0.17.0
+
+- **The API of your own Godot version**, 4.0 to 4.8, in the review, the lookups and the edits: what came later is an
+  error that names the release. `review --target 4.8` says what breaks when you move.
+- **`godot_world`**: a whole 3D world looked over for what floats, is buried, placed twice, flickers or has no collision,
+  also when code builds it.
+- **Godot 4.8 upgrade rules**, each measured in both engines, and new projects for the Godot you have.
+
+See [0.17.0 in the changelog](CHANGELOG.md#0170-your-godot-version-and-the-whole-world-66-tools) for the full list.
 
 ### New in 0.16.0
 
@@ -533,7 +541,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.16.0
+      - uses: laaielichter/godotwright@v0.17.0
         with: { comment: "true" }
 ```
 

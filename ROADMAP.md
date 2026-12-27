@@ -5,7 +5,7 @@ It works with any coding agent (Claude, Codex and others) and any LLM, cheap or 
 The goal: agents build better Godot games with Godotwright than without it, aiming for the quality bar of an established studio.
 
 - **License:** MIT
-- **Target engine:** Godot 4.7.x (4.7.2 at time of writing)
+- **Target engine:** Godot 4, checked against the version of each project (4.0 to 4.8); tested in 4.7.2 and 4.8
 - **Stack:** Node.js + TypeScript
 - **Distribution:** npm package + official MCP Registry
 

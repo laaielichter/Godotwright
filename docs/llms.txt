@@ -1,6 +1,6 @@
 # Godotwright
 
-> Godotwright is an MCP server, CLI and Claude Code plugin that makes coding agents (Claude Code, Codex, and any agent that speaks MCP or can run a shell command) better at Godot 4.7. It gives them the real Godot 4.7 API offline, a map of the project, headless Godot checks, a seeded monkey that plays the game and shrinks each failure to the smallest input, an AAA review of GDScript (163 rules, with dead code and Input Map, audio bus and export-target checks), a git merge driver that merges scenes and resources by meaning, a bisect that finds the commit that broke it, scene, TileMap and animation edits in the files, a GDScript formatter, C# checks, an optional editor addon, and tools to build, view and check 3D models (.glb) from code. 65 MCP tools; `--lean` offers two tools that run all of them. MIT licensed, runs with `npx -y godotwright`.
+> Godotwright is an MCP server, CLI and Claude Code plugin that makes coding agents (Claude Code, Codex, and any agent that speaks MCP or can run a shell command) better at Godot 4. It gives them the real API of the project's Godot version (4.0 to 4.8) offline, a map of the project, headless Godot checks, a seeded monkey that plays the game and shrinks each failure to the smallest input, an AAA review of GDScript (163 rules, with dead code and Input Map, audio bus and export-target checks), a git merge driver that merges scenes and resources by meaning, a bisect that finds the commit that broke it, scene, TileMap and animation edits in the files, a GDScript formatter, C# checks, an optional editor addon, and tools to build, view and check 3D models (.glb) from code. 65 MCP tools; `--lean` offers two tools that run all of them. MIT licensed, runs with `npx -y godotwright`.
 
 Install and connect: `npx -y godotwright mcp --tier cheap` (short output, strict steps, for small models) or `--tier premium` (full detail). It is also listed in the official MCP Registry as io.github.laaielichter/godotwright. One-step installs: Claude Code plugin `/plugin install godotwright --marketplace laaielichter/Godotwright` (adds hooks that review every Godot file the agent edits, skills for the Godot workflow, debugging, performance, vehicles, large worlds, 3D models and patches to shipped games, /godotwright:review, /godotwright:port, /godotwright:learn and /godotwright:dream, and eight subagents: godot-reviewer, godot-debugger, godot-migrator, godot-performance, godot-shader-specialist, godot-model-builder, godot-test-engineer and godot-dreamer), Claude Desktop bundle `godotwright.mcpb` from the latest GitHub release, Gemini CLI `gemini extensions install https://github.com/laaielichter/Godotwright`, and one-click links for Cursor and VS Code on the [install page](https://laaielichter.github.io/Godotwright/install.html).
 
@@ -60,13 +60,21 @@ Install and connect: `npx -y godotwright mcp --tier cheap` (short output, strict
 
 `godotwright deps unused|why <file>|of <file>|cycles|graph [file] [--depth n] [--later] [--path dir]` (godot_deps): follows what loads what from where the game starts (main scene, autoloads, every res:// path in project.godot, export include filters, the shipped file list in godotwright.json, add-ons, tests, editor scripts) through ext_resource, preload, load, class_name, folders and file names the code builds paths from, textures next to models and import settings. `unused` lists files nothing reaches, biggest first; `why` gives the chain from the game to a file; `of` lists what a scene loads with it and what it can load later; `cycles` finds scenes that load each other through ext_resource, which Godot cannot load (it says "[ext_resource] referenced non-existent resource" about a file that is there). `graph` draws a Mermaid dependency diagram from the specified file or the main scene, with a depth limit and optional runtime loads.
 
+## The API of the project's Godot version
+
+`godotwright api <Class|Class.member|@annotation>` (godot_api): the official class reference as the project's Godot version (4.0 to 4.8, from config/features) has it, offline: signature, defaults, since when, how a later release changes it. A name from a later release is an error that says which. `--target 4.5` answers for another release, `api changes:4.7..4.8[:Class]` lists what differs. `godotwright review --target 4.8` finds what breaks in a project when it moves.
+
 ## Godot's own view of a script
 
-`godotwright code diagnostics|hover|definition|completion <file> [--line n --column n] [--code file|-]` (godot_code): asks Godot 4.7's own GDScript language server, started headless as an editor and kept warm for 10 minutes: diagnostics at the project's warning levels, the inferred type or signature under the cursor, where a name is defined, what can follow. `--code` analyses text that is not saved yet.
+`godotwright code diagnostics|hover|definition|completion <file> [--line n --column n] [--code file|-]` (godot_code): asks Godot's own GDScript language server, started headless as an editor and kept warm for 10 minutes: diagnostics at the project's warning levels, the inferred type or signature under the cursor, where a name is defined, what can follow. `--code` analyses text that is not saved yet.
+
+## Whole 3D worlds
+
+`godotwright world [path]` (godot_world): runs a 3D scene (`--scene`, `--frames` for a world that code builds) and reports what hangs in the air, lies under the ground or inside something else, is placed twice, flickers, does not meet at a tile border or has no collision, each with node and position. `--ignore "*cloud*"` leaves out what is meant that way; exit code 1 on warnings.
 
 ## Shaders
 
-`godotwright shader [path]` (godot_shader): reviews every shader against Godot 4.7's shader tables and compiles it with Godot headless (`Shader.get_rid()` runs the full shader compiler without a GPU), errors as file:line; `check` compiles every .gdshader headless too. `--gpu` (godot_shader `gpu: true`) adds the GPU pass. `godotwright shaders [path]` (and `check --shaders`, godot_check `shaders: true`) is that GPU pass: it draws every spatial, canvas_item, particles and sky shader on the Compatibility renderer (xvfb-run on Linux without a display), parses fog shaders, and reports errors at the line in the .gdshader, .gdshaderinc or .tres/.tscn, with the Godot 4 form of Godot 3 code; it adds what only the GPU driver rejects (a uniform block that is too big, a sampler array indexed by a variable).
+`godotwright shader [path]` (godot_shader): reviews every shader against the shader tables of the project's Godot version and compiles it with Godot headless (`Shader.get_rid()` runs the full shader compiler without a GPU), errors as file:line; `check` compiles every .gdshader headless too. `--gpu` (godot_shader `gpu: true`) adds the GPU pass. `godotwright shaders [path]` (and `check --shaders`, godot_check `shaders: true`) is that GPU pass: it draws every spatial, canvas_item, particles and sky shader on the Compatibility renderer (xvfb-run on Linux without a display), parses fog shaders, and reports errors at the line in the .gdshader, .gdshaderinc or .tres/.tscn, with the Godot 4 form of Godot 3 code; it adds what only the GPU driver rejects (a uniform block that is too big, a sampler array indexed by a variable).
 
 ## Visual tests
 
@@ -106,7 +114,7 @@ Install and connect: `npx -y godotwright mcp --tier cheap` (short output, strict
 
 ## Scene edits
 
-`godotwright scene add|remove|set|connect|disconnect|script <scene.tscn> ...` (godot_scene_edit with op add_node, remove_node, set, connect, disconnect, attach_script): changes a scene with checks against Godot 4.7 and the node's script, touching only those lines. Node paths are relative to the root ("."). Dry run first, `--write` (write: true) applies.
+`godotwright scene add|remove|set|connect|disconnect|script <scene.tscn> ...` (godot_scene_edit with op add_node, remove_node, set, connect, disconnect, attach_script): changes a scene with checks against the project's Godot version and the node's script, touching only those lines. Node paths are relative to the root ("."). Dry run first, `--write` (write: true) applies.
 
 ## Merge scenes by meaning
 
@@ -130,7 +138,7 @@ All are dry runs until `--write` (MCP `write: true`), and `godotwright undo` tak
 ## Metrics, new files, presets, translations
 
 `godotwright metrics complexity|signals|stats` (godot_metrics): cyclomatic complexity per function with a grade (A to F); the signal flow (who emits, who connects) with signals never emitted, never connected and connections to a missing method, `--mermaid` for a flowchart; project statistics and the heaviest scenes.
-`godotwright new project|script|shader` (godot_new): a new Godot 4.7 project (2d, 3d or ui; `--dotnet` for C#), a typed script from a template that passes the review (.gd or .cs), or a shader.
+`godotwright new project|script|shader` (godot_new): a new project for the installed Godot, 4.7 or 4.8 (2d, 3d or ui; `--dotnet` for C#), a typed script from a template that passes the review (.gd or .cs), or a shader.
 `godotwright preset list|add|set|remove` (godot_preset): export presets in export_presets.cfg without the editor. `godotwright translations list|add|remove|check` (godot_translations): registered translation files, and a CSV checked against the tr() keys the code uses.
 
 ## API docs, UI and export-target review, prompts

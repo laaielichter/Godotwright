@@ -9,7 +9,7 @@
     {
       "name": "godotwright",
       "source": "./plugins/godotwright",
-      "description": "Offline Godot 4.7 API, project map, headless checks, safe edits, scene merges, a GDScript formatter, C# checks, tests, play-testing, seeded random playtests, 3D models and an AAA GDScript review."
+      "description": "The API of your Godot version (4.0 to 4.8) offline, project map, headless checks, safe edits, scene merges, a GDScript formatter, C# checks, tests, play-testing, seeded random playtests, 3D models and an AAA GDScript review."
     }
   ]
 }
