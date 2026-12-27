@@ -1,8 +1,7 @@
-import { IDENT, splitAnnotations, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
+import { IDENT, splitAnnotations, splitStatements, statementSpans, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { uncollapsed } from "../long-lines.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
-import { splitStatements, statementSpans } from "./api.js";
 import { bodyOf } from "./performance.js";
 import { opensMultilineLambda, withoutInlineLambdaBodies } from "./pitfalls.js";
 

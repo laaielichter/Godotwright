@@ -3,7 +3,7 @@ import { resolveResPath } from "../../project/files.js";
 import { comesIn, newerNote, versionNote } from "../../api/history.js";
 import { removedMember, renamedMember } from "../../api/removed.js";
 import { NEWEST_GODOT } from "../../version.js";
-import { matchingParen, splitAnnotations, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
+import { matchingParen, splitAnnotations, splitStatements, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
 import { docType, native, VALUE_TYPES, type ClassModel, type GType, type MemberResult, type ProjectModel } from "../model.js";
 import { closeIndex, isIdent, KEYWORDS, tokenize, type Token } from "../tokens.js";
@@ -130,46 +130,6 @@ export interface ApiCheckOptions {
   inputActionsOpen?: boolean;
   /** The project moves to Godot 4.7 from an older release: also report what only may break (see checks/version.ts). */
   migrating?: boolean;
-}
-
-/**
- * Statements joined with `;` on one line (`var a := f(); var b := g()`) as statements of their own, so a local declared
- * after a `;` is known. `code` has string contents blanked, so a `;` inside a string does not split.
- */
-export function splitStatements(lines: LogicalLine[]): LogicalLine[] {
-  return Array.from(statementSpans(lines), ({ line, start, end }) => {
-    if (start === 0 && end === line.code.length) return line;
-    return {
-      text: line.text.slice(start, end),
-      code: line.code.slice(start, end),
-      line: line.line,
-      endLine: line.endLine,
-      indent: line.indent,
-    };
-  });
-}
-
-/** The trimmed statement spans in each original logical line. */
-export function* statementSpans(lines: LogicalLine[]): Iterable<{ line: LogicalLine; start: number; end: number }> {
-  for (const ll of lines) {
-    if (!ll.code.includes(";")) {
-      yield { line: ll, start: 0, end: ll.code.length };
-      continue;
-    }
-    let depth = 0;
-    let start = 0;
-    for (let i = 0; i <= ll.code.length; i++) {
-      const c = ll.code[i];
-      if (i === ll.code.length || (c === ";" && depth === 0)) {
-        const code = ll.code.slice(start, i);
-        const offset = i - code.trimStart().length;
-        const text = ll.text.slice(offset, i).trimEnd();
-        if (text) yield { line: ll, start: offset, end: offset + text.length };
-        start = i + 1;
-      } else if (c === "(" || c === "[" || c === "{") depth++;
-      else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
-    }
-  }
 }
 
 export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheckOptions): Finding[] {

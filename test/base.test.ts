@@ -286,6 +286,36 @@ describe("statements joined with a semicolon", () => {
   });
 });
 
+describe("members joined with a semicolon", () => {
+  it("each have their own type and value", () => {
+    const script = outlineScript('extends Node\nvar a: Thread; var why := "x"; const N := 3\nvar on := false; var cells := {}\nfunc f() -> void: pass; pass\nvar p: int: set(v): p = v; print(p)\n');
+    expect(script.variables.map((v) => [v.name, v.type])).toEqual([["a", "Thread"], ["why", undefined], ["on", undefined], ["cells", undefined], ["p", "int"]]);
+    expect(script.constants.map((c) => c.name)).toEqual(["N"]);
+    expect(script.functions.map((f) => f.name)).toEqual(["f"]);
+  });
+
+  it("are checked against their own type", () => {
+    const root = makeProject({
+      "project.godot": PROJECT("Semi").replace('run/main_scene="res://main.tscn"\n', ""),
+      "a.gd": "extends Node\nvar on := false; var cells := {}\nvar worker: Thread; var why := true\n\n\nfunc f() -> int:\n\tworker = Thread.new()\n\twhy = on\n\tcells.clear()\n\ton.clear()\n\treturn cells.size()\n",
+    });
+    const errors = reviewProject(root).findings.filter((f) => f.severity === "error" && f.file === "res://a.gd");
+    expect(errors.map((f) => [f.rule, f.line])).toEqual([["api/unknown-member", 10]]);
+  });
+});
+
+describe("members with the same name on the same line of two scripts", () => {
+  it("do not take each other's type", () => {
+    const root = makeProject({
+      "project.godot": PROJECT("Same").replace('run/main_scene="res://main.tscn"\n', ""),
+      "a.gd": "extends Node\nvar _built := false\n\n\nfunc f() -> bool:\n\treturn _built and not _built\n\n\nfunc g() -> void:\n\tprint(_built.size())\n",
+      "b.gd": "extends Node\nvar _built := {}\n\n\nfunc f() -> int:\n\t_built.clear()\n\treturn _built.size()\n",
+    });
+    const errors = reviewProject(root).findings.filter((f) => f.rule === "api/unknown-member");
+    expect(errors.map((f) => [f.file, f.line])).toEqual([["res://a.gd", 10]]);
+  });
+});
+
 describe("constants that alias an inner class of another script", () => {
   it("work as types", () => {
     const root = makeProject({

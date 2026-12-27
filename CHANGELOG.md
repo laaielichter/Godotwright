@@ -2,6 +2,13 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## Unreleased
+
+### Fixed
+
+- The review no longer gives a member the type of a member with the same name on the same line of another script. In a game of 2,080 scripts that was a false `api/unknown-member` error at 66 places (`_built.keys()` on a "bool").
+- Members joined with `;` on one line (`var worker: Thread; var reason := "x"`) are read as members of their own, with their own type. Before, the first took the rest of the line as its type and the others were unknown.
+
 ## 0.18.0 (save files and multiplayer, tested where they break: 68 tools)
 
 ### New

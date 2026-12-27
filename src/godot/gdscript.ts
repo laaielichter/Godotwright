@@ -118,6 +118,73 @@ function re(strings: TemplateStringsArray, ...values: string[]): RegExp {
   return new RegExp(String.raw(strings, ...values), "u");
 }
 
+/**
+ * Statements joined with `;` on one line (`var a := f(); var b := g()`) as statements of their own, so a local declared
+ * after a `;` is known. `code` has string contents blanked, so a `;` inside a string does not split.
+ */
+export function splitStatements(lines: LogicalLine[]): LogicalLine[] {
+  return Array.from(statementSpans(lines), ({ line, start, end }) => {
+    if (start === 0 && end === line.code.length) return line;
+    return {
+      text: line.text.slice(start, end),
+      code: line.code.slice(start, end),
+      line: line.line,
+      endLine: line.endLine,
+      indent: line.indent,
+    };
+  });
+}
+
+/** The trimmed statement spans in each original logical line. */
+export function* statementSpans(lines: LogicalLine[]): Iterable<{ line: LogicalLine; start: number; end: number }> {
+  for (const ll of lines) {
+    if (!ll.code.includes(";")) {
+      yield { line: ll, start: 0, end: ll.code.length };
+      continue;
+    }
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i <= ll.code.length; i++) {
+      const c = ll.code[i];
+      if (i === ll.code.length || (c === ";" && depth === 0)) {
+        const code = ll.code.slice(start, i);
+        const offset = i - code.trimStart().length;
+        const text = ll.text.slice(offset, i).trimEnd();
+        if (text) yield { line: ll, start: offset, end: offset + text.length };
+        start = i + 1;
+      } else if (c === "(" || c === "[" || c === "{") depth++;
+      else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    }
+  }
+}
+
+/**
+ * The member declarations of one line at class level: `var a: Node; var b := 0` holds two. A line that opens a block (a
+ * function, a class, a property with an accessor) stays whole: what follows its `;` belongs to the block.
+ */
+function memberStatements(ll: LogicalLine): LogicalLine[] {
+  if (!ll.code.includes(";")) return [ll];
+  const out: LogicalLine[] = [];
+  for (const { start, end } of statementSpans([ll])) {
+    const opensBlock = /\b(?:func|class)\b|:\s*(?:get|set)\b/.test(ll.code.slice(start, end));
+    const stop = opensBlock ? ll.code.length : end;
+    out.push({ ...ll, text: ll.text.slice(start, stop), code: ll.code.slice(start, stop) });
+    if (opensBlock) break;
+  }
+  return out;
+}
+
+/** The text after `var name` or `const name` where that member is declared, also when it is not the first on its line. */
+export function declarationTail(script: ScriptOutline, line: number, name: string): string | undefined {
+  const ll = script.logicalLines.find((l) => l.line === line);
+  if (!ll) return undefined;
+  for (const statement of memberStatements(ll)) {
+    const match = re`\b(?:var|const)\s+(${IDENT})\s*`.exec(statement.text);
+    if (match?.[1] === name) return statement.text.slice(match.index + match[0].length);
+  }
+  return undefined;
+}
+
 /** Splits source into logical statements, joining bracketed and `\`-continued lines. */
 export function logicalLines(source: string): LogicalLine[] {
   const out: LogicalLine[] = [];
@@ -396,72 +463,74 @@ export function outlineScript(source: string): ScriptOutline {
   const stack: Block[] = [];
   let pending: string[] = [];
 
-  for (const ll of lines) {
-    script.preloads.push(...resourceRefs(ll));
+  for (const line of lines) {
+    script.preloads.push(...resourceRefs(line));
 
-    while (stack.length > 0 && stack[stack.length - 1]!.indent >= ll.indent) stack.pop();
+    while (stack.length > 0 && stack[stack.length - 1]!.indent >= line.indent) stack.pop();
     for (const block of stack) {
-      if (block.kind === "func") block.info.endLine = ll.endLine;
-      else if (block.kind === "class") block.outline.endLine = ll.endLine;
+      if (block.kind === "func") block.info.endLine = line.endLine;
+      else if (block.kind === "class") block.outline.endLine = line.endLine;
     }
 
     const top = stack[stack.length - 1];
     if (top && top.kind !== "class") continue;
     const owner: ClassOutline = top ? top.outline : script;
 
-    const { annotations, rest } = splitAnnotations(ll.text);
-    for (const annotation of annotations) {
-      const name = re`^@(${IDENT})`.exec(annotation)?.[1] ?? "";
-      const args = /\(([\s\S]*)\)$/.exec(annotation)?.[1] ?? "";
-      if (!top && name === "tool") script.tool = true;
-      else if (!top && name === "icon") script.icon = unquote(args.trim());
-      else if (!STANDALONE_ANNOTATIONS.has(name)) pending.push(annotation);
-    }
-    if (rest === "") continue;
-    const ann = pending;
-    pending = [];
+    for (const ll of memberStatements(line)) {
+      const { annotations, rest } = splitAnnotations(ll.text);
+      for (const annotation of annotations) {
+        const name = re`^@(${IDENT})`.exec(annotation)?.[1] ?? "";
+        const args = /\(([\s\S]*)\)$/.exec(annotation)?.[1] ?? "";
+        if (!top && name === "tool") script.tool = true;
+        else if (!top && name === "icon") script.icon = unquote(args.trim());
+        else if (!STANDALONE_ANNOTATIONS.has(name)) pending.push(annotation);
+      }
+      if (rest === "") continue;
+      const ann = pending;
+      pending = [];
 
-    const member = parseMember(rest, ll, ann);
-    if (!member) continue;
-    if (!top && ann.includes("@abstract") && (member.kind === "class_name" || member.kind === "extends")) {
-      script.abstract = true;
-    }
-    switch (member.kind) {
-      case "class_name":
-        owner.className = member.name;
-        if (member.extends) owner.extends = member.extends;
-        break;
-      case "extends":
-        owner.extends = member.extends;
-        break;
-      case "signal":
-        owner.signals.push(member.info);
-        break;
-      case "enum":
-        owner.enums.push(member.info);
-        break;
-      case "const":
-        owner.constants.push(member.info);
-        break;
-      case "var":
-        owner.variables.push(member.info);
-        if (member.block) stack.push({ kind: "property", indent: ll.indent });
-        break;
-      case "func":
-        owner.functions.push(member.info);
-        stack.push({ kind: "func", indent: ll.indent, info: member.info });
-        break;
-      case "class": {
-        const inner: InnerClass = {
-          ...emptyClass(),
-          name: member.name,
-          extends: member.extends,
-          line: ll.line,
-          endLine: ll.endLine,
-        };
-        owner.innerClasses.push(inner);
-        stack.push({ kind: "class", indent: ll.indent, outline: inner });
-        break;
+      const member = parseMember(rest, ll, ann);
+      if (!member) continue;
+      if (!top && ann.includes("@abstract") && (member.kind === "class_name" || member.kind === "extends")) {
+        script.abstract = true;
+      }
+      switch (member.kind) {
+        case "class_name":
+          owner.className = member.name;
+          if (member.extends) owner.extends = member.extends;
+          break;
+        case "extends":
+          owner.extends = member.extends;
+          break;
+        case "signal":
+          owner.signals.push(member.info);
+          break;
+        case "enum":
+          owner.enums.push(member.info);
+          break;
+        case "const":
+          owner.constants.push(member.info);
+          break;
+        case "var":
+          owner.variables.push(member.info);
+          if (member.block) stack.push({ kind: "property", indent: ll.indent });
+          break;
+        case "func":
+          owner.functions.push(member.info);
+          stack.push({ kind: "func", indent: ll.indent, info: member.info });
+          break;
+        case "class": {
+          const inner: InnerClass = {
+            ...emptyClass(),
+            name: member.name,
+            extends: member.extends,
+            line: ll.line,
+            endLine: ll.endLine,
+          };
+          owner.innerClasses.push(inner);
+          stack.push({ kind: "class", indent: ll.indent, outline: inner });
+          break;
+        }
       }
     }
   }
