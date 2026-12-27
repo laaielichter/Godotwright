@@ -127,12 +127,15 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
-### Next release (on `main`)
+### New in 0.18.0
 
 - **`godot_saves`**: does a saved game survive? Save, load, compare, then the same file missing, empty, cut off, garbled
   and without each key, and the saves of your earlier versions.
 - **`godot_netplay`**: your multiplayer game against itself: a server and clients over a network with delay and loss, a
   late join, a broken connection, and every difference with the server.
+- **`godot_world`** also names agents and places that no path reaches on the navigation mesh.
+
+See [0.18.0 in the changelog](CHANGELOG.md#0180-save-files-and-multiplayer-tested-where-they-break-68-tools) for the full list.
 
 ### New in 0.17.0
 
@@ -548,7 +551,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.17.0
+      - uses: laaielichter/godotwright@v0.18.0
         with: { comment: "true" }
 ```
 
