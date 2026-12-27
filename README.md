@@ -127,6 +127,11 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.18.1
+
+The tools that run your game now work in Godot 4.3 and 4.4 too, and the review reports an assignment to a constant.
+See [0.18.1 in the changelog](CHANGELOG.md#0181-running-games-in-godot-43-and-44).
+
 ### New in 0.18.0
 
 - **`godot_saves`**: does a saved game survive? Save, load, compare, then the same file missing, empty, cut off, garbled
@@ -551,7 +556,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.18.0
+      - uses: laaielichter/godotwright@v0.18.1
         with: { comment: "true" }
 ```
 
