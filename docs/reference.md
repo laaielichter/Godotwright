@@ -1193,6 +1193,7 @@ or a script built the world. Exit code 1 when there are warnings.
 | `world/hidden-inside` | wholly inside a closed body whose faces look outward |
 | `world/seam` | the borders of two ground tiles (20 m or more) run along each other at another height |
 | `world/no-collision` | something as large as a person without a collider anywhere on its surface, in a scene with a body that moves (not for names such as grass, water or decal) |
+| `world/navigation` | with a NavigationRegion3D: what a NavigationAgent3D moves that stands where no path leads (or none leads back), or beside the mesh; as info, an Area3D on such a part and the parts themselves. Paths are Godot's own, so NavigationLink3D and region edges count |
 | `world/far-from-origin` | objects more than 8192 m from the origin, with how coarse a 32-bit position is there |
 
 What repeats (`Coin1`, `Coin12`, the copies of a MultiMesh) is one line with a count. Levels of detail that share a place,

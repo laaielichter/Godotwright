@@ -1,3 +1,4 @@
+import { auditNavigation, type NavFacts } from "./navigation.js";
 import { apply, boxCenter, boxesTouch, boxSize, Columns, cross, determinant, dot, grow, overlapArea, Placed, TriMesh, volume, type Box, type Vec3, type Xform } from "./geometry.js";
 
 /**
@@ -6,7 +7,7 @@ import { apply, boxCenter, boxesTouch, boxSize, Columns, cross, determinant, dot
  * rule reports only what the numbers settle; what may be meant that way is an info.
  */
 
-export type WorldRule = "world/duplicate" | "world/z-fighting" | "world/floating" | "world/buried" | "world/hidden-inside" | "world/seam" | "world/no-collision" | "world/far-from-origin";
+export type WorldRule = "world/duplicate" | "world/z-fighting" | "world/floating" | "world/buried" | "world/hidden-inside" | "world/seam" | "world/no-collision" | "world/navigation" | "world/far-from-origin";
 export type WorldSeverity = "warning" | "info";
 
 export const WORLD_RULES: Record<WorldRule, { title: string; fix: string }> = {
@@ -17,6 +18,7 @@ export const WORLD_RULES: Record<WorldRule, { title: string; fix: string }> = {
   "world/hidden-inside": { title: "Inside another solid object", fix: "Move it out, or delete it: it is drawn and never seen." },
   "world/seam": { title: "Ground tiles that do not meet", fix: "Give both tiles the same height at their shared border (the same height source, or stitch the border vertices)." },
   "world/no-collision": { title: "Nothing to bump into", fix: "Give it a StaticBody3D with a shape (import option Generate Physics, or a -col suffix in the model), or ignore it when it is only scenery." },
+  "world/navigation": { title: "Out of reach on the navigation mesh", fix: "Bake the mesh again with what connects the parts in it (stairs and ramps under agent_max_slope and agent_max_climb, doorways wider than twice agent_radius), or join them with a NavigationLink3D; move an agent onto the mesh." },
   "world/far-from-origin": { title: "Far from the world origin", fix: "Shift the world back to the origin when the player gets far (a floating origin), or use a double-precision build of Godot." },
 };
 
@@ -48,6 +50,8 @@ export interface WorldFacts {
   movers: number;
   /** A double-precision build. */
   double?: boolean;
+  /** The navigation mesh, when the scene has one. */
+  navigation?: NavFacts;
 }
 
 export interface WorldFinding {
@@ -78,6 +82,8 @@ const GAP = 0.08;
 /** Two faces closer than this flicker at a few metres. */
 const PLANE = 0.002;
 const MIN_OVERLAP = 0.05;
+/** A direction a little off the axes, so a ray does not run along an edge. */
+const ASKEW: Vec3 = [0.9017, 0.3331, 0.2757];
 /** Beyond this a 32-bit position is rounded to about a millimetre. */
 const FAR = 8192;
 /** Things that are up there on purpose. */
@@ -143,6 +149,15 @@ export function auditWorld(facts: WorldFacts, options: AuditOptions = {}): World
   if (wants("world/seam")) findings.push(...seams(items));
   if (wants("world/no-collision")) findings.push(...noCollision(items, facts.movers));
   if (wants("world/far-from-origin") && !facts.double) findings.push(...farFromOrigin(items));
+  if (facts.navigation && wants("world/navigation")) {
+    findings.push(
+      ...auditNavigation(
+        facts.navigation,
+        (path) => globs.some((g) => g.test(path.split("/").pop()!) || g.test(path)),
+        ([x, y, z]) => [...columns.at(x, z)].some((o) => o.placed.mesh.solid && !o.dynamic && o.placed.hits([x, y + 0.3, z], ASKEW, Math.hypot(...boxSize(o.box)) + 1).length % 2 === 1),
+      ),
+    );
+  }
   const order = Object.keys(WORLD_RULES);
   findings.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "warning" ? -1 : 1) || order.indexOf(a.rule) - order.indexOf(b.rule) || b.count - a.count || a.node.localeCompare(b.node));
   const triangles = items.reduce((n, i) => n + i.placed.mesh.count, 0);
@@ -385,8 +400,6 @@ function buried(items: Item[], hidden: Set<Item>, columns: Columns<Item>): World
 
 function hiddenInside(items: Item[], pairs: [number, number][], twins: Set<string>, hidden: Set<Item>): WorldFinding[] {
   const out: (WorldFinding & { group: string })[] = [];
-  // A little off the axes, so a ray does not run along an edge.
-  const dir: Vec3 = [0.9017, 0.3331, 0.2757];
   for (const [a, b] of pairs) {
     if (twins.has(key(a, b))) continue;
     for (const [inner, outer] of [[items[a]!, items[b]!], [items[b]!, items[a]!]] as const) {
@@ -397,7 +410,7 @@ function hiddenInside(items: Item[], pairs: [number, number][], twins: Set<strin
       const points: Vec3[] = [boxCenter(i)];
       for (let n = 0; n < 8; n++) points.push([i[n & 1 ? 3 : 0], i[n & 2 ? 4 : 1], i[n & 4 ? 5 : 2]]);
       const length = Math.hypot(...boxSize(o)) + 1;
-      if (outer.placed.touches(i) || !points.every((p) => outer.placed.hits(p, dir, length).length % 2 === 1)) continue;
+      if (outer.placed.touches(i) || !points.every((p) => outer.placed.hits(p, ASKEW, length).length % 2 === 1)) continue;
       hidden.add(inner);
       out.push({ rule: "world/hidden-inside", severity: "warning", node: label(inner), message: `${label(inner)} is wholly inside ${label(outer)}, a closed body: nobody can see it`, at: boxCenter(i), count: 1, group: `${parentOf(inner.path)}|${inner.name}|${parentOf(outer.path)}` });
       break;

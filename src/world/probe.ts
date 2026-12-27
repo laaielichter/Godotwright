@@ -31,6 +31,8 @@ const MAX_INSTANCES: int = ${o.maxInstances}
 const MAX_TRIANGLES: int = ${o.maxTriangles}
 ## Points tried per mesh when looking for a collider on its surface.
 const SAMPLES: int = 12
+const MAX_POLYGONS: int = 100000
+const MAX_THINGS: int = 300
 
 var _meshes: Array[Dictionary] = []
 var _faces: Array[PackedVector3Array] = []
@@ -43,6 +45,10 @@ var _too_big: int = 0
 var _blind: int = 0
 var _loose: bool = false
 var _world: World3D = null
+## Polygons of the navigation meshes: their corners, the region each is in, and the polygon it is joined to.
+var _nav_corners: Array[PackedVector3Array] = []
+var _nav_region: Array[String] = []
+var _nav_parent: PackedInt64Array = PackedInt64Array()
 var _data: FileAccess = null
 var _offset: int = 0
 var _inside: Dictionary = {}
@@ -72,14 +78,157 @@ func _run() -> void:
 	_world = root.find_world_3d()
 	_walk(root, false, false)
 	_data.close()
+	var navigation: Dictionary = await _navigation()
 	var out: FileAccess = FileAccess.open(JSON_FILE, FileAccess.WRITE)
 	out.store_string(JSON.stringify({
 		"meshes": _meshes, "instances": _instances, "movers": _movers, "dropped": _dropped, "too_big": _too_big, "blind": _blind,
 		"double": OS.has_feature("double"), "scene": current_scene.name,
-	}))
+	}.merged({} if navigation.is_empty() else {"navigation": navigation})))
 	out.close()
 	print("%s ok" % MARK)
 	quit()
+
+
+
+## The islands of the navigation mesh and what stands on them. Polygons that share an edge are one island; whether one
+## can be reached from another is what Godot's own path search says, links and edge connections included.
+func _navigation() -> Dictionary:
+	var map: RID = _world.navigation_map
+	var regions: Array[NavigationRegion3D] = []
+	for node: Node in root.find_children("*", "NavigationRegion3D", true, false):
+		var region: NavigationRegion3D = node as NavigationRegion3D
+		if region.enabled and region.navigation_mesh != null and region.get_navigation_map() == map and region.navigation_mesh.get_polygon_count() > 0:
+			regions.append(region)
+	if regions.is_empty():
+		return {}
+	# The map takes its regions in over a few physics frames.
+	for i: int in range(10):
+		await physics_frame
+	var corner_ids: Dictionary = {}
+	var edges: Dictionary = {}
+	for region: NavigationRegion3D in regions:
+		var points: PackedVector3Array = region.navigation_mesh.get_vertices()
+		var ids: PackedInt64Array = PackedInt64Array()
+		for i: int in range(points.size()):
+			points[i] = region.global_transform * points[i]
+			var key: Vector3i = Vector3i((points[i] * 50.0).round())
+			if not corner_ids.has(key):
+				corner_ids[key] = corner_ids.size()
+			ids.append(corner_ids[key])
+		for p: int in range(mini(region.navigation_mesh.get_polygon_count(), MAX_POLYGONS - _nav_corners.size())):
+			var polygon: PackedInt32Array = region.navigation_mesh.get_polygon(p)
+			var corners: PackedVector3Array = PackedVector3Array()
+			var number: int = _nav_corners.size()
+			_nav_parent.append(number)
+			for i: int in range(polygon.size()):
+				corners.append(points[polygon[i]])
+				var a: int = ids[polygon[i]]
+				var b: int = ids[polygon[(i + 1) % polygon.size()]]
+				var edge: int = (mini(a, b) << 32) | maxi(a, b)
+				if edges.has(edge):
+					_nav_parent[_nav_top(number)] = _nav_top(edges[edge])
+				edges[edge] = number
+			_nav_corners.append(corners)
+			_nav_region.append(str(_path(region)))
+	var islands: Array[Dictionary] = []
+	var island_of: Dictionary = {}
+	for p: int in range(_nav_corners.size()):
+		var top: int = _nav_top(p)
+		if not island_of.has(top):
+			island_of[top] = islands.size()
+			islands.append({"area": 0.0, "largest": 0.0, "center": Vector3.ZERO, "region": _nav_region[p]})
+		var island: Dictionary = islands[island_of[top]]
+		var corners: PackedVector3Array = _nav_corners[p]
+		var area: float = 0.0
+		var middle: Vector3 = Vector3.ZERO
+		for i: int in range(corners.size()):
+			middle += corners[i] / corners.size()
+			if i >= 2:
+				area += (corners[i] - corners[0]).cross(corners[i - 1] - corners[0]).length() / 2.0
+		island["area"] += area
+		if area > island["largest"]:
+			island["largest"] = area
+			island["center"] = middle
+	var things: Array[Dictionary] = []
+	var start: int = -1
+	var player: String = ""
+	for node: Node in root.find_children("*", "Node3D", true, false):
+		if things.size() >= MAX_THINGS:
+			break
+		var body: Node3D = node as Node3D
+		var is_player: bool = body is CharacterBody3D and (body.is_in_group("player") or body.is_in_group("Player") or str(body.name).to_lower().begins_with("player"))
+		# A plain node that only asks for paths (a helper that draws them) is not somebody who walks.
+		var agent: bool = not body.find_children("*", "NavigationAgent3D", false, false).is_empty() and (body is PhysicsBody3D or not body.find_children("*", "VisualInstance3D", true, false).is_empty())
+		if not agent and not is_player and not body is Area3D:
+			continue
+		var at: Vector3 = body.global_position
+		var near: Vector3 = NavigationServer3D.map_get_closest_point(map, at)
+		var on: int = island_of[_nav_top(_nav_polygon(near))]
+		var aside: float = Vector2(at.x - near.x, at.z - near.z).length()
+		if is_player and start < 0 and aside < 1.0 and absf(at.y - near.y) < 3.0:
+			start = on
+			player = _path(body)
+		if agent or body is Area3D:
+			things.append({"path": _path(body), "kind": "agent" if agent else "area", "at": [at.x, at.y, at.z], "island": on, "aside": aside, "above": at.y - near.y})
+	if start < 0:
+		start = 0
+		for i: int in range(islands.size()):
+			if islands[i]["area"] > islands[start]["area"]:
+				start = i
+	var out: Array[Dictionary] = []
+	for i: int in range(islands.size()):
+		var center: Vector3 = islands[i]["center"]
+		out.append({
+			"area": islands[i]["area"], "at": [center.x, center.y, center.z], "region": islands[i]["region"],
+			"reached": i == start or _nav_leads(map, islands[start]["center"], center),
+			"back": i == start or _nav_leads(map, center, islands[start]["center"]),
+		})
+	var facts: Dictionary = {"regions": regions.size(), "polygons": _nav_corners.size(), "islands": out, "start": start, "things": things}
+	if player != "":
+		facts["player"] = player
+	return facts
+
+
+func _nav_top(polygon: int) -> int:
+	while _nav_parent[polygon] != polygon:
+		_nav_parent[polygon] = _nav_parent[_nav_parent[polygon]]
+		polygon = _nav_parent[polygon]
+	return polygon
+
+
+func _nav_leads(map: RID, from: Vector3, to: Vector3) -> bool:
+	var path: PackedVector3Array = NavigationServer3D.map_get_path(map, from, to, false, 0xFFFFFFFF)
+	return not path.is_empty() and path[path.size() - 1].distance_to(to) < 0.5
+
+
+## The polygon a point of the mesh lies on.
+func _nav_polygon(point: Vector3) -> int:
+	var best: int = 0
+	var least: float = INF
+	for p: int in range(_nav_corners.size()):
+		var corners: PackedVector3Array = _nav_corners[p]
+		for i: int in range(2, corners.size()):
+			var away: float = _nav_distance(point, corners[0], corners[i - 1], corners[i])
+			if away < least:
+				least = away
+				best = p
+		if least < 0.0001:
+			break
+	return best
+
+
+func _nav_distance(point: Vector3, a: Vector3, b: Vector3, c: Vector3) -> float:
+	var normal: Vector3 = (b - a).cross(c - a).normalized()
+	var flat: Vector3 = point - normal * normal.dot(point - a)
+	var inside: bool = normal.dot((b - a).cross(flat - a)) >= 0.0 and normal.dot((c - b).cross(flat - b)) >= 0.0 and normal.dot((a - c).cross(flat - c)) >= 0.0
+	if inside:
+		return flat.distance_to(point)
+	var least: float = INF
+	for side: Array in [[a, b], [b, c], [c, a]]:
+		var from: Vector3 = side[0]
+		var to: Vector3 = side[1]
+		least = minf(least, Geometry3D.get_closest_point_to_segment(point, from, to).distance_to(point))
+	return least
 
 
 func _fail(why: String) -> void:

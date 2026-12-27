@@ -34,6 +34,15 @@ describe.skipIf(!GODOT)("godot_world in a real Godot", () => {
     expect(readdirSync(root).filter((f) => !f.endsWith(".uid")).sort()).toEqual([".godot", "project.godot", "world.gd", "world.tscn"]);
   });
 
+  it("finds who cannot get where on a baked navigation mesh", { timeout: 300_000 }, async () => {
+    const root = join(tempFolder("gw-world-"), "world");
+    cpSync(join(FIXTURES, "world-navigation"), root, { recursive: true });
+    const report = await worldReport(root, { godot: GODOT! });
+    // The guard in the yard, the lookout on the tower with a ladder and the coin in the yard are fine.
+    expect(report.findings.map((f) => `${f.severity} ${f.rule} ${f.node}`)).toEqual(["warning world/navigation LockedIn", "warning world/navigation Outside", "warning world/navigation Stranded", "info world/navigation RoofCoin"]);
+    expect(report.errors).toEqual([]);
+  });
+
   it.skipIf(!DEMOS)("has no warning on the official 3D platformer and squash the creeps", { timeout: 300_000 }, async () => {
     for (const demo of ["3d/platformer", "3d/squash_the_creeps"]) {
       const root = join(tempFolder("gw-world-"), "demo");
