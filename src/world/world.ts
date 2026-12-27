@@ -9,6 +9,7 @@ import { resolveScenePath } from "../project/scene-path.js";
 import { projectRootOf } from "../scan/scan.js";
 import { screen } from "../screenshot/screenshot.js";
 import { auditWorld, place, WORLD_RULES, type WorldAudit, type WorldFacts, type WorldInstance, type WorldRule } from "./audit.js";
+import type { NavFacts } from "./navigation.js";
 import { probeScript, WORLD_MARK } from "./probe.js";
 
 /** A request the audit cannot carry out: no scene, a scene that does not load. */
@@ -103,6 +104,7 @@ interface RawWorld {
   too_big: number;
   blind: number;
   double: boolean;
+  navigation?: NavFacts;
 }
 
 function readFacts(raw: RawWorld, bytes: Buffer): { facts: WorldFacts; notes: string[] } {
@@ -118,6 +120,7 @@ function readFacts(raw: RawWorld, bytes: Buffer): { facts: WorldFacts; notes: st
       instances: raw.instances,
       movers: raw.movers,
       double: raw.double,
+      ...(raw.navigation ? { navigation: raw.navigation } : {}),
     },
     notes,
   };

@@ -174,7 +174,7 @@ node dist/cli.js --help
 - `src/metrics/`: `godot_metrics`: `complexity.ts`, `signals.ts` (signal flow and its three bug lists), `stats.ts`.
 - `src/world/`: `godot_world`: `probe.ts` is the GDScript that writes the triangles of every visible mesh and where each
   object is (a second run with a window when there are MultiMeshes), `geometry.ts` the triangle tree and the tests on
-  it, `audit.ts` the rules (pure, tested without Godot in `test/world.test.ts`), `world.ts` the run and the text. A new
+  it, `audit.ts` the rules (pure, tested without Godot in `test/world.test.ts`), `navigation.ts` the reach on the navigation mesh (fixture `world-navigation`), `world.ts` the run and the text. A new
   rule must stay quiet on `test/fixtures/world`'s look-alikes and on the official 3D demos.
 - `src/saves/`: `godot_saves`: `damage.ts` makes the broken files (pure), `saves.ts` the runs and the text.
   `src/netplay/`: `godot_netplay`: `proxy.ts` is the simulated network (UDP and TCP), `driver.ts` the steps and the GDScript

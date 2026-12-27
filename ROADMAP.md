@@ -249,7 +249,7 @@ Godotwright gets better with every use, without collecting anything personal.
     twice, flickers, does not meet or has no collision. ([docs/reference.md](docs/reference.md#look-over-a-whole-3d-world))
     *Done when:* a world built by code with one of each problem gets exactly those findings in Godot 4.7.2 and 4.8, and the
     official 3D demos no false one.
-    *Not yet:* a picture of each finding; areas nobody can reach; water that runs through a building.
+    *Not yet:* a picture of each finding; water that runs through a building.
 
 42. **What breaks at the player's home.** An agent tests a save by loading the one it just wrote, and multiplayer with two
     windows on one machine. `godot_saves` loads the file as a crash, a full disk or an older version leaves it, and the
