@@ -8,7 +8,7 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 
 - **`godot_saves` and `godotwright saves`: does a saved game survive?** Saves in a `user://` folder of its own, loads in a new run and compares the values you watch; then loads the file missing, empty, cut in half, garbled and, for JSON and ConfigFile, without each key. Each script error is named once, with the files that cause it. `--keep 1.2.0` keeps a save in `.godotwright/saves/`, and every later run loads it again. (#338)
 - **`godot_netplay` and `godotwright netplay`: your multiplayer game against itself.** A server and up to seven clients, headless on this machine, over a network with delay, jitter and loss, each with its own steps, a late join, a leave or a broken connection. At the end the watched values, the spawned nodes and the synchronized properties of every client are compared with the server's. ENet and WebSocket. (#338)
-- **`godot_world` reads the navigation mesh** (`world/navigation`): an agent that no path reaches or that has no way back, an agent beside or under the mesh, and the parts that are cut off, by Godot's own path search. (#339)
+- **`godot_world` reads the navigation mesh** (`world/navigation`): an agent that no path reaches or that has no way back, an agent beside or under the mesh, and the parts that are cut off, by Godot's own path search. (#339, #342)
 
 ### Fixed
 
