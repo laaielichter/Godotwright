@@ -104,7 +104,8 @@ interface RawWorld {
   too_big: number;
   blind: number;
   double: boolean;
-  navigation?: NavFacts;
+  /** `late`: the map was not ready in time. */
+  navigation?: NavFacts | { late: true };
 }
 
 function readFacts(raw: RawWorld, bytes: Buffer): { facts: WorldFacts; notes: string[] } {
@@ -114,13 +115,15 @@ function readFacts(raw: RawWorld, bytes: Buffer): { facts: WorldFacts; notes: st
   if (raw.blind) notes.push(`${raw.blind} MultiMesh nodes were not looked at: Godot only knows where their copies are when it can open a window${process.platform === "linux" ? " (install xvfb)" : ""}`);
   if (raw.dropped) notes.push(`${raw.dropped} objects past the first ${MAX_INSTANCES} were not looked at`);
   if (raw.too_big) notes.push(`${raw.too_big} object${raw.too_big === 1 ? "" : "s"} with an empty mesh or more than ${MAX_TRIANGLES} triangles: not looked at`);
+  const navigation = raw.navigation && "islands" in raw.navigation ? raw.navigation : undefined;
+  if (raw.navigation && !navigation) notes.push("the navigation mesh was not looked at: Godot did not have its map ready in 20 seconds");
   return {
     facts: {
       meshes: raw.meshes.map((m) => ({ name: m.name, tris: floats.subarray(m.offset, m.offset + m.triangles * 9) })),
       instances: raw.instances,
       movers: raw.movers,
       double: raw.double,
-      ...(raw.navigation ? { navigation: raw.navigation } : {}),
+      ...(navigation ? { navigation } : {}),
     },
     notes,
   };
