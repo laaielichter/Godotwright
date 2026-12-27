@@ -465,3 +465,46 @@ describe("api/redefines-native-member", () => {
   });
 });
 
+describe("api/assign-to-constant", () => {
+  it("flags plain and compound assignments to the class's own constants", () => {
+    const script = [
+      "extends Node",
+      "",
+      "const MAX_HEALTH := 100",
+      "const SPEEDS = [1, 2, 3]",
+      "",
+      "func _ready() -> void:",
+      "\tMAX_HEALTH = 150",
+      "\tSPEEDS = [4, 5]",
+      "\tMAX_HEALTH += 10",
+    ].join("\n");
+    expect(findings(script).filter((f) => f.includes("[api/assign-to-constant]"))).toEqual([
+      'res://main.gd:7: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:8: error [api/assign-to-constant] "SPEEDS" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:9: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+    ]);
+  });
+
+  it("stays quiet for comparisons, strings, comments, shadowing locals and inner-class constants", () => {
+    const script = [
+      "extends Node",
+      "",
+      "const MAX_HEALTH := 100",
+      "",
+      "class Inner:",
+      "\tconst LIMIT := 5",
+      "",
+      "func check(MAX_HEALTH: int) -> void:",
+      "\tMAX_HEALTH = 3",
+      "\tif MAX_HEALTH == 100:",
+      "\t\tpass",
+      '\tprint("MAX_HEALTH = 1") # MAX_HEALTH = 1',
+      "\tLIMIT = 6",
+      "",
+      "func shadow() -> void:",
+      "\tvar MAX_HEALTH := 1",
+      "\tMAX_HEALTH = 2",
+    ].join("\n");
+    expect(findings(script).filter((f) => f.includes("[api/assign-to-constant]"))).toEqual([]);
+  });
+});

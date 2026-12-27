@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-173 rules used by `godotwright review`, including checks for shaders and C# scripts.
+174 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -13,6 +13,7 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `api/assign-to-constant` | error | Assignment to a constant | Make it a `var`, or assign to a variable instead. |
 | `api/bind-swaps-arguments` | error | bind() puts the tweened value first | bind() adds its arguments after the caller's; use tween_property(object, "shader_parameter/name", ...) or a lambda. |
 | `api/can-instantiate-script-class` | warning | ClassDB asked about a script class | Look the name up in ProjectSettings.get_global_class_list(): since Godot 4.8 ClassDB.can_instantiate() is false for a class_name. |
 | `api/connect-called-handler` | error | Signal connects a handler call result | Pass the handler itself to connect(), e.g. `connect(_on_pressed)`, instead of calling it. |
