@@ -29,23 +29,10 @@ export function parseCall(text: string, frame: number): GameCall {
   return { frame: m[1] ? Number(m[1]) : frame, node: m[2] ?? ".", method: m[3]!, args };
 }
 
-const text = (s: string): string => JSON.stringify(s);
+export const text = (s: string): string => JSON.stringify(s);
 
-/**
- * The driver (PlayOptions.driver) that makes the calls and, on the frames in `snap`, prints the watched values. A
- * method or node that is not there is printed as `missing`.
- */
-export function callDriver(calls: GameCall[], watch: string[], snap: { frame: number; name: string }[]): { vars: string; funcs: string } {
-  const watched = watch.map((w) => {
-    const dot = w.indexOf(".");
-    return `[${text(w)}, ${text(dot < 0 ? "." : w.slice(0, dot))}, ${text((dot < 0 ? w : w.slice(dot + 1)).replace(/\./g, ":"))}]`;
-  });
-  return {
-    vars: `var CALLS: Array = [${calls.map((c) => `[${c.frame}, ${text(c.node)}, ${text(c.method)}, [${c.args}]]`).join(", ")}]
-var CALL_WATCH: Array = [${watched.join(", ")}]
-var SNAPS: Array = [${snap.map((s) => `[${s.frame}, ${text(s.name)}]`).join(", ")}]
-`,
-    funcs: `func _find(path: String) -> Node:
+/** Finds an autoload, a path from the scene root, or a bare name that is in the scene once. */
+export const FIND_FUNC = `func _find(path: String) -> Node:
 	var scene: Node = current_scene if current_scene != null else _scene
 	if path == ".":
 		return scene
@@ -57,7 +44,40 @@ var SNAPS: Array = [${snap.map((s) => `[${s.frame}, ${text(s.name)}]`).join(", "
 		var named: Array[Node] = scene.find_children(path, "", true, false)
 		if named.size() == 1:
 			found = named[0]
-	return found
+	return found`;
+
+/** The same value: numbers may differ in the last digits a file or a packet keeps. */
+export function sameValue(a: string, b: string | undefined): boolean {
+  if (b === undefined) return false;
+  if (a === b) return true;
+  const number = /-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi;
+  if (a.replace(number, "#") !== b.replace(number, "#")) return false;
+  const [x, y] = [a.match(number) ?? [], b.match(number) ?? []].map((l) => l.map(Number)) as [number[], number[]];
+  return x.every((n, i) => Math.abs(n - y[i]!) <= Math.max(1e-4, Math.abs(n) * 1e-5));
+}
+
+/** Reads "GameState.coins" into its node and property path; undefined when it is not written that way. */
+export function watchParts(text: string): { node: string; prop: string } | undefined {
+  if (!/^[\w@/.%-]+\.[\w.]+$/.test(text)) return undefined;
+  const dot = text.indexOf(".");
+  return { node: text.slice(0, dot), prop: text.slice(dot + 1).replace(/\./g, ":") };
+}
+
+/**
+ * The driver (PlayOptions.driver) that makes the calls and, on the frames in `snap`, prints the watched values. A
+ * method or node that is not there is printed as `missing`.
+ */
+export function callDriver(calls: GameCall[], watch: string[], snap: { frame: number; name: string }[]): { vars: string; funcs: string } {
+  const watched = watch.map((w) => {
+    const { node, prop } = watchParts(w) ?? { node: ".", prop: w };
+    return `[${text(w)}, ${text(node)}, ${text(prop)}]`;
+  });
+  return {
+    vars: `var CALLS: Array = [${calls.map((c) => `[${c.frame}, ${text(c.node)}, ${text(c.method)}, [${c.args}]]`).join(", ")}]
+var CALL_WATCH: Array = [${watched.join(", ")}]
+var SNAPS: Array = [${snap.map((s) => `[${s.frame}, ${text(s.name)}]`).join(", ")}]
+`,
+    funcs: `${FIND_FUNC}
 
 
 func _drive(frame: int) -> void:

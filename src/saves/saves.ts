@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import type { Diagnostic } from "../check/log.js";
-import { callDriver, isCall, parseCall, type GameCall } from "../play/calls.js";
+import { callDriver, isCall, parseCall, sameValue, watchParts, type GameCall } from "../play/calls.js";
 import { parseTimeline, playScene, PlayError, type PlayReport } from "../play/play.js";
 import { isInside } from "../project/files.js";
 import { assertWritable } from "../project/protect.js";
@@ -110,7 +110,7 @@ export async function savesReport(path: string, options: SavesOptions): Promise<
   if (!(Number.isInteger(frames) && frames >= 20 && frames <= 100_000)) throw new PlayError("frames must be a whole number from 20 to 100000");
   if (options.keep !== undefined && !/^[\w.-]+$/.test(options.keep)) throw new PlayError(`keep takes a version name such as 1.2.0, not "${options.keep}"`);
   const watch = options.watch ?? [];
-  for (const w of watch) if (!/^[\w@/.%-]+\.[\w.]+$/.test(w)) throw new PlayError(`cannot read the watched value "${w}": write it as <Autoload or Node/Path>.<property>, e.g. "GameState.coins"`);
+  for (const w of watch) if (!watchParts(w)) throw new PlayError(`cannot read the watched value "${w}": write it as <Autoload or Node/Path>.<property>, e.g. "GameState.coins"`);
   const saving = step(options.save, frames - 20);
   const loading = options.load === undefined ? undefined : step(options.load, 5);
   if (Math.max(saving.last, loading?.last ?? 0) > frames - 5) throw new PlayError(`the save and the load must happen before frame ${frames - 5}: give more frames`);
@@ -170,7 +170,7 @@ export async function savesReport(path: string, options: SavesOptions): Promise<
     report.notes.push(...again.warnings.filter((w) => !report.notes.includes(w)));
     const gone = ((again.data ?? []) as Data[]).find((d) => d.missing);
     if (gone) throw new PlayError(`${gone.missing} cannot be called: ${gone.node ? "the node has no such method" : "there is no such autoload or node"}`);
-    report.values = watch.map((name) => ({ name, saved: saved[name] ?? "<not read>", loaded: back[name] ?? "<not read>", same: saved[name] !== undefined && same(saved[name]!, back[name]) }));
+    report.values = watch.map((name) => ({ name, saved: saved[name] ?? "<not read>", loaded: back[name] ?? "<not read>", same: saved[name] !== undefined && sameValue(saved[name]!, back[name]) }));
     if (!watch.length) report.notes.push("no `watch`: the values after loading were not compared with those that were saved");
     // Errors the good save gives too say nothing about a damaged one.
     const usual = new Set(problemsOf(again));
@@ -248,16 +248,6 @@ function userFolder(data: string): string {
   const logs = files.map((f) => /^(.*)\/logs\/[^/]+$/.exec(f)?.[1]).find(Boolean);
   const first = files[0];
   return logs ? join(data, logs) : first?.includes("/") ? join(data, first.slice(0, first.indexOf("/"))) : data;
-}
-
-/** The same value: numbers may differ in the last digits a text file keeps. */
-export function same(a: string, b: string | undefined): boolean {
-  if (b === undefined) return false;
-  if (a === b) return true;
-  const number = /-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/gi;
-  if (a.replace(number, "#") !== b.replace(number, "#")) return false;
-  const [x, y] = [a.match(number)!, b.match(number)!].map((l) => l.map(Number)) as [number[], number[]];
-  return x.every((n, i) => Math.abs(n - y[i]!) <= Math.max(1e-4, Math.abs(n) * 1e-5));
 }
 
 export function formatSaves(r: SavesReport): string {
