@@ -10,6 +10,10 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 - **`godot_netplay` and `godotwright netplay`: your multiplayer game against itself.** A server and up to seven clients, headless on this machine, over a network with delay, jitter and loss, each with its own steps, a late join, a leave or a broken connection. At the end the watched values, the spawned nodes and the synchronized properties of every client are compared with the server's. ENet and WebSocket. (#338)
 - **`godot_world` reads the navigation mesh** (`world/navigation`): an agent that no path reaches or that has no way back, an agent beside or under the mesh, and the parts that are cut off, by Godot's own path search. (#339)
 
+### Fixed
+
+- `godot_api` with `changes:4.7..4.8` also lists new, gone and changed theme items: 79 of them between 4.7 and 4.8 were left out. Thanks to @17302513901yh-lang (#340, #335).
+
 ## 0.17.0 (your Godot version, and the whole world: 66 tools)
 
 ### New
