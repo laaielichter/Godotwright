@@ -239,8 +239,8 @@ export function formatVersionDiff(query: string, detail: Detail = "brief"): { te
     const lines: string[] = [];
     if (cls.inherits !== before.inherits) lines.push(`  extends ${before.inherits ?? "nothing"} -> ${cls.inherits ?? "nothing"}`);
     for (const list of MEMBER_LISTS) {
-      // Overloads and theme items are left to the class pages.
-      if (list === "constructors" || list === "operators" || list === "themeItems") continue;
+      // Overloads are left to the class pages; theme items diff like other named members.
+      if (list === "constructors" || list === "operators") continue;
       const kind = LIST_KIND[list];
       const then = new Map((before[list] ?? []).map((i) => [i.name, i]));
       const now = new Map((cls[list] ?? []).map((i) => [i.name, i]));
@@ -280,12 +280,13 @@ export function formatVersionDiff(query: string, detail: Detail = "brief"): { te
   return { text: `${out.join("\n")}\n`, ok: true };
 }
 
-const LIST_KIND: Record<"methods" | "annotations" | "members" | "signals" | "constants", ApiEntry["kind"]> = {
+const LIST_KIND: Record<"methods" | "annotations" | "members" | "signals" | "constants" | "themeItems", ApiEntry["kind"]> = {
   methods: "method",
   annotations: "annotation",
   members: "property",
   signals: "signal",
   constants: "constant",
+  themeItems: "theme_item",
 };
 
 /** Upgrade-guide changes that affect a member; an engine property that holds a packed array gets the 4.7 element-write change. */
