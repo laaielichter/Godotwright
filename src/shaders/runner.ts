@@ -1,3 +1,4 @@
+import { RENDERING_METHOD } from "../common/rendering.js";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
 
 /**
@@ -103,7 +104,10 @@ func _process(_delta: float) -> bool:
 
 func _done() -> void:
 	var adapter: String = RenderingServer.get_video_adapter_name()
-	printerr(MARK + "_DONE\\t" + str(_shaders.size()) + "\\t" + RenderingServer.get_current_rendering_driver_name() + "\\t" + RenderingServer.get_current_rendering_method() + "\\t" + adapter)
+	printerr(MARK + "_DONE\\t" + str(_shaders.size()) + "\\t" + (str(RenderingServer.call("get_current_rendering_driver_name")) if RenderingServer.has_method("get_current_rendering_driver_name") else ("opengl3" if RenderingServer.get_rendering_device() == null else "-")) + "\\t" + rendering_method() + "\\t" + adapter)
+
+
+${RENDERING_METHOD}
 
 
 func _name(shader: Shader) -> String:

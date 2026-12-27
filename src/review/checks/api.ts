@@ -1097,7 +1097,10 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       if (found || (type.kind === "script" && runtimeSignals(type.model).has(name))) return;
       if (kind === "property" && dynamicBelow(type)) return;
       // A name an older Godot 4 had (`call("get_zoom_hbox")`): code that supports several versions calls it by name on purpose.
-      if (removedMember(api, type.kind === "native" ? type.name : pm.nativeOf(type.model), name)) return;
+      const nativeName = type.kind === "native" ? type.name : pm.nativeOf(type.model);
+      if (removedMember(api, nativeName, name)) return;
+      // The same for a name a later release brings, asked for first: `if server.has_method("x"): server.call("x")`.
+      if (duckTyped.has(name) && comesIn(api, nativeName, name)) return;
       // A C# or GDExtension class may have it.
       if (!receiver.exact && !onSelf && options.foreignClasses) return;
       if (onSelf && kind === "method") {

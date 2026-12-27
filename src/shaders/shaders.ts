@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { findGodot, godotVersion, runGodot, type RunResult } from "../check/godot.js";
+import { fitRunnersTo } from "../check/runner-file.js";
 import type { Diagnostic } from "../check/log.js";
 import { excludePath } from "../check/checker-script.js";
 import { fromResPath, listProjectFiles, resolveResPath, toResPath, withoutSubResource } from "../project/files.js";
@@ -408,6 +409,7 @@ export async function checkShaders(path: string, options: ShaderCheckOptions = {
   const diagnostics: ShaderDiagnostic[] = [];
   try {
     writeFileSync(script, shaderRunnerSource({ files, exclude: runnerExclude, allow, render: true, fog: false, frames }));
+    fitRunnersTo(version, script);
     const run = await runWithScreen(bin, root, ["-s", RUNNER_RES], timeoutMs);
     ran("render", run);
     // xvfb-run sends Godot's stderr to stdout; with a real display it stays on stderr.
@@ -430,6 +432,7 @@ export async function checkShaders(path: string, options: ShaderCheckOptions = {
     const fogFiles = [...new Set(fogShaders.map((s) => s.file))];
     if (fogFiles.length) {
       writeFileSync(script, shaderRunnerSource({ files: fogFiles, exclude: runnerExclude, allow, render: false, fog: true, frames }));
+      fitRunnersTo(version, script);
       const fogRun = await runGodot(bin, ["--headless", "--path", root, "-s", RUNNER_RES], { cwd: root, timeoutMs });
       ran("fog", fogRun);
       const fogLog = parseShaderLog(fogRun.stderr);

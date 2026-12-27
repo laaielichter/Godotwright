@@ -109,7 +109,8 @@ describe.skipIf(!GODOT)("space and screen questions to a game session", () => {
   it("says where 3D things are, what a ray hits, and what is wrong with the screen", { timeout: 300_000 }, async () => {
     await startSession(root, { godot: GODOT });
     const layout = ((await gameRequest(root, "layout", { root: ".", limit: 60 })).reply["lines"] as string[]).join("\n");
-    expect(layout).toMatch(/Crate {2}pos \(2\.0, 0\.5, 0\.0\) {2}size 1\.00x1\.00x1\.00 m {2}lowest y 0\.00 {2}rests on Ground/);
+    // Before Godot 4.4 a whole float prints without its ".0".
+    expect(layout).toMatch(/Crate {2}pos \(2(?:\.0)?, 0\.5, 0(?:\.0)?\) {2}size 1\.00x1\.00x1\.00 m {2}lowest y 0\.00 {2}rests on Ground/);
     expect(layout).toMatch(/Floating .* floating 1\.80 m above Ground/);
     const ray = (await gameRequest(root, "ray", { from: "Vector3(-3, 10, 0)", to: "Vector3(-3, -10, 0)" })).reply["hit"] as Record<string, unknown>;
     expect(ray).toMatchObject({ hit: true, node: "Ground", position: "Vector3(-3, 0, 0)" });

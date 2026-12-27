@@ -1,6 +1,7 @@
 import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { isAtLeast, versionOf } from "../../src/check/runner-file.js";
 import { netplayReport } from "../../src/netplay/netplay.js";
 import { FIXTURES, tempFolder } from "../helpers.js";
 
@@ -37,7 +38,10 @@ describe.skipIf(!GODOT)("godot_netplay in a real Godot", () => {
     const r = await netplayReport(project(), { ...base, steps: ["client2 150 leave"] });
     expect(r.problems).toEqual([]);
     expect(r.peers.map((p) => p.gone)).toEqual([undefined, undefined, "left"]);
-    expect(r.peers[2]!.errors.join()).toMatch(/res:\/\/player\.gd:\d+: The multiplayer instance isn't currently active/);
+    const errors = r.peers[2]!.errors.join();
+    expect(errors).toMatch(/The multiplayer instance isn't currently active/);
+    // Since Godot 4.5 an error of the engine comes with the script line that caused it.
+    if (isAtLeast((await versionOf(GODOT!))!, 5)) expect(errors).toMatch(/res:\/\/player\.gd:\d+: The multiplayer/);
     expect(r.peers[0]!.peers).toHaveLength(1);
   });
 

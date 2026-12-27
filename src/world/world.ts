@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findGodot, runGodot, type RunResult } from "../check/godot.js";
+import { fitRunners } from "../check/runner-file.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { fromResPath } from "../project/files.js";
@@ -60,11 +61,12 @@ export async function worldReport(path: string, options: WorldOptions = {}): Pro
   const out = mkdtempSync(join(tmpdir(), "godotwright-world-"));
   const script = join(dir, "world.gd");
   /** One run of the scene, with its own files: what the probe read, or undefined when it did not get that far. */
-  const read = async (name: string, bin: string, before: string[]): Promise<{ run: RunResult; raw?: RawWorld; bytes?: Buffer }> => {
+  const read = async (name: string, program: string, before: string[]): Promise<{ run: RunResult; raw?: RawWorld; bytes?: Buffer }> => {
     const json = join(out, `${name}.json`);
     const data = join(out, `${name}.bin`);
     writeFileSync(script, probeScript({ scene, frames, json: json.replace(/\\/g, "/"), data: data.replace(/\\/g, "/"), maxInstances: MAX_INSTANCES, maxTriangles: MAX_TRIANGLES }));
-    const run = await runGodot(bin, [...before, "--path", root, "--fixed-fps", "60", "--script", `res://${DIR}/world.gd`], { cwd: root, timeoutMs });
+    await fitRunners(bin, script);
+    const run = await runGodot(program, [...before, "--path", root, "--fixed-fps", "60", "--script", `res://${DIR}/world.gd`], { cwd: root, timeoutMs });
     try {
       return { run, raw: JSON.parse(readFileSync(json, "utf8")) as RawWorld, bytes: readFileSync(data) };
     } catch {

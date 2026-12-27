@@ -109,7 +109,7 @@ func _write_port_file() -> bool:
 		"pid": OS.get_process_id(),
 		"scene": get_tree().current_scene.scene_file_path if get_tree().current_scene != null else "",
 		"godot_version": str(version.get("string", "")),
-		"renderer": RenderingServer.get_current_rendering_method(),
+		"renderer": LookPasses.rendering_method(),
 		"adapter": RenderingServer.get_video_adapter_name(),
 		"started": Time.get_datetime_string_from_system(true),
 		"protocol": PROTOCOL,
@@ -251,7 +251,7 @@ func _run(client: Client, id: Variant, op: String, args: Dictionary) -> void:
 	match op:
 		"status":
 			var size := get_viewport().get_visible_rect().size
-			result = {"ok": true, "scene": scene.scene_file_path if scene != null else "", "godot": str(Engine.get_version_info().get("string", "")), "renderer": RenderingServer.get_current_rendering_method(), "adapter": RenderingServer.get_video_adapter_name(), "fps": Engine.get_frames_per_second(), "frame": _frame, "uptime_s": (Time.get_ticks_msec() - _started) / 1000.0, "paused": get_tree().paused, "frozen": _freeze_until != 0, "window": [int(size.x), int(size.y)], "pid": OS.get_process_id(), "protocol": PROTOCOL}
+			result = {"ok": true, "scene": scene.scene_file_path if scene != null else "", "godot": str(Engine.get_version_info().get("string", "")), "renderer": LookPasses.rendering_method(), "adapter": RenderingServer.get_video_adapter_name(), "fps": Engine.get_frames_per_second(), "frame": _frame, "uptime_s": (Time.get_ticks_msec() - _started) / 1000.0, "paused": get_tree().paused, "frozen": _freeze_until != 0, "window": [int(size.x), int(size.y)], "pid": OS.get_process_id(), "protocol": PROTOCOL}
 		"perf":
 			var seconds := clampf(float(args.get("seconds", 5.0)), 0.1, 20.0)
 			if bool(args.get("wait", false)):

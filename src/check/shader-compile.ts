@@ -2,6 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup } from "./check.js";
 import { findGodot, godotVersion, runGodot } from "./godot.js";
+import { fitRunnersTo } from "./runner-file.js";
 import { MARKER, parseGodotLog, type Diagnostic } from "./log.js";
 import { IGNORE_WARNINGS } from "./script-warnings.js";
 
@@ -70,6 +71,7 @@ export async function compileShaders(root: string, shaders: ShaderToCompile[], o
   try {
     writeFileSync(join(dir, "shaders.json"), JSON.stringify(shaders.map((s) => (s.code !== undefined ? { path: s.path, code: s.code } : { path: s.path }))));
     writeFileSync(join(dir, "compile.gd"), SHADER_COMPILE_SCRIPT.replace('const MARKER: String', `const MANIFEST: String = "${res}/shaders.json"\nconst MARKER: String`));
+    fitRunnersTo(version, join(dir, "compile.gd"));
     const result = await runGodot(bin, ["--headless", "--path", root, "--script", `${res}/compile.gd`], { cwd: root, timeoutMs: options.timeoutMs ?? 5 * 60_000 });
     const done = new RegExp(`${MARKER}_DONE (\\d+)`).exec(result.stderr);
     const offsets = new Map(shaders.filter((s) => s.embedded).map((s) => [s.path, s.embedded! - 1]));

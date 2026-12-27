@@ -168,6 +168,36 @@ jobs:
           GUT_ADDON: ${{ github.workspace }}/frameworks/gut/addons/gut
           GDUNIT_ADDON: ${{ github.workspace }}/frameworks/gdunit4/addons/gdUnit4
 
+  older:
+    name: Godot ${{ matrix.godot }}, the tools that run a game
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        godot: ["4.3", "4.4.1"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/setup-godot
+        with:
+          version: ${{ matrix.godot }}
+      - name: Virtual screen and software OpenGL
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb xauth libgl1-mesa-dri
+      - name: Integration tests of play, saves, netplay, world, session, screenshot, look, capture and perf
+        run: >-
+          npx vitest run --no-file-parallelism
+          test/integration/play-godot.test.ts test/integration/saves-godot.test.ts
+          test/integration/netplay-godot.test.ts test/integration/world-godot.test.ts
+          test/integration/session-godot.test.ts test/integration/screenshot-godot.test.ts
+          test/integration/look-godot.test.ts test/integration/capture-godot.test.ts
+          test/integration/perf-godot.test.ts test/integration/older-godot.test.ts
+
   agents:
     name: Claude Code and Codex
     runs-on: ubuntu-latest

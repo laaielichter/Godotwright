@@ -1,4 +1,5 @@
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
+import { SIGNAL_RECORDER, SIGNAL_RECORDER_VARS } from "../play/recorder.js";
 
 /** Where the session keeps its files in the project. */
 const DIR = ".godot/godotwright";
@@ -26,6 +27,7 @@ var _frame := 0
 # The step being run: frames left, its first frame, what to sample and when to stop.
 var _step := {}
 var _signal_log: Array = []
+${SIGNAL_RECORDER_VARS}
 var _recorded := {}
 # A ui request in progress: the sizes to try, one per frame, so containers lay out before they are read.
 var _ui := {}
@@ -149,7 +151,7 @@ func _handle(line: String) -> void:
 	var op: String = msg.get("op", "")
 	match op:
 		"status":
-			_send({"id": id, "ok": true, "frame": _frame, "scene": _scene.scene_file_path, "nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), "renderer": RenderingServer.get_current_rendering_method(), "render": DisplayServer.get_name() != "headless"})
+			_send({"id": id, "ok": true, "frame": _frame, "scene": _scene.scene_file_path, "nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), "renderer": LookPasses.rendering_method(), "render": DisplayServer.get_name() != "headless"})
 		"eval":
 			var expr := Expression.new()
 			if expr.parse(msg.get("expr", ""), ["scene", "tree"]) != OK:
@@ -225,13 +227,15 @@ func _record(s: String) -> void:
 	var sig := s if dot < 0 else s.substr(dot + 1)
 	if node == null or not node.has_signal(sig) or _recorded.has(s):
 		return
-	node.connect(sig, _on_signal.bind(s))
+	_hear(node, sig, s)
 	_recorded[s] = true
 
 
-func _on_signal(...args: Array) -> void:
-	var name: String = args.pop_back()
-	_signal_log.append([_frame, name, args.map(func(v: Variant) -> String: return var_to_str(v))])
+func _on_signal(title: String, texts: Array) -> void:
+	_signal_log.append([_frame, title, texts])
+
+
+${SIGNAL_RECORDER}
 
 
 func _ui_resize() -> void:

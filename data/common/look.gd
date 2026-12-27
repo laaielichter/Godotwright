@@ -20,6 +20,13 @@ const ID_SHADER_2D := "shader_type canvas_item;\nrender_mode unshaded;\nuniform 
 var _restore: Array = []
 
 
+## The renderer of this run. Before Godot 4.4 the server does not say: Compatibility is the one without a RenderingDevice.
+static func rendering_method() -> String:
+	if RenderingServer.has_method("get_current_rendering_method"):
+		return RenderingServer.call("get_current_rendering_method")
+	return "gl_compatibility" if RenderingServer.get_rendering_device() == null else str(ProjectSettings.get_setting("rendering/renderer/rendering_method"))
+
+
 ## The colour of measured object i (0-based): r, g and b from 0, 128 and 255, never black or the grey of the rest.
 static func id_color(i: int) -> Color:
 	var n := 0
@@ -46,7 +53,7 @@ func run(tree: SceneTree, scene: Node, options: Dictionary) -> Dictionary:
 	var cam3 := vp.get_camera_3d()
 	var is3d := cam3 != null
 	var size := vp.get_visible_rect().size
-	var report := {"ok": true, "width": int(size.x), "height": int(size.y), "renderer": RenderingServer.get_current_rendering_method(), "adapter": RenderingServer.get_video_adapter_name(), "mode": "3d" if is3d else "2d", "images": {}}
+	var report := {"ok": true, "width": int(size.x), "height": int(size.y), "renderer": rendering_method(), "adapter": RenderingServer.get_video_adapter_name(), "mode": "3d" if is3d else "2d", "images": {}}
 	var beauty := await _grab(vp)
 	beauty.save_png(out_dir.path_join("beauty.png"))
 	report.images["beauty"] = "beauty.png"
