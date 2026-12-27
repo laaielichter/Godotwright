@@ -73,6 +73,10 @@ too complex and signals nobody emits or hears.
   script with where they were made and removed, nodes left behind, objects that are not nodes); 0 per cycle proves a fix.
 - `godot_world` looks a whole 3D scene over once it runs, also one that code builds: floating, buried or hidden objects,
   the same mesh twice, flickering faces, cracks between ground tiles, missing collision; each with node and position.
+- `godot_saves` saves and loads the game in runs of its own and loads the file missing, empty, cut off and without each
+  key; `keep` a save of each release. Run it after every change to what is saved.
+- `godot_netplay` runs a server and clients over a network with delay and loss and compares what each holds; use `late`
+  after every change to RPCs, spawners or synchronizers.
 - `godot_screenshot` renders a scene or a model to a PNG.
 - `godot_look` judges how a frame looks (exposure, contrast, hidden, floating or blending objects, contact shadows,
   believable sizes) with a 0-100 score and an annotated picture; prove a visual change with `expect` claims such as

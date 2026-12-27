@@ -176,6 +176,11 @@ node dist/cli.js --help
   object is (a second run with a window when there are MultiMeshes), `geometry.ts` the triangle tree and the tests on
   it, `audit.ts` the rules (pure, tested without Godot in `test/world.test.ts`), `world.ts` the run and the text. A new
   rule must stay quiet on `test/fixtures/world`'s look-alikes and on the official 3D demos.
+- `src/saves/`: `godot_saves`: `damage.ts` makes the broken files (pure), `saves.ts` the runs and the text.
+  `src/netplay/`: `godot_netplay`: `proxy.ts` is the simulated network (UDP and TCP), `driver.ts` the steps and the GDScript
+  driver of one instance, `netplay.ts` starts them, gives the start signal over a control port and compares (`judge` is
+  pure). Both use `src/play/calls.ts` (calls such as `Net.host(1)`, plain values only) and `playScene`'s `driver`.
+  Fixtures `test/fixtures/{saves,netplay}`; Godot tests `test/integration/{saves,netplay}-godot.test.ts`.
 - `src/tilemap/`: `godot_tilemap`: `codec.ts` reads and writes `tile_map_data`, `plan.ts` is the plan, journal and
   `load_steps` code that `src/animation/` shares. `src/animation/`: `godot_animation`.
 - `src/scaffold/`: `godot_new` (`project.ts`, `script.ts` with the templates), `godot_preset` (`presets.ts`) and

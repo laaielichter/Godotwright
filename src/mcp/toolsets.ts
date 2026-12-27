@@ -38,7 +38,7 @@ export const TOOLSETS = {
   ],
   // The whole change, read from the files: what changed by meaning, what it reaches, the physics layers, and the API docs.
   verify: ["godot_diff", "godot_impact", "godot_merge", "godot_bisect", "godot_collisions", "godot_metrics", "godot_docs"],
-  run: ["godot_test", "godot_play", "godot_scenario", "godot_explore", "godot_perf", "godot_leaks", "godot_world", "godot_screenshot"],
+  run: ["godot_test", "godot_play", "godot_scenario", "godot_explore", "godot_perf", "godot_leaks", "godot_world", "godot_saves", "godot_netplay", "godot_screenshot"],
   game: ["godot_session", "godot_game", "godot_editor", "godot_logs"],
   // How the game looks, feels and sounds: judged frames, values tried live, recordings; and the game the user runs (F5).
   look: ["godot_look", "godot_tune", "godot_capture"],
@@ -114,6 +114,7 @@ export function readOnlyRefusal(tool: string, args: Record<string, unknown>): st
   if (tool === "godot_look" && args["update_baseline"] === true) return no("with update_baseline (it writes the baseline into the project)");
   if (tool === "godot_feel" && args["save"] !== undefined) return no("with save") + " Leave save out to measure.";
   if (tool === "godot_playtest" && args["save"] !== undefined) return no("with save") + " Leave save out: the report holds the recorded input.";
+  if (tool === "godot_saves" && args["keep"] !== undefined) return no("with keep") + " Leave keep out to test the saves.";
   if (tool === "godot_sound" && args["write"] === true) return no("with write: true") + " Leave write out to see what it would do.";
   if (tool === "godot_live" && ["install", "uninstall", "input"].includes(String(args["op"]))) return no(`op ${String(args["op"])}`);
   // update_baseline alone writes the "auto" baseline (.godotwright/baselines/) into the project too.

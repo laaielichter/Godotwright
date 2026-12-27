@@ -21,6 +21,8 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [Look, tune, capture and the live game](#look-tune-capture-and-the-live-game)
 - [Feel, sound and playtest](#feel-sound-and-playtest)
 - [Assets and the auto-loop](#assets-and-the-auto-loop)
+- [Test save files](#test-save-files)
+- [Test multiplayer over a bad network](#test-multiplayer-over-a-bad-network)
 - [Port Godot 3 scripts to Godot 4](#port-godot-3-scripts-to-godot-4)
 - [Shaders](#shaders)
 - [Null flow and return paths](#null-flow-and-return-paths)
@@ -37,7 +39,7 @@ installs, the [install page](https://laaielichter.github.io/Godotwright/install.
 - [MCP prompts](#mcp-prompts)
 - [Answer size, unknown arguments and failed writes](#answer-size-unknown-arguments-and-failed-writes)
 - [Tool sets and read-only mode](#tool-sets-and-read-only-mode)
-- [Lean mode](#lean-mode-two-tools-instead-of-66)
+- [Lean mode](#lean-mode-two-tools-instead-of-68)
 - [Structured results](#structured-results)
 - [Progress and cancel](#progress-and-cancel)
 - [Protected paths](#protected-paths)
@@ -66,6 +68,8 @@ godotwright fix --write               # apply the mechanical fixes for review fi
 godotwright fix --stamp-uids --write  # also give scenes, resources, scripts and shaders without a uid one, as Godot makes them
 godotwright perf --scene res://level.tscn   # frame times p50/p95/p99 against a budget, the slowest frames and their cause, vs the last run
 godotwright leaks --scene res://chunk.tscn   # load, run and free a scene 5 times: what grows per cycle, by class, script and scene, and where it is made
+godotwright saves --save "Saver.save_game()" --load "Saver.load_game()" --watch State.coins   # save, load, compare, then the damaged file
+godotwright netplay --host "Net.host({port})" --join 'Net.join("127.0.0.1", {port})' --latency 100 --loss 5   # server and clients over a bad network
 godotwright session start             # load the main scene once, headless and paused; it stays up between commands
 godotwright logs                      # the errors of the game the user ran from the editor (F5/F6), from its own log file
 godotwright game step 120 --input "10 tap jump" --watch Hero.position --until "Hero.is_on_floor() == true"   # play frames in the running game
@@ -1206,6 +1210,66 @@ Run on the official 3D demos (Godot 4.7.2 and 4.8): no finding in the kinematic 
 rigid body character and truck town levels; the coins of the platformer as one info; tree clusters that really overlap
 in the visibility range demo (50,000 objects). The occlusion culling demo (17,419 objects) takes 12 seconds on two cores.
 
+## Test save files
+
+```sh
+godotwright saves --save "SaveManager.save_game()" --load "SaveManager.load_game()" --watch GameState.coins --watch Player.position
+godotwright saves --input "1 hold move_right 40" --save "60 click Menu/Save" --watch Player.position   # the game loads by itself
+godotwright saves --save "SaveManager.save_game()" --keep 1.2.0     # every later run loads this save too
+```
+
+`saves` (MCP: `godot_saves`) runs the game with an empty `user://` folder of its own, so the saves on your machine are not
+touched, and
+
+1. plays the `--input`, saves, and reads the `--watch` values;
+2. loads that save in a new run and compares the values. One that is the same in a new game without a save is marked
+   `unproven`: change it before you save;
+3. loads the file as players end up with it: missing, empty, cut in half (the game stopped while writing), garbled, and
+   for JSON and ConfigFile without each key (a save of an older version) and, for JSON, with `null` or another type in it. Other formats
+   (`store_var`, `.tres`) are damaged as bytes;
+4. loads the saves kept with `--keep` in `.godotwright/saves/<version>/`. Commit that folder: it is how a new version of
+   the game keeps reading old saves. A kept save is never replaced.
+
+`--save` and `--load` take a call on an autoload or a node (`Autoload.method(values)`, plain values only) or an input
+timeline as `play` takes it. Reported are script errors, each once with the files that cause it, crashes, runs that hang
+and values that differ. What the game reports itself with `push_error()` counts as handled. It cannot see a value that
+came back wrong from a damaged file without an error. Exit code 1 when there are problems.
+
+Run on the official demos (Godot 4.8): the serialization demo loads its own files correctly, and neither its JSON nor its
+ConfigFile loader checks for a damaged file; the input mapping and voxel demos give a script
+error at the start when theirs is damaged.
+
+## Test multiplayer over a bad network
+
+```sh
+godotwright netplay --host "Net.host({port})" --join 'Net.join("127.0.0.1", {port})' --watch Score.points \
+  --latency 100 --jitter 30 --loss 5 --late --step "client1 90 hold right 30" --step "server 120 Score.add()"
+godotwright netplay --host "5 click Menu/Host" --join "5 click Menu/Join" --step "client2 150 leave"
+```
+
+`netplay` (MCP: `godot_netplay`) starts a server and `--clients` (default 2, at most 7) as headless Godot processes on this
+machine, in real time, each with its own `user://`. When all are ready, one clock starts: the server hosts on frame 5, the
+clients join on frame 40, and `--late` lets the last one join halfway. 60 frames are one second.
+
+- **The network.** `{port}` in `--host` and `--join` is filled in: the clients get a port of Godotwright's own, which passes
+  everything on to the server with `--latency` (one way), `--jitter` and `--loss`. ENet (UDP) and WebSocket (TCP, without
+  loss) both work. A game with a fixed port runs without `{port}`, on a perfect network; give your host function a
+  `port` argument with a default to test the rest. The same `--seed` draws the same losses, but the processes run in
+  real time, so two runs are not the same to the packet.
+- **The steps.** `<server|client1|clients|all> <frame> <what>`: a call, an input as in a timeline, `leave` (closes the
+  connection as a player who quits) or `cut 60` (nothing gets through for 60 frames; without a number until the end).
+- **What is compared.** At the end every connected client must hold what the server holds: the `--watch` values, the nodes
+  under each MultiplayerSpawner and the properties of each MultiplayerSynchronizer with public visibility. A value that is
+  still changing in the last half second is left out and named.
+
+Reported are clients that never connect or are dropped, a client that left and is still listed, script and engine errors
+per instance, and each difference. Not tested: WebRTC and Steam, games that run their own `MultiplayerAPI` per branch,
+and NAT or a real internet connection. Exit code 1 when there are problems.
+
+Run on the official demos (Godot 4.8): pong, bomber and the WebSocket demo have no finding on a perfect network. Bomber,
+given a `port` argument, with 100 ms and 5% loss and a client that leaves, reports the server receiving updates for a node it does
+not have, and `player.gd` asking for the authority after the connection is gone.
+
 ## Edit resources and import settings
 
 `godotwright resource` (MCP: `godot_resource_edit`) edits text resources and import settings without the editor.
@@ -1949,7 +2013,7 @@ Pick a profile with `--tier`:
 
 CI connects both Claude Code and Codex to the server on every push.
 
-### The 66 tools
+### The 68 tools
 
 | Tool | What it does |
 | --- | --- |
@@ -2007,6 +2071,8 @@ CI connects both Claude Code and Codex to the server on every push.
 | `godot_live` | The game the user runs with F5, through an optional addon (localhost, token, never in a release export): status, tree, values, layout, monitors, frame and GPU times with spikes, the real frame from the real GPU, input timelines |
 | `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
 | `godot_world` | Look over a whole 3D world as it stands once the scene runs, also one that code builds: what hangs in the air, lies under the ground or inside something else, is placed twice, flickers, does not meet or has no collision, each with node and position |
+| `godot_saves` | Test the game's save files: save in a user:// of its own, load in a new run, compare the watched values, then load the file missing, empty, cut off, garbled and without each key; saves kept from earlier versions are loaded again |
+| `godot_netplay` | Test a multiplayer game with itself: a server and clients on this machine over a network with delay, jitter and loss, each with its steps (a late join, a leave, a broken connection), and what every client holds compared with the server |
 | `godot_leaks` | Load, run and free a scene in cycles and report what grows per cycle: orphan nodes by class, script and scene with where they were made and removed, nodes left behind, objects that are not nodes, what Godot held at exit; fails over a budget |
 | `godot_screenshot` | Render a scene or a `.glb` to a PNG and say how much is drawn and whether it is blank; with `baseline`, a visual test: unchanged as text only, or the percent changed, the areas of change and moves, and a diff picture |
 | `godot_model_brief` | One page before you build, for small models: the kind to start from, parts, size, rules and the order of tools |
@@ -2159,8 +2225,8 @@ missing is left out, and a prompt that cannot work without it is not offered.
 
 ## Tool sets and read-only mode
 
-Every tool definition goes into the agent's context on every turn. All 66 cost about 148,000 characters (about
-36,500 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
+Every tool definition goes into the agent's context on every turn. All 68 cost about 153,000 characters (about
+38,300 tokens); the `core` set about 24,900 (about 6,200 tokens). Load only what the work needs, or run lean (below):
 
 ```sh
 godotwright mcp --tools core            # or GODOTWRIGHT_TOOLS=core
@@ -2174,14 +2240,14 @@ godotwright mcp --lean                  # two tools instead of all: see Lean mod
 | `core` | scan, api, api_search, review, check, code, doctor, fix, usages, lessons, feedback, undo, checklist | 13 tools, ~25,000 characters |
 | `edit` | rename, scene_edit, project_edit, resource_edit, migrate, shader, lesson_add, dream, format, uid, tilemap, animation, new, preset, translations | 15 tools, ~38,000 |
 | `verify` | diff, impact, merge, bisect, collisions, metrics, docs | 7 tools, ~13,700 |
-| `run` | test, play, scenario, explore, perf, leaks, world, screenshot | 8 tools, ~21,800 |
+| `run` | test, play, scenario, explore, perf, leaks, world, saves, netplay, screenshot | 10 tools, ~27,100 |
 | `game` | session, game, editor, logs | 4 tools, ~10,100 |
 | `look` | look, tune, capture | 3 tools, ~6,800 |
 | `live` | live | 1 tool, ~3,000 |
 | `playfeel` | feel, sound, playtest | 3 tools, ~9,300 |
 | `export` | export, export_run, deps | 3 tools, ~5,900 |
 | `model` | model_brief, model_identify, model_spec, model_library, model_build, model_view, model_lint, model_inspect, asset | 9 tools, ~14,500 |
-| `all` (default) | everything | 66 tools, ~148,000 |
+| `all` (default) | everything | 68 tools, ~153,000 |
 
 Sizes are the length of the JSON of the tool list as the server sends it (`tools/list`), measured on this version;
 tokens are counted as characters divided by four.
@@ -2196,7 +2262,7 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
 - kept, but `write: true` is refused, so they show their dry run: `godot_fix`, `godot_rename`, `godot_scene_edit`,
   `godot_project_edit`, `godot_resource_edit`, `godot_migrate`, `godot_merge`, `godot_format`, `godot_uid`,
   `godot_tilemap`, `godot_animation`, `godot_preset`, `godot_translations`, `godot_asset`;
-- refused: `godot_scenario` op `save`, `godot_explore` with `save`, `godot_game` ops `set`, `call` and `eval`, `godot_tune` ops `set` and `reset` and `write: true`, `godot_look` with `update_baseline`, `godot_live` ops `install`, `uninstall` and `input`, `godot_feel` and `godot_playtest` with `save`, `godot_sound` with `write: true`, `godot_dream` with `apply`,
+- refused: `godot_scenario` op `save`, `godot_explore` with `save`, `godot_game` ops `set`, `call` and `eval`, `godot_tune` ops `set` and `reset` and `write: true`, `godot_look` with `update_baseline`, `godot_live` ops `install`, `uninstall` and `input`, `godot_feel` and `godot_playtest` with `save`, `godot_saves` with `keep`, `godot_sound` with `write: true`, `godot_dream` with `apply`,
   `godot_screenshot` with `model`, `baseline` or `update_baseline` (they write the picture into the project),
   `godot_new` (a new project always; a script or shader unless `write: false`), and every `godot_editor` op except `status`, `selection`, `inspect`, `tree`, `is_scanning`, `errors` and `ops`.
   `godot_scenario` op `run` still runs, but reports a missing screenshot baseline as missing (as `godotwright ci`
@@ -2205,12 +2271,12 @@ told to call a tool that is not there. The default stays `all` on both tiers, so
   learning file in your home folder, which `GODOTWRIGHT_LEARN=0` turns off), and the tools that run Godot.
 
 Read-only does not make an untrusted project safe: `godot_check`, `godot_test`, `godot_play`, `godot_explore`, `godot_perf`,
-`godot_leaks`, `godot_world`, `godot_screenshot`, `godot_session` and `godot_doctor` (when Godot is installed) run the project's own
+`godot_leaks`, `godot_world`, `godot_saves`, `godot_netplay`, `godot_screenshot`, `godot_session` and `godot_doctor` (when Godot is installed) run the project's own
 scripts, and Godot rewrites its cache in `.godot/`. For a project you do not trust, also leave out the sets that run
 Godot (`--tools core` still has `godot_check` and `godot_doctor`; pass `godot: false` to the doctor) or do not install
 Godot where the agent runs.
 
-## Lean mode: two tools instead of 66
+## Lean mode: two tools instead of 68
 
 ```sh
 godotwright mcp --lean                  # or GODOTWRIGHT_LEAN=1
@@ -2228,7 +2294,7 @@ A full tool list is paid on every turn, whether a tool is called or not, and som
 
 | | Tools in the list | Size of the tool list |
 | --- | ---: | --- |
-| full (default) | 66 | ~148,000 characters (~37,000 tokens) |
+| full (default) | 68 | ~153,000 characters (~38,300 tokens) |
 | `--tools core` | 13 | ~25,000 (~6,200 tokens) |
 | `--lean` | 2 | ~2,200 (~550 tokens): 98% less |
 | `--lean --tools core` | 2 | ~1,700 |
