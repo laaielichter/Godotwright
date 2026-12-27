@@ -2,10 +2,16 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
-## Unreleased
+## 0.18.1 (running games in Godot 4.3 and 4.4)
+
+### New
+
+- **The tools that run a game work in Godot 4.3 and 4.4**: `play`, `saves`, `netplay`, `world`, `session`, `screenshot`, `look`, `capture`, `perf`, `check` and the live link. Most of them stopped with a parse error before Godot 4.5. Their integration tests now run in 4.3 and 4.4.1 on every change (the live link was tried by hand). `leaks` needs Godot 4.5 and says so. ([which Godot the tools need](docs/reference.md#which-godot-the-tools-need), #346)
+- **Rule `api/assign-to-constant`**: an assignment to a constant of the class, which Godot refuses with a parse error. Thanks to @gurinderpreetbrraich-cyber (#343, #187).
 
 ### Fixed
 
+- A call that first asks whether this Godot has the method (`if x.has_method("m"): x.call("m")`) is no longer reported when a later release brings that method. (#346)
 - The review no longer gives a member the type of a member with the same name on the same line of another script. In a game of 2,080 scripts that was a false `api/unknown-member` error at 66 places (`_built.keys()` on a "bool").
 - Members joined with `;` on one line (`var worker: Thread; var reason := "x"`) are read as members of their own, with their own type. Before, the first took the rest of the line as its type and the others were unknown.
 
