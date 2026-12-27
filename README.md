@@ -127,12 +127,15 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
-### Next release (on `main`)
+### New in 0.18.0
 
 - **`godot_saves`**: does a saved game survive? Save, load, compare, then the same file missing, empty, cut off, garbled
   and without each key, and the saves of your earlier versions.
 - **`godot_netplay`**: your multiplayer game against itself: a server and clients over a network with delay and loss, a
   late join, a broken connection, and every difference with the server.
+- **`godot_world`** also names agents and places that no path reaches on the navigation mesh.
+
+See [0.18.0 in the changelog](CHANGELOG.md#0180-save-files-and-multiplayer-tested-where-they-break-68-tools) for the full list.
 
 ### New in 0.17.0
 
@@ -548,7 +551,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.17.0
+      - uses: laaielichter/godotwright@v0.18.0
         with: { comment: "true" }
 ```
 
@@ -770,7 +773,7 @@ default; see [PRIVACY.md](PRIVACY.md).
 **Is my game fast enough?** That is the job of the sister tool
 [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer): audit, fix, and prove each fix with a benchmark.
 
-**Older Godot 4 versions?** The offline reference may include APIs unavailable in your version. Run headless checks with the same Godot version your project uses.
+**Older Godot 4 versions?** The offline reference may include APIs unavailable in your version. Run headless checks with the same Godot version your project uses. The tools that run your game (`godot_play`, `godot_saves`, `godot_netplay`, `godot_world` and the like) need Godot 4.5 or newer.
 
 **Small or local models?** Yes, any MCP client. The `cheap` profile walks small models through checked steps;
 see [what we measured](docs/cheap-models-code.md).
