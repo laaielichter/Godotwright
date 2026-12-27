@@ -156,7 +156,9 @@ describe("play summaries and conditions", () => {
     const script = playScript("res://main.tscn", [], [], 60, 10, { until: "Hero.velocity.y > 0", signals: ["Hero.landed"] });
     expect(script).toContain('var UNTIL: Array = ["Hero", "velocity:y", ">", "0"]');
     expect(script).toContain('const SIGNALS: Array = [["Hero", "landed", "Hero.landed"]]');
-    expect(script).toContain("func _on_signal(...args: Array) -> void:");
+    expect(script).toContain("_hear(node, s[1], s[2])");
+    // Rest parameters need Godot 4.5; these scripts run from 4.3 on.
+    expect(script).not.toMatch(/^\s*func .*\.\.\./m);
   });
 
   it("formats claims about a run", () => {

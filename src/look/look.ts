@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { chooseArchetype } from "../archetype/check.js";
 import { findGodot, runGodot } from "../check/godot.js";
+import { fitRunners } from "../check/runner-file.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
 import { writeCommonScript } from "../common/scripts.js";
@@ -218,6 +219,7 @@ async function renderOnce(root: string, options: LookOptions, passOptions: Recor
   const bin = findGodot(options.godot);
   const timeoutMs = options.timeoutMs ?? 3 * 60_000;
   try {
+    await fitRunners(bin, helper, script);
     await runGodot(bin, ["--headless", "--path", root, "--import"], { cwd: root, timeoutMs });
     const renderer = (options.renderer ?? "compat") === "compat" ? ["--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility"] : [];
     const godotArgs = ["--path", root, ...renderer, "--resolution", `${width}x${height}`, "--fixed-fps", "60", "--audio-driver", "Dummy", "-s", "res://.godot/godotwright/look-run.gd"];

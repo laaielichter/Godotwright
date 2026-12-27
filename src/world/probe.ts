@@ -198,7 +198,7 @@ func _nav_ready(map: RID, regions: Array[NavigationRegion3D]) -> bool:
 		parts.append(["region_get_iteration_id", region.get_rid()])
 	for node: Node in root.find_children("*", "NavigationLink3D", true, false):
 		var link: NavigationLink3D = node as NavigationLink3D
-		if link.enabled and link.get_navigation_map() == map:
+		if link.enabled and NavigationServer3D.link_get_map(link.get_rid()) == map:
 			parts.append(["link_get_iteration_id", link.get_rid()])
 	var last: Array = []
 	var quiet: int = 0

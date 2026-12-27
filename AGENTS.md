@@ -34,6 +34,8 @@ node dist/cli.js --help
   turns its output into diagnostics. Start Godot with `runGodot` (`godot.ts`): it passes `--log-file` with a temp file,
   so Godotwright's runs never write or rotate the project's `user://logs/godot.log`, which `godot_logs` reads for the
   user's own runs. Other programs (dotnet) go through `runProcess`, with their arguments as given.
+  `runner-file.ts` makes those scripts readable for a Godot before 4.4 (`fitRunners`, right after writing one); they use
+  nothing newer than Godot 4.3, which `test/runner-godot.test.ts` checks with the review: add a new runner there.
   `script-warnings.ts` is the `@warning_ignore_start` line every runner script (play, session, screenshot, checker,
   shader compile) puts after `extends`, so a project that sets GDScript warnings to Error cannot stop it; it names only
   warnings every supported Godot knows (an unknown name is a parse error). `process-end.ts` (`cleanupOnEnd`) stops

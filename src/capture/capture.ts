@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { findGodot, runGodot } from "../check/godot.js";
+import { fitRunners } from "../check/runner-file.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
 import { writeCommonScript } from "../common/scripts.js";
@@ -202,6 +203,7 @@ export async function capture(path: string, options: CaptureOptions = {}): Promi
   const timeoutMs = options.timeoutMs ?? 10 * 60_000;
   let result;
   try {
+    await fitRunners(bin, ops, script);
     await runGodot(bin, ["--headless", "--path", root, "--import"], { cwd: root, timeoutMs });
     const renderer = (options.renderer ?? "compat") === "compat" ? ["--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility"] : [];
     const godotArgs = ["--path", root, ...renderer, "--resolution", `${width}x${height}`, "--write-movie", join(dir, "frame.png"), "--fixed-fps", String(fps), "-s", "res://.godot/godotwright/capture-run.gd"];

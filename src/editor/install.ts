@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { asStringList } from "../godot/variant.js";
 import { JournalWriter } from "../journal/journal.js";
+import { runnerFor } from "../check/runner-file.js";
 import { commonScript, type CommonScript } from "../common/scripts.js";
 import { assertWritable } from "../project/protect.js";
 import { projectRootOf } from "../scan/scan.js";
@@ -83,12 +84,14 @@ export function addonSourceDir(spec: AddonSpec = BRIDGE_ADDON): string {
   return fileURLToPath(new URL(`../../data/${spec.data}/${dirOf(spec)}/`, import.meta.url));
 }
 
-function sourceFiles(spec: AddonSpec = BRIDGE_ADDON): { name: string; data: Buffer }[] {
+/** The addon's files as the project's Godot can read them. */
+function sourceFiles(root: string, spec: AddonSpec = BRIDGE_ADDON): { name: string; data: Buffer }[] {
   const dir = addonSourceDir(spec);
   const own = readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => ({ name: e.name, data: readFileSync(join(dir, e.name)) }));
-  const shared = (spec.common ?? []).map((name) => ({ name, data: Buffer.from(commonScript(name), "utf8") }));
+  const godot = parseProjectSettings(readFileSync(join(root, "project.godot"), "utf8")).godotVersion;
+  const shared = (spec.common ?? []).map((name) => ({ name, data: Buffer.from(runnerFor(commonScript(name), godot), "utf8") }));
   return [...own, ...shared].sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -143,7 +146,7 @@ export function addonState(path: string, spec: AddonSpec = BRIDGE_ADDON): AddonS
     // No plugin.cfg: not ours, unless the folder is empty.
   }
   if (!version) return { root, installed: false, bundled, current: false, foreign: readdirSync(dir).length > 0, enabled, ...autoload };
-  const current = sourceFiles(spec).every((f) => {
+  const current = sourceFiles(root, spec).every((f) => {
     try {
       return readFileSync(join(dir, f.name)).equals(f.data);
     } catch {
@@ -218,7 +221,7 @@ export function installAddon(path: string, options: { enable?: boolean } = {}, s
   const written: string[] = [];
   const journalIds: number[] = [];
   const journal = new JournalWriter(root, `${spec.command.split(" ")[1]} install`, `install the ${spec.label} addon (version ${state.bundled})`);
-  for (const f of sourceFiles(spec)) {
+  for (const f of sourceFiles(root, spec)) {
     const full = join(dir, f.name);
     let same = false;
     try {
@@ -274,7 +277,7 @@ export function uninstallAddon(path: string, spec: AddonSpec = BRIDGE_ADDON): In
   const removed: string[] = [];
   let kept: string[] = [];
   if (state.installed) {
-    const ours = new Set(sourceFiles(spec).flatMap((f) => [f.name, `${f.name}.uid`]));
+    const ours = new Set(sourceFiles(root, spec).flatMap((f) => [f.name, `${f.name}.uid`]));
     // An older version of ours may have had other scripts: with our marker in plugin.cfg, .gd and .uid files are ours too.
     const mine = (name: string) => ours.has(name) || /\.gd(\.uid)?$/.test(name);
     const entries = readdirSync(dir, { withFileTypes: true });

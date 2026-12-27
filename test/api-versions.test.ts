@@ -21,6 +21,23 @@ function api(files: Record<string, string>, version?: string, options: ReviewOpt
   return reviewProject(root, options).findings.filter((f) => f.rule.startsWith("api/")).map(formatFinding);
 }
 
+describe("a call that first asks whether this Godot has the method", () => {
+  const script = (guard: string, name: string) => `extends Node\n\n\nfunc _ready() -> void:\n${guard}\tprint(RenderingServer.call("${name}"))\n`;
+  const lines = (source: string, version: string) => {
+    const root = makeProject({ "project.godot": `config_version=5\n\n[application]\n\nconfig/features=PackedStringArray("${version}")\n`, "main.gd": source });
+    return reviewProject(root).findings.filter((f) => f.message.includes("(named in")).map((f) => f.message);
+  };
+
+  it("is how code supports two releases, so it is no finding; without the question, or with a name no release has, it is", () => {
+    const guard = (name: string) => `\tif not RenderingServer.has_method("${name}"):\n\t\treturn\n`;
+    const name = "get_current_rendering_method";
+    expect(lines(script(guard(name), name), "4.3")).toEqual([]);
+    expect(lines(script("", name), "4.3").join()).toContain("New in Godot 4.4");
+    expect(lines(script("", name), "4.4")).toEqual([]);
+    expect(lines(script(guard(`${name}s`), `${name}s`), "4.3")).toHaveLength(1);
+  });
+});
+
 describe("the class reference of every Godot 4 release", () => {
   it("holds 4.0 to the newest, each made against the bundled newest", () => {
     expect(GodotApi.releases()).toEqual(["4.8", "4.7", "4.6", "4.5", "4.4", "4.3", "4.2", "4.1", "4.0"]);

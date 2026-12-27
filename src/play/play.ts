@@ -5,7 +5,9 @@ import { EXIT_LEAK, runOutput } from "../check/check.js";
 import { findGodot, runGodot } from "../check/godot.js";
 import { parseExitLeaks, type ExitLeaks } from "../check/exit-leaks.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
+import { fitRunners, isAtLeast, versionOf } from "../check/runner-file.js";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
+import { SIGNAL_RECORDER, SIGNAL_RECORDER_VARS } from "./recorder.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
 import { parseResourceText } from "../godot/scene.js";
 import { isObject, parseVariant } from "../godot/variant.js";
@@ -793,6 +795,7 @@ var _perf := {"frame": [], "physics": [], "process": [], "nodes": [], "orphans":
 var _click_at := {}
 var _done := false
 var _scene_path := ""
+${SIGNAL_RECORDER_VARS}
 ${cycles ? CYCLE_VARS : ""}${monkey ? monkeyVars(monkey) : ""}${driver ? `${driver.vars}\n` : ""}
 
 func _initialize() -> void:
@@ -818,7 +821,7 @@ ${cycles ? "\t_packed = packed\n\tnode_removed.connect(_on_removed)\n" : ""}	for
 		if node == null or not node.has_signal(s[1]):
 			printerr("${MARK}_NOSIGNAL ", s[2])
 			continue
-		node.connect(s[1], _on_signal.bind(s[2]))
+		_hear(node, s[1], s[2])
 	# Input for a frame goes in at the end of the frame before (or here, for frame 0), so the game's
 	# _physics_process sees it on that very frame, is_action_just_pressed() included.
 	_apply(0)
@@ -1011,9 +1014,11 @@ func _holds() -> bool:
 	return false
 
 
-func _on_signal(...args: Array) -> void:
-	var name: String = args.pop_back()
-	print("${MARK}_SIGNAL ", JSON.stringify([_frame, name, args.map(func(v: Variant) -> String: return var_to_str(v))]))
+func _on_signal(title: String, texts: Array) -> void:
+	print("${MARK}_SIGNAL ", JSON.stringify([_frame, title, texts]))
+
+
+${SIGNAL_RECORDER}
 
 
 func _key(code: int, ctrl: bool, shift: bool, alt: bool, down: bool) -> void:
@@ -1096,6 +1101,10 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
 
   const bin = findGodot(options.godot);
   const timeoutMs = options.timeoutMs ?? 5 * 60_000;
+  if (options.cycles && !options.cycles.timelines) {
+    const version = await versionOf(bin);
+    if (version !== undefined && !isAtLeast(version, 5)) throw new PlayError(`finding leaks needs Godot 4.5 or newer: ${version} cannot list the nodes that are left without a parent (Node.get_orphan_node_ids())`);
+  }
   const base = ["--headless", "--path", root];
   if (options.import !== false) await runGodot(bin, [...base, "--import"], { cwd: root, timeoutMs });
   const dir = join(root, ...PLAY_DIR.split("/"));
@@ -1124,6 +1133,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
         : {}),
     }),
   );
+  await fitRunners(bin, file);
   for (const c of captures) {
     mkdirSync(dirname(c.out), { recursive: true });
     rmSync(c.out, { force: true });
@@ -1203,6 +1213,8 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       // What Godot reports as leaked when it exits, after the last frame, is not an error of the run (as in godot_check).
       .map((d) => (EXIT_LEAK.test(d.message) ? { ...d, severity: "warning" as const, message: `at exit: ${d.message}` } : d));
     const loadFailed = result.stderr.includes(`${MARK}_FAILED`);
+    if (diagnostics.some((d) => d.message.endsWith("(Warning treated as error.)") && !d.file) && !isAtLeast((await versionOf(bin)) ?? "5.0", 4))
+      warnings.push("this project sets GDScript warnings to Error, and before Godot 4.4 a script that Godotwright runs cannot switch them off: run with Godot 4.4 or newer, or set those warnings (debug/gdscript/warnings/*) to Warn for the run");
     if (loadFailed) diagnostics.push({ severity: "error", message: `could not load ${scene}`, source: "play" });
     return {
       scene,

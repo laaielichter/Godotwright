@@ -1658,6 +1658,19 @@ or 4.8 stays where it is, and one on an older release gets the notes up to 4.8. 
 and breaks in a later one is then a warning that says so, never an error. Gone members say since when (`removed after
 Godot 4.6`), from `data/api-removed.json`.
 
+### Which Godot the tools need
+
+| Godot | What works |
+| --- | --- |
+| 4.7 and 4.8 | everything; the whole integration suite runs in both on every change |
+| 4.5 and 4.6 | the runners read nothing newer than 4.3, but the suite does not run here |
+| 4.3 and 4.4 | the tools that run a game: `play`, `saves`, `netplay`, `world`, `session`, `screenshot`, `look`, `capture`, `perf` and `check`; their integration tests run in 4.3 and 4.4.1 on every change. Not `leaks` (4.5) |
+| 4.0 to 4.2 | what reads files: `api`, `review`, `new`, the scene and resource tools |
+
+What an older engine does not give: before 4.5 an error of the engine itself (not of a script) has no script line and no
+call stack. Before 4.4 a project that sets a GDScript warning to Error can stop the scripts Godotwright runs, because
+`@warning_ignore_start` does not exist there; `play` says so. The live link follows the release in `config/features`.
+
 ### The API of your Godot version
 
 `godotwright api`, the review and the editing tools use the class reference of the version in `project.godot`

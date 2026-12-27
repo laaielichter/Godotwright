@@ -4,6 +4,8 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { findGodot, runGodot } from "../check/godot.js";
+import { RENDERING_METHOD } from "../common/rendering.js";
+import { fitRunners } from "../check/runner-file.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { IGNORE_WARNINGS } from "../check/script-warnings.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
@@ -289,8 +291,11 @@ func _finish() -> void:
 	sheet.save_png(OUT)
 	var version: Dictionary = Engine.get_version_info()
 	print("${MARK}_ENV ", JSON.stringify({"godot": version.get("string", ""), "adapter": RenderingServer.get_video_adapter_name()}))
-	print("${MARK}_DONE ", sheet.get_width(), " ", sheet.get_height(), " ", _auto, " ", RenderingServer.get_current_rendering_method())
+	print("${MARK}_DONE ", sheet.get_width(), " ", sheet.get_height(), " ", _auto, " ", rendering_method())
 	quit()
+
+
+${RENDERING_METHOD}
 
 
 ## How much of the picture is not background, and where: enough for a model that cannot see the image.
@@ -474,6 +479,7 @@ async function render(path: string, options: ScreenshotOptions): Promise<Screens
   const bin = findGodot(options.godot);
   const timeoutMs = options.timeoutMs ?? 3 * 60_000;
   try {
+    await fitRunners(bin, script);
     if (!model) await runGodot(bin, ["--headless", "--path", root, "--import"], { cwd: root, timeoutMs });
     const godotArgs = ["--path", root, "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", `${width}x${height}`, "--fixed-fps", "60", "--audio-driver", "Dummy", "-s", "res://.godot/godotwright/screenshot.gd"];
     const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...godotArgs], { cwd: root, timeoutMs }) : await runGodot(bin, godotArgs, { cwd: root, timeoutMs });

@@ -4,6 +4,7 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import { findGodot, runGodot, withLogFile } from "../check/godot.js";
+import { fitRunners } from "../check/runner-file.js";
 import { CancelledError, currentRun, throwIfCancelled } from "../check/progress.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { parseProjectSettings } from "../godot/project-settings.js";
@@ -210,6 +211,7 @@ export async function startSession(path: string, options: SessionOptions = {}): 
   writeFileSync(p.ops, commonScript("game_ops.gd"));
   writeFileSync(p.look, commonScript("look.gd"));
   writeFileSync(p.script, sessionScript());
+  await fitRunners(bin, p.ops, p.look, p.script);
   const port = await freePort();
   const token = randomBytes(16).toString("hex");
   // The game writes its output here; this side reads it back through the same open file while it waits.

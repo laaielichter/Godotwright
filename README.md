@@ -773,7 +773,7 @@ default; see [PRIVACY.md](PRIVACY.md).
 **Is my game fast enough?** That is the job of the sister tool
 [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer): audit, fix, and prove each fix with a benchmark.
 
-**Older Godot 4 versions?** The offline reference may include APIs unavailable in your version. Run headless checks with the same Godot version your project uses. The tools that run your game (`godot_play`, `godot_saves`, `godot_netplay`, `godot_world` and the like) need Godot 4.5 or newer.
+**Older Godot 4 versions?** The offline reference and the review follow your project's release (`config/features`), back to 4.0. Run headless checks with the same Godot version your project uses. The tools that run your game (`godot_play`, `godot_saves`, `godot_netplay`, `godot_world` and the like) work in Godot 4.3 and newer; `godot_leaks` needs 4.5.
 
 **Small or local models?** Yes, any MCP client. The `cheap` profile walks small models through checked steps;
 see [what we measured](docs/cheap-models-code.md).

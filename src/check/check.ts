@@ -11,6 +11,7 @@ import { buildCSharp, hasCSharpProject, type CSharpBuildResult } from "./csharp-
 import { engineNote } from "./engine-note.js";
 import { parseExitLeaks, type ExitLeaks } from "./exit-leaks.js";
 import { findGodot, godotVersion, runGodot, type RunResult } from "./godot.js";
+import { fitRunnersTo } from "./runner-file.js";
 import { MARKER, mentionedPaths, parseGodotLog, type Diagnostic } from "./log.js";
 
 export interface CheckOptions {
@@ -243,6 +244,7 @@ async function checkOne(root: string, options: CheckOptions): Promise<CheckResul
     join(checkerDir, "check.gd"),
     checkerSource({ instantiate: options.instantiate !== false, exclude }),
   );
+  fitRunnersTo(version, join(checkerDir, "check.gd"));
   let scripts = 0;
   let scenes = 0;
   let shaderFiles = 0;
