@@ -23,6 +23,7 @@ export const GODOT_CHECKED_RULES = new Set([
   "api/node-only-member",
   "api/duplicate-declaration",
   "api/redefines-native-member",
+  "api/assign-to-constant",
   "api/override-signature",
   "api/void-return-value",
 ]);

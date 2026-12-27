@@ -42,6 +42,7 @@ const list: Rule[] = [
   { id: "api/node-only-member", category: "api", severity: "error", title: "@onready or node export outside a Node", fix: "Remove @onready or the node export: only classes that inherit Node can use them." },
   { id: "api/duplicate-declaration", category: "api", severity: "error", title: "Declared twice", fix: "Remove the second declaration (a merge or a patch often adds the same code twice), or rename one." },
   { id: "api/redefines-native-member", category: "api", severity: "error", title: "Member already defined in native class", fix: "Remove the declaration to use the inherited member, or rename it." },
+  { id: "api/assign-to-constant", category: "api", severity: "error", title: "Assignment to a constant", fix: "Make it a `var`, or assign to a variable instead." },
   // C# scripts (Godot 4 .NET), from the files: what stops the build or the script from working.
   { id: "api/csharp-not-partial", category: "api", severity: "error", title: "C# script class is not partial", fix: "Add `partial` to the class: Godot 4's source generators add to every class that derives from a Godot class." },
   { id: "api/csharp-class-name", category: "api", severity: "error", title: "C# class name differs from the file name", fix: "Give the class the name of its file (Player.cs holds class Player), or rename the file." },

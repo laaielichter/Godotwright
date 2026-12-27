@@ -489,6 +489,23 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
       analyze(m[0].length);
       continue;
     }
+    // A bare constant name on the left of an assignment: Godot stops with "Cannot assign a new value to a constant".
+    // `rest` is the blanked code, so a string or comment holding `MAX_HEALTH = 1` is not syntax here, and the
+    // declaration branches above have already taken `const MAX_HEALTH = 100`. A local variable or parameter of the
+    // same name shadows the constant; a local constant does not. Only this class's own constants count, so an
+    // inner class's constant is not assigned to from out here (and `self.X = 1`, `Other.X = 1`, `X[0] = 1` are
+    // left for a follow-up: the name must be followed straight by the operator).
+    if ((m = /^([A-Za-z_]\w*)\s*(?:\*\*=|<<=|>>=|[-+*/%&|^]=|=(?!=))/.exec(rest))) {
+      const name = m[1]!;
+      const shadowed = locals.has(name) && !localConsts.has(name);
+      if (!shadowed && (localConsts.has(name) || model.outline.constants.some((c) => c.name === name))) {
+        report(
+          "api/assign-to-constant",
+          ll.line,
+          `"${name}" is a constant, and Godot cannot assign a new value to a constant. Make it a \`var\`, or stop assigning to it.`,
+        );
+      }
+    }
     statementLevel = true;
     analyze(0);
     statementLevel = false;
