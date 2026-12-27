@@ -31,6 +31,8 @@ const MAX_INSTANCES: int = ${o.maxInstances}
 const MAX_TRIANGLES: int = ${o.maxTriangles}
 ## Points tried per mesh when looking for a collider on its surface.
 const SAMPLES: int = 12
+## How long the navigation map may take to be ready, in real time.
+const NAV_WAIT_MS: int = 20000
 const MAX_POLYGONS: int = 100000
 const MAX_THINGS: int = 300
 
@@ -101,9 +103,8 @@ func _navigation() -> Dictionary:
 			regions.append(region)
 	if regions.is_empty():
 		return {}
-	# The map takes its regions in over a few physics frames.
-	for i: int in range(10):
-		await physics_frame
+	if not await _nav_ready(map, regions):
+		return {"late": true}
 	var corner_ids: Dictionary = {}
 	var edges: Dictionary = {}
 	for region: NavigationRegion3D in regions:
@@ -187,6 +188,44 @@ func _navigation() -> Dictionary:
 	if player != "":
 		facts["player"] = player
 	return facts
+
+
+## Waits until the map holds every region and link. Godot takes them in on a thread of its own (since 4.5), and this run
+## goes faster than real time, so a number of frames says nothing: ask the server, and see it stay the same for a while.
+func _nav_ready(map: RID, regions: Array[NavigationRegion3D]) -> bool:
+	var parts: Array[Array] = []
+	for region: NavigationRegion3D in regions:
+		parts.append(["region_get_iteration_id", region.get_rid()])
+	for node: Node in root.find_children("*", "NavigationLink3D", true, false):
+		var link: NavigationLink3D = node as NavigationLink3D
+		if link.enabled and link.get_navigation_map() == map:
+			parts.append(["link_get_iteration_id", link.get_rid()])
+	var last: Array = []
+	var quiet: int = 0
+	var end: int = Time.get_ticks_msec() + NAV_WAIT_MS
+	while Time.get_ticks_msec() < end:
+		await physics_frame
+		OS.delay_msec(5)
+		var now: Array = [_nav_iteration("map_get_iteration_id", map)]
+		for part: Array in parts:
+			now.append(_nav_iteration(part[0], part[1]))
+		quiet = quiet + 1 if now == last else 0
+		last = now
+		if quiet < 20 or now.has(0):
+			continue
+		var held: bool = true
+		for region: NavigationRegion3D in regions:
+			var mesh: NavigationMesh = region.navigation_mesh
+			var corner: Vector3 = region.global_transform * mesh.get_vertices()[mesh.get_polygon(0)[0]]
+			held = held and NavigationServer3D.map_get_closest_point(map, corner).distance_to(corner) < 0.5
+		if held:
+			return true
+	return false
+
+
+## How often the server has taken this in; -1 for a release that does not say.
+func _nav_iteration(method: String, id: RID) -> int:
+	return NavigationServer3D.call(method, id) if NavigationServer3D.has_method(method) else -1
 
 
 func _nav_top(polygon: int) -> int:
