@@ -19,6 +19,8 @@ export interface Diagnostic {
   count?: number;
   /** The review rule that predicts this message, when one does (so the static finding and Godot's agree). */
   rule?: string;
+  /** The game reported it itself (push_error() as older releases print it), it did not fail there. */
+  reported?: true;
 }
 
 /** Godot messages a review rule predicts statically. */
@@ -164,6 +166,7 @@ export function parseGodotLog(text: string, source = "engine"): Diagnostic[] {
       flush();
       const message = head[0].exec(line)![1]!.trim();
       const diag: Diagnostic = { severity: head[1], message, source: head[2] === "script" || head[2] === "shader" ? head[2] : source };
+      if (line.startsWith("USER ERROR:")) diag.reported = true;
       const inMessage = lineInMessage(message);
       if (inMessage) {
         diag.file = inMessage.file;

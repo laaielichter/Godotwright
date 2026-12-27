@@ -104,6 +104,12 @@ export interface PlayOptions {
    * one: XDG_DATA_HOME on Linux and BSD, APPDATA on Windows, HOME on macOS (~/Library/Application Support).
    */
   isolateUserData?: boolean;
+  /** Use this folder as Godot's data folder, so user:// is under it, and keep it after the run (godot_saves). */
+  userData?: string;
+  /** Run in real time (at most 60 frames a second) instead of as fast as possible: several runs talk to each other. */
+  realtime?: boolean;
+  /** A name for the runner script, so that several runs of one project can go on at once. */
+  runName?: string;
 }
 
 /**
@@ -1094,7 +1100,8 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
   if (options.import !== false) await runGodot(bin, [...base, "--import"], { cwd: root, timeoutMs });
   const dir = join(root, ...PLAY_DIR.split("/"));
   mkdirSync(dir, { recursive: true });
-  const file = join(dir, "play.gd");
+  const name = options.runName ? `play_${options.runName.replace(/\W/g, "_")}.gd` : "play.gd";
+  const file = join(dir, name);
   if (options.until) parseCondition(options.until);
   writeFileSync(
     file,
@@ -1123,7 +1130,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
   }
   // The import above keeps the real environment: it is the editor's work, not the game's.
   const userData = options.isolateUserData ? mkdtempSync(join(tmpdir(), "godotwright-user-")) : undefined;
-  const env = userData ? userDataEnv(userData) : undefined;
+  const env = userData ?? options.userData ? userDataEnv((userData ?? options.userData)!) : undefined;
   try {
     // A fixed frame rate makes every run the same: one physics step per frame, whatever the machine.
     // Captures need a picture, so that run draws (Compatibility renderer, a window of the given size) instead of --headless.
@@ -1133,7 +1140,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       : captures.length
         ? ["--path", root, "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", `${width}x${height}`, "--audio-driver", "Dummy"]
         : base;
-    const args = [...run, ...(options.verbose ? ["--verbose"] : []), ...(display ? [] : ["--fixed-fps", String(fps)]), "-s", `res://${PLAY_DIR}/play.gd`];
+    const args = [...run, ...(options.verbose ? ["--verbose"] : []), ...(options.realtime ? ["--max-fps", "60"] : display ? [] : ["--fixed-fps", String(fps)]), "-s", `res://${PLAY_DIR}/${name}`];
     const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, ...(env ? { env } : {}) });
     // Godot's own clean-up at exit comes after the exit mark: with --verbose it lists what was still alive.
     const exitAt = result.stderr.indexOf(`${MARK}_EXIT`);
@@ -1192,7 +1199,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
     }
     for (const m of result.stderr.matchAll(new RegExp(`${MARK}_NOSIGNAL (\\S+)`, "g"))) warnings.push(`${m[1]} is not a signal of a node in the scene, so it was not recorded`);
     const diagnostics = parseGodotLog(options.verbose ? runErr : result.stderr, "play")
-      .filter((d) => (d.file !== `res://${PLAY_DIR}/play.gd` || d.severity === "error") && !((captures.length || options.display) && /V-Sync|ALSA|audio/i.test(d.message)))
+      .filter((d) => (d.file !== `res://${PLAY_DIR}/${name}` || d.severity === "error") && !((captures.length || options.display) && /V-Sync|ALSA|audio/i.test(d.message)))
       // What Godot reports as leaked when it exits, after the last frame, is not an error of the run (as in godot_check).
       .map((d) => (EXIT_LEAK.test(d.message) ? { ...d, severity: "warning" as const, message: `at exit: ${d.message}` } : d));
     const loadFailed = result.stderr.includes(`${MARK}_FAILED`);
@@ -1224,6 +1231,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
     };
   } finally {
     rmSync(file, { force: true });
+    if (options.runName) rmSync(`${file}.uid`, { force: true });
     if (userData) rmSync(userData, { recursive: true, force: true });
   }
 }
