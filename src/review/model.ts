@@ -1,5 +1,5 @@
 import type { GodotApi } from "../api/api.js";
-import { functionArity, type ClassOutline, type FunctionInfo, type LogicalLine, type ScriptOutline } from "../godot/gdscript.js";
+import { declarationTail, functionArity, type ClassOutline, type FunctionInfo, type LogicalLine, type ScriptOutline } from "../godot/gdscript.js";
 import { resolveResPath } from "../project/files.js";
 import type { ProjectData } from "../scan/scan.js";
 import type { NodeInfo, SceneInfo } from "../scan/types.js";
@@ -306,8 +306,8 @@ export class ProjectModel {
       this.constsBusy.add(key);
       try {
         if (c.type) return this.resolveTypeName(c.type, m);
-        const line = this.lineAt(m.script, c.line);
-        const value = line ? /=\s*(.*)$/.exec(line.text)?.[1] : undefined;
+        const tail = declarationTail(m.script, c.line, name);
+        const value = tail === undefined ? undefined : /=\s*(.*)$/.exec(tail)?.[1];
         return value ? this.literalType(value, m) : undefined;
       } finally {
         this.constsBusy.delete(key);
@@ -444,11 +444,10 @@ export class ProjectModel {
     if (v.type) return this.typeFromAnnotation(v.type, model);
     if (!v.inferred) return undefined;
     // Read once per variable: a long function names the same member thousands of times.
-    const key = `${model.script}:${v.line}:${name}`;
+    const key = `${model.path}:${v.line}:${name}`;
     let init = this.initializers.get(key);
     if (init === undefined) {
-      const line = this.lineAt(model.script, v.line);
-      init = (line ? /:?=\s*(.*?)(?::\s*)?$/.exec(line.text.replace(/^.*?\bvar\s+\w+\s*/, ""))?.[1] : undefined) ?? "";
+      init = /:?=\s*(.*?)(?::\s*)?$/.exec(declarationTail(model.script, v.line, name) ?? "")?.[1] ?? "";
       this.initializers.set(key, init);
     }
     return init ? this.literalType(init, model) : undefined;
