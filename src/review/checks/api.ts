@@ -453,17 +453,59 @@ export function checkScriptApi(pm: ProjectModel, path: string, options: ApiCheck
     // `rest` is the blanked code, so a string or comment holding `MAX_HEALTH = 1` is not syntax here, and the
     // declaration branches above have already taken `const MAX_HEALTH = 100`. A local variable or parameter of the
     // same name shadows the constant; a local constant does not. Only this class's own constants count, so an
-    // inner class's constant is not assigned to from out here (and `self.X = 1`, `Other.X = 1`, `X[0] = 1` are
-    // left for a follow-up: the name must be followed straight by the operator).
+    // inner class's constant is not assigned to from out here (and `X[0] = 1` is left alone: the name must be
+    // followed straight by the operator).
+    const assignToConstant = (name: string) =>
+      report(
+        "api/assign-to-constant",
+        ll.line,
+        `"${name}" is a constant, and Godot cannot assign a new value to a constant. Make it a \`var\`, or stop assigning to it.`,
+      );
     if ((m = /^([A-Za-z_]\w*)\s*(?:\*\*=|<<=|>>=|[-+*/%&|^]=|=(?!=))/.exec(rest))) {
       const name = m[1]!;
       const shadowed = locals.has(name) && !localConsts.has(name);
       if (!shadowed && (localConsts.has(name) || model.outline.constants.some((c) => c.name === name))) {
-        report(
-          "api/assign-to-constant",
-          ll.line,
-          `"${name}" is a constant, and Godot cannot assign a new value to a constant. Make it a \`var\`, or stop assigning to it.`,
-        );
+        assignToConstant(name);
+      }
+    }
+    // The same assignment through a receiver: `self.MAX_HEALTH = 150`, `Other.MAX_HEALTH = 150`. The receiver
+    // must resolve confidently to a script class whose constants are known — `self`, a class_name, an inner
+    // class, a constant holding a preloaded script, an autoload, or a typed/inferred local or member holding
+    // an instance. Anything else (an untyped local that could hold another type later, an unknown name, a
+    // chain through an instance member) stays quiet rather than risk a false alarm. A parameter or local
+    // named like the constant does not shadow `self.X`, so that still fires.
+    if ((m = /^([A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)+)\s*(?:\*\*=|<<=|>>=|[-+*/%&|^]=|=(?!=))/.exec(rest))) {
+      const parts = m[1]!.split(".").map((p) => p.trim());
+      const name = parts[parts.length - 1]!;
+      const receiver = parts.slice(0, -1);
+      const head = receiver[0]!;
+      let recvType: GType | undefined;
+      if (receiver.length === 1 && head === "self") {
+        if (!fn?.static) recvType = selfType;
+      } else if (receiver.length === 1 && localConsts.has(head)) {
+        const held = localConsts.get(head);
+        if (held?.kind === "script") recvType = held;
+      } else if (receiver.length === 1 && locals.has(head)) {
+        const t = locals.get(head);
+        if (t?.kind === "script" && !weakLocals.has(head) && !variants.has(head) && !containers.has(head)) recvType = t;
+      } else if (!locals.has(head) && !localConsts.has(head)) {
+        const member = receiver.length === 1 ? pm.memberOf(selfType, head) : undefined;
+        if (member) {
+          if ((member.kind === "property" || member.kind === "constant" || member.kind === "class") && member.type?.kind === "script") {
+            recvType = member.type;
+          }
+        } else if (receiver.length > 1 || !member) {
+          const t = pm.resolveTypeName(receiver.join("."), model, true);
+          if (t?.kind === "script") recvType = t;
+        }
+      }
+      if (recvType?.kind === "script") {
+        const member = pm.memberOf(recvType, name);
+        // Only a script constant counts: a native class constant of the same name is another rule's business,
+        // and memberOf finds a script variable or function of the name first when one shadows it.
+        if (member?.kind === "constant" && pm.chain(recvType.model).some((c) => c.id === member.owner)) {
+          assignToConstant(name);
+        }
       }
     }
     statementLevel = true;

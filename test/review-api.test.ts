@@ -485,6 +485,100 @@ describe("api/assign-to-constant", () => {
     ]);
   });
 
+  it("flags self.X assignments, even when a parameter shadows the constant's name", () => {
+    const script = [
+      "extends Node",
+      "",
+      "const MAX_HEALTH := 100",
+      "",
+      "class Inner:",
+      "\tconst LIMIT := 5",
+      "",
+      "\tfunc bump() -> void:",
+      "\t\tself.LIMIT = 6",
+      "",
+      "func _ready() -> void:",
+      "\tself.MAX_HEALTH = 150",
+      "\tself.MAX_HEALTH += 10",
+      "",
+      "func check(MAX_HEALTH: int) -> void:",
+      "\tself.MAX_HEALTH = MAX_HEALTH",
+    ].join("\n");
+    expect(findings(script).filter((f) => f.includes("[api/assign-to-constant]"))).toEqual([
+      'res://main.gd:9: error [api/assign-to-constant] "LIMIT" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:12: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:13: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:16: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+    ]);
+  });
+
+  it("flags Other.X when Other resolves to a script with that constant", () => {
+    const other = ["class_name Other", "extends Node", "", "const MAX_HEALTH := 100", "const SPEEDS = [1, 2, 3]", "", "var health := 100"].join("\n");
+    const script = [
+      "extends Node",
+      "",
+      "const Alias = preload(\"res://other.gd\")",
+      "",
+      "class Inner:",
+      "\tconst LIMIT := 5",
+      "",
+      "var player: Other",
+      "",
+      "func _ready() -> void:",
+      "\tOther.MAX_HEALTH = 150",
+      "\tAlias.MAX_HEALTH += 10",
+      "\tInner.LIMIT = 6",
+      "\tplayer.MAX_HEALTH = 150",
+      "\tvar typed: Other = player",
+      "\ttyped.SPEEDS = [4, 5]",
+      "\tvar inferred := Other.new()",
+      "\tinferred.MAX_HEALTH = 150",
+      "\tconst Local = preload(\"res://other.gd\")",
+      "\tLocal.MAX_HEALTH = 150",
+    ].join("\n");
+    expect(findings(script, { "other.gd": other }).filter((f) => f.includes("[api/assign-to-constant]"))).toEqual([
+      'res://main.gd:11: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:12: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:13: error [api/assign-to-constant] "LIMIT" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:14: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:16: error [api/assign-to-constant] "SPEEDS" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:18: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+      'res://main.gd:20: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+    ]);
+  });
+
+  it("flags self.X for a constant inherited from a script base class", () => {
+    const base = ["class_name Base", "extends Node", "", "const MAX_HEALTH := 100"].join("\n");
+    const script = ["extends Base", "", "func _ready() -> void:", "\tself.MAX_HEALTH = 150"].join("\n");
+    expect(findings(script, { "base.gd": base }).filter((f) => f.includes("[api/assign-to-constant]"))).toEqual([
+      'res://main.gd:4: error [api/assign-to-constant] "MAX_HEALTH" is a constant, and Godot cannot assign a new value to a constant. Make it a `var`, or stop assigning to it.',
+    ]);
+  });
+
+  it("stays quiet for dotted assignments it cannot resolve confidently", () => {
+    const other = ["class_name Other", "extends Node", "", "const MAX_HEALTH := 100", "const SPEEDS = [1, 2, 3]", "", "var health := 100"].join("\n");
+    const script = [
+      "extends Node",
+      "",
+      "const MAX_HEALTH := 100",
+      "",
+      "func _ready() -> void:",
+      "\tif self.MAX_HEALTH == 100:",
+      "\t\tpass",
+      "\tif Other.MAX_HEALTH == 100:",
+      "\t\tpass",
+      '\tprint("self.MAX_HEALTH = 1") # Other.MAX_HEALTH = 1',
+      "\tOther.health = 150",
+      "\tOther.SPEEDS[0] = 9",
+      "\tUnknown.MAX_HEALTH = 150",
+      "\tvar untyped = Other.new()",
+      "\tuntyped.MAX_HEALTH = 150",
+      "\tvar anything: Variant = Other.new()",
+      "\tanything.MAX_HEALTH = 150",
+    ].join("\n");
+    expect(findings(script, { "other.gd": other }).filter((f) => f.includes("[api/assign-to-constant]"))).toEqual([]);
+  });
+
   it("stays quiet for comparisons, strings, comments, shadowing locals and inner-class constants", () => {
     const script = [
       "extends Node",
