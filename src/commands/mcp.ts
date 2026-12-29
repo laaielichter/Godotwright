@@ -27,7 +27,7 @@ export function mcpCommand(): Command {
   return new Command("mcp")
     .description("run the MCP server over stdio, for Claude Code, Codex and other agents")
     .addOption(
-      new Option("--tier <tier>", "model profile: cheap (short output, strict steps) or premium (full detail)")
+      new Option("--tier <tier>", "model profile: cheap (short output, strict steps) or premium (full detail, for large models); both are free")
         .choices(["cheap", "premium"])
         .default(process.env["GODOTWRIGHT_TIER"] ?? "cheap"),
     )

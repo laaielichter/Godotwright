@@ -4,7 +4,7 @@
 <h1 align="center">Godotwright</h1>
 <p align="center"><b>Big worlds. Better code. Keep creating.</b><br>
 The Godot 4 toolkit for every coding agent: the real API offline, a scored GDScript review, a debugger and profiler without the editor, headless tests and playtests, scene-aware Git merges, and 3D models from code.<br>
-Claude Code, Codex, Cursor, VS Code, Gemini CLI, opencode, Kilo Code, Kiro, Junie, Qwen Code, Amp, any other MCP client, and any agent with a shell. No editor plugin needed; there is an optional one.</p>
+Claude Code, Codex, Cursor, VS Code, Gemini CLI, opencode, Kilo Code, Kiro, Junie, Qwen Code, Amp, any other MCP client, and any agent with a shell. No editor plugin needed; there is an optional one. Free and open source: no paid version, no account, no API key.</p>
 <p align="center">
   <a href="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/godotwright"><img src="https://img.shields.io/npm/v/godotwright" alt="npm version"></a>

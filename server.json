@@ -25,7 +25,7 @@
         {
           "type": "named",
           "name": "--tier",
-          "description": "Model profile: cheap (short output, strict steps) or premium (full detail)",
+          "description": "Model profile: cheap (short output, strict steps) or premium (full detail, for large models); both are free",
           "choices": [
             "cheap",
             "premium"

@@ -2120,7 +2120,8 @@ startup_timeout_sec = 30 # the first npx run downloads the package
 ```
 
 Run the agent from the Godot project folder, or pass `--project <path>` (or set `GODOTWRIGHT_PROJECT`).
-Pick a profile with `--tier`:
+Pick a profile with `--tier`. The names are about the size of your model, not about money: both are free, and there is
+no paid version of Godotwright.
 
 - `premium`: full detail, all findings with fixes. Use it with large models.
 - `cheap` (the default): short output, and server instructions that walk a small model
