@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Install Godotwright in Claude Code, Cursor, VS Code, Codex and Gemini CLI</title>
-<meta name="description" content="Install the Godotwright MCP server for Godot 4 in one step: a Claude Code plugin, a Claude Desktop bundle, one-click buttons for Cursor and VS Code, and setups for Codex, Gemini CLI, opencode, Windsurf and Zed.">
+<title>Install Godotwright in Claude Code, Codex, Cursor, VS Code, Gemini CLI and more</title>
+<meta name="description" content="One command adds the Godotwright MCP server for Godot 4 to every coding agent you use: Claude Code, Codex, Cursor, VS Code, Gemini CLI, opencode, Kilo Code, Kiro, Junie, Qwen Code, Amp, Roo Code and more.">
 <link rel="canonical" href="https://laaielichter.github.io/Godotwright/install.html">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="theme-color" content="#080f17">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Install Godotwright in your coding agent">
-<meta property="og:description" content="One step for Claude Code, Claude Desktop, Cursor, VS Code, Codex, Gemini CLI, opencode, Windsurf and Zed.">
+<meta property="og:description" content="One command for every coding agent you use, or one step for each client.">
 <meta property="og:url" content="https://laaielichter.github.io/Godotwright/install.html">
 <meta property="og:image" content="https://laaielichter.github.io/Godotwright/assets/social.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -202,7 +202,7 @@ main > section:first-of-type { border-top: 0; padding-top: 0; }
 <div class="wrap hero">
 <p class="eyebrow">Install</p>
 <h1>Add Godotwright to <em>your agent.</em></h1>
-<p class="lede">One step for each client. Everything runs on your machine; the first start downloads the package from npm. Needs Node.js 22.12 or newer.</p>
+<p class="lede">One command for every agent, or one step for each client. Everything runs on your machine; the first start downloads the package from npm. Needs Node.js 22.12 or newer.</p>
 <nav class="jump" aria-label="Clients"><a href="#setup">All at once</a><a href="#claude-code">Claude Code</a><a href="#claude-desktop">Claude Desktop</a><a href="#cursor">Cursor</a><a href="#vscode">VS Code</a><a href="#codex">Codex</a><a href="#gemini">Gemini CLI</a><a href="#opencode">opencode</a><a href="#windsurf">Windsurf</a><a href="#zed">Zed</a><a href="#other">Any other MCP client</a></nav>
 </div>
 <section><div class="wrap">
@@ -361,7 +361,7 @@ startup_timeout_sec = 30 # the first npx run downloads the package</code></pre><
 npx -y godotwright review          # scored review with file:line and the fix
 npx -y godotwright check           # load scripts and scenes with your Godot binary, headless</code></pre><button class="copy" type="button">Copy</button></div>
 <p class="sub">New in 0.12.0: <code>godotwright explore</code> lets a seeded monkey play the game headless (it needs an installed Godot 4 binary) and returns each error, crash, hang or broken claim with the smallest input that does it; <code>--plan</code> shows what it would press without Godot, and <code>--save</code> keeps each repro for <code>explore --replay</code>. The MCP server now has seven prompts, such as <code>review-and-fix</code>, <code>safe-rename</code> and the new <code>playtest</code>, which most clients show as slash commands. From 0.11.0: <code>godotwright docs</code> (API docs of your own classes from their <code>##</code> doc comments; <code>--undocumented</code> lists the gaps), and a review that also finds dead code and checks the Input Map, audio bus names, animation tracks, addons and export targets; <code>review --severity info</code> shows the advisory findings too. Also useful: <code>godotwright uid check</code> (a <code>.uid</code> file left behind by a move) and <code>godotwright logs</code> (the errors of the game you ran with F5 or F6). For CI, see <a href="ci.html">GDScript review in CI</a>.</p>
-<p class="sub">Godotwright 0.18.1 checks each project against its own Godot version, from 4.0 to 4.8. The integration tests run in Godot 4.7.2 and 4.8 on Linux, those of the tools that run a game also in 4.3 and 4.4.1. Headless checks use your installed Godot version.</p>
+<p class="sub">Godotwright 0.19.0 checks each project against its own Godot version, from 4.0 to 4.8. The integration tests run in Godot 4.7.2 and 4.8 on Linux, those of the tools that run a game also in 4.3 and 4.4.1. Headless checks use your installed Godot version.</p>
 <p class="sub">Start your agent in the Godot project folder, or pass <code>--project &lt;path&gt;</code>. These setups use <code>--tier premium</code> (full detail). For small, cheap models use <code>--tier cheap</code>: shorter output and step-by-step instructions. <code>check</code>, <code>test</code>, <code>play</code> and <code>screenshot</code> need an installed compatible Godot 4 binary; set <code>GODOT</code> to its path if it is not found.</p>
 </div></section>
 </main>

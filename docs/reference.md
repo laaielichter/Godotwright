@@ -2126,7 +2126,7 @@ Pick a profile with `--tier`:
 - `cheap` (the default): short output, and server instructions that walk a small model
   through checked steps (scan, look up, review before saving, review after each edit).
 
-CI connects both Claude Code and Codex to the server on every push.
+CI connects both Claude Code and Codex to the server on every pull request.
 
 ### The 69 tools
 

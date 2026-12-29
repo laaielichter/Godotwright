@@ -2,6 +2,8 @@ name: CI
 
 on:
   push:
+    # A branch with a pull request is tested by that pull request; without this line every commit ran twice.
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

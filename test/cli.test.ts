@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -413,5 +414,14 @@ describe("--path on every command with a [path] argument", () => {
     const find = (names: string[]) => names.reduce<Command | undefined>((c, n) => c?.commands.find((x) => x.name() === n), createProgram());
     for (const name of [["check"], ["scan"], ["perf"], ["metrics", "complexity"]]) expect(find(name)?.options.filter((o) => o.long === "--path"), name.join(" ")).toHaveLength(1);
     expect(find(["format"])?.options.filter((o) => o.long === "--path")).toHaveLength(1);
+  });
+});
+
+describe("output into a pipe that closes early", () => {
+  // Needs dist/, like the other tests that start the real program; `npm run check` builds first.
+  it.skipIf(process.platform === "win32" || !existsSync("dist/cli.js"))("ends without a stack trace (`model recipes boat | head -1`)", () => {
+    const { stdout, stderr } = spawnSync("sh", ["-c", `"${process.execPath}" dist/cli.js model recipes boat | head -1`], { encoding: "utf8" });
+    expect(stdout).toBe("{\n");
+    expect(stderr).toBe("");
   });
 });
