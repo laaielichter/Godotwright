@@ -17,6 +17,7 @@ All notable changes. Versions follow semver; before 1.0 a minor version may chan
 ### Fixed
 
 - The MCP server ends when its client closes the connection while a debugged game stands still, and the weekly Learn run no longer fails in its own tests. (#349)
+- `godotwright ... | head` ends quietly. It printed a Node stack trace (`write EPIPE`) when the reader closed the pipe first.
 
 ## 0.18.1 (running games in Godot 4.3 and 4.4)
 
