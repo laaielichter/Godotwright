@@ -1,8 +1,8 @@
 // Progressive enhancement: all content, commands and links work without JS.
 const setups = {
   cli: {description: 'Review a project straight from npm. No clone needed.', command: 'npx -y godotwright review ~/games/my-game'},
-  codex: {description: 'Connect the premium MCP toolkit to Codex.', command: 'codex mcp add godotwright -- npx -y godotwright mcp --tier premium'},
-  claude: {description: 'Connect the premium MCP toolkit to Claude Code. The full install guide also covers the plugin.', command: 'claude mcp add godotwright -- npx -y godotwright mcp --tier premium'},
+  codex: {description: 'Connect the free MCP server to Codex.', command: 'codex mcp add godotwright -- npx -y godotwright mcp --tier premium'},
+  claude: {description: 'Connect the free MCP server to Claude Code. The full install guide also covers the plugin.', command: 'claude mcp add godotwright -- npx -y godotwright mcp --tier premium'},
   mcp: {description: 'Add this server to your client’s MCP configuration. See the full install guide for the config file location.', command: JSON.stringify({mcpServers:{godotwright:{command:'npx',args:['-y','godotwright','mcp','--tier','premium']}}}, null, 2)}
 };
 const setupTabs = [...document.querySelectorAll('[data-setup]')];

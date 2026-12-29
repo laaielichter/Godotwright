@@ -25,7 +25,7 @@ export function setupCommand(): Command {
     .argument("[path]", "project directory (or any path inside it)", ".")
     .option("--agent <id>", `only this agent (repeatable): ${CLIENTS.map((c) => c.id).join(", ")}`, collect, [])
     .option("--all", "every agent Godotwright knows, found here or not")
-    .addOption(new Option("--tier <tier>", "cheap for small and local models (short answers, strict steps), premium for large ones").choices(["cheap", "premium"]).default("premium"))
+    .addOption(new Option("--tier <tier>", "cheap for small and local models (short answers, strict steps), premium for large ones; both are free").choices(["cheap", "premium"]).default("premium"))
     .option("--lean", "two tools instead of all, for a client with a tool limit or a small context")
     .option("--tools <sets>", "only these tool sets or tools, comma separated, as in godotwright mcp")
     .option("--remove", "take Godotwright out of the project's agent files again")
