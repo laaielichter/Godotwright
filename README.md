@@ -3,15 +3,18 @@
 </p>
 <h1 align="center">Godotwright</h1>
 <p align="center"><b>Big worlds. Better code. Keep creating.</b><br>
-The Godot 4 toolkit for coding agents: a CLI, MCP server and Claude Code plugin for offline API lookup, GDScript review, headless checks and tests, and scene-aware Git merges.<br>
-Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. No editor plugin needed; there is an optional one.</p>
+The Godot 4 toolkit for every coding agent: the real API offline, a scored GDScript review, a debugger and profiler without the editor, headless tests and playtests, scene-aware Git merges, and 3D models from code.<br>
+Claude Code, Codex, Cursor, VS Code, Gemini CLI, opencode, Kilo Code, Kiro, Junie, Qwen Code, Amp, any other MCP client, and any agent with a shell. No editor plugin needed; there is an optional one.</p>
 <p align="center">
   <a href="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/Godotwright/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://www.npmjs.com/package/godotwright"><img src="https://img.shields.io/npm/v/godotwright" alt="npm version"></a>
-  <img src="https://img.shields.io/badge/Godot-4-478cbf?logo=godotengine&logoColor=white" alt="Godot 4">
+  <a href="https://www.npmjs.com/package/godotwright"><img src="https://img.shields.io/npm/dm/godotwright" alt="npm downloads per month"></a>
+  <img src="https://img.shields.io/badge/Godot-4.0%20to%204.8-478cbf?logo=godotengine&logoColor=white" alt="Godot 4.0 to 4.8">
+  <a href="docs/reference.md#the-69-tools"><img src="https://img.shields.io/badge/MCP%20tools-69-2f9e78" alt="69 MCP tools"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
   <a href="https://glama.ai/mcp/servers/laaielichter/Godotwright"><img src="https://glama.ai/mcp/servers/laaielichter/Godotwright/badges/score.svg" alt="Godotwright MCP server – quality and maintenance score on Glama"></a>
   <a href="https://mcpservers.org/servers/laaielichter/godotwright"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org" height="20"></a>
+  <a href="https://github.com/laaielichter/Godotwright/issues/163"><img src="https://img.shields.io/github/issues/laaielichter/Godotwright/good%20first%20issue?label=good%20first%20issues&color=7057ff" alt="Open good first issues"></a>
   <a href="https://github.com/laaielichter/Godotwright/stargazers"><img src="https://img.shields.io/github/stars/laaielichter/Godotwright?style=social" alt="GitHub stars"></a>
 </p>
 <p align="center">
@@ -20,7 +23,8 @@ Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. N
   <a href="docs/reference.md">Reference</a> ·
   <a href="https://laaielichter.github.io/Godotwright/models.html">3D models</a> ·
   <a href="bench/RESULTS.md">Benchmark</a> ·
-  <a href="CHANGELOG.md">Changelog</a>
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/laaielichter/Godotwright/issues/163">Contribute</a>
 </p>
 <p align="center">Translations: <a href="docs/translations/README.es.md">Español</a></p>
 <p align="center">
@@ -35,6 +39,22 @@ Works with Claude Code, Codex, Cursor, VS Code, Gemini CLI and any MCP client. N
 Coding agents learned Godot from years of Godot 3 tutorials. They write `yield`, `export var` and `KinematicBody2D`,
 invent methods, and wire signals to nodes that are not in the scene. Godotwright is the check between the agent and your
 project: the official Godot 4 API offline, a scored review of every script, headless Godot runs, and safe edits.
+
+## See what went wrong, not a guess
+
+An agent that meets a null adds `print()`, runs, reads, and takes it out again. `godotwright debug` runs the game under
+Godot's own debugger, without the editor, and says what every variable held, there and in the callers:
+
+```text
+$ npx -y godotwright debug
+error res://hero.gd:25 in aim(), frame 44: Attempt to call function 'look_at' in base 'null instance' on a null instance.
+  25 | weapon.look_at(Vector2.ZERO)
+  here: weapon is null
+  called from res://hero.gd:21 in attack(): weapon = null
+```
+
+Real output, from [`test/fixtures/debug`](test/fixtures/debug). Breakpoints, conditions and line-by-line runs:
+[debug](docs/reference.md#debug-breakpoints-stepping-and-variables).
 
 ## Your Godot version, 4.0 to 4.8
 
