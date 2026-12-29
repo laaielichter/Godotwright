@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { EXIT_LEAK, runOutput } from "../check/check.js";
-import { findGodot, runGodot } from "../check/godot.js";
+import { findGodot, runGodot, type RunResult } from "../check/godot.js";
 import { parseExitLeaks, type ExitLeaks } from "../check/exit-leaks.js";
 import { parseGodotLog, type Diagnostic } from "../check/log.js";
 import { fitRunners, isAtLeast, versionOf } from "../check/runner-file.js";
@@ -112,6 +112,16 @@ export interface PlayOptions {
   realtime?: boolean;
   /** A name for the runner script, so that several runs of one project can go on at once. */
   runName?: string;
+  /**
+   * Connect the game to a debugger (src/debug/link.ts) that listens on this port, with breakpoints as `res://file.gd:12`.
+   * The runner tells it the number of every frame.
+   */
+  debug?: {
+    port: number;
+    breakpoints?: string[];
+    /** True when the debugger asked for an expression that failed: Godot prints that as an error of the game. */
+    failedAsk?: () => boolean;
+  };
 }
 
 /**
@@ -726,6 +736,8 @@ export interface PlayScriptExtra {
   driver?: PlayOptions["driver"];
   /** Measure the GPU time of each frame for the probe (display runs). */
   gpu?: boolean;
+  /** Tell the debugger that is connected which frame starts. */
+  debug?: boolean;
 }
 
 export function playScript(scene: string, steps: InputStep[], watch: string[], frames: number, every: number, extra: PlayScriptExtra = {}): string {
@@ -888,7 +900,7 @@ func _on_post_draw() -> void:
 
 
 func _apply(frame: int) -> void:
-${trace ? `\t# Errors of this frame follow this line on stderr.\n\tprinterr("${MARK}_F ", frame)\n\tvar now := current_scene.scene_file_path if current_scene != null and is_instance_valid(current_scene) else ""\n\tif now != _scene_path:\n\t\t_scene_path = now\n\t\tprint("${MARK}_SCENE ", JSON.stringify([frame, now]))\n` : ""}	match frame:
+${extra.debug ? `\tif EngineDebugger.is_active():\n\t\tEngineDebugger.send_message("godotwright:frame", [frame])\n` : ""}${trace ? `\t# Errors of this frame follow this line on stderr.\n\tprinterr("${MARK}_F ", frame)\n\tvar now := current_scene.scene_file_path if current_scene != null and is_instance_valid(current_scene) else ""\n\tif now != _scene_path:\n\t\t_scene_path = now\n\t\tprint("${MARK}_SCENE ", JSON.stringify([frame, now]))\n` : ""}	match frame:
 ${cases || "\t\t_:\n\t\t\tpass"}
 ${timelines ? `\t_timeline(frame)\n` : ""}${monkey ? "\t_monkey(frame)\n" : ""}${driver ? "\t_drive(frame)\n" : ""}${
     timelines
@@ -1058,6 +1070,9 @@ func _joy_axis(axis: int, value: float, down: bool) -> void:
  * Runs a scene headless for a number of physics frames, plays an input timeline into it (actions, keys, buttons),
  * and samples the properties you name, so an agent can see what the game does without a screen.
  */
+/** What Godot prints when an expression from the debugger fails, with the game's own call chain under it. */
+const FAILED_ASK = /^ERROR: .*\n\s+at: \w+ \(core[\\/]math[\\/]expression\.cpp:\d+\)\n(?:\s+GDScript backtrace.*\n(?:\s+\[\d+\] .*\n)*)?/gm;
+
 export async function playScene(path: string, options: PlayOptions = {}): Promise<PlayReport> {
   const root = projectRootOf(path);
   const settingsText = existsSync(join(root, "project.godot")) ? readFileSync(join(root, "project.godot"), "utf8") : "";
@@ -1069,7 +1084,9 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
   if (!existsSync(fromResPath(root, scene))) throw new PlayError(`${scene} does not exist in the project`);
   const frames = options.frames ?? 120;
   const every = options.every ?? 10;
-  if (!(Number.isInteger(frames) && frames > 0 && frames <= 100_000)) throw new PlayError("frames must be a whole number from 1 to 100000");
+  // A debugged game is followed by hand, and headless frames go by fast.
+  const mostFrames = options.debug ? 10_000_000 : 100_000;
+  if (!(Number.isInteger(frames) && frames > 0 && frames <= mostFrames)) throw new PlayError(`frames must be a whole number from 1 to ${mostFrames}`);
   if (!(Number.isInteger(every) && every > 0)) throw new PlayError("every must be a whole number above 0");
   const steps = parseTimeline(options.input ?? "");
   const watch = options.watch ?? [];
@@ -1127,6 +1144,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ...(options.probe ? { probe: options.probe } : {}),
       ...(options.driver ? { driver: options.driver } : {}),
       ...(display && options.probe ? { gpu: true } : {}),
+      ...(options.debug ? { debug: true } : {}),
       // Clicks need the game laid out at its own size; a run without them stays as it always was.
       ...(options.monkey || options.trace || steps.some((s) => s.input.startsWith(CLICK))
         ? { screen: { width: Number(settings.values["display/window/size/viewport_width"] ?? 1152) || 1152, height: Number(settings.values["display/window/size/viewport_height"] ?? 648) || 648 } }
@@ -1150,8 +1168,10 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       : captures.length
         ? ["--path", root, "--rendering-driver", "opengl3", "--rendering-method", "gl_compatibility", "--resolution", `${width}x${height}`, "--audio-driver", "Dummy"]
         : base;
-    const args = [...run, ...(options.verbose ? ["--verbose"] : []), ...(options.realtime ? ["--max-fps", "60"] : display ? [] : ["--fixed-fps", String(fps)]), "-s", `res://${PLAY_DIR}/${name}`];
-    const result = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, ...(env ? { env } : {}) });
+    const debug = options.debug ? ["--remote-debug", `tcp://127.0.0.1:${options.debug.port}`, ...(options.debug.breakpoints?.length ? ["--breakpoints", options.debug.breakpoints.join(",")] : [])] : [];
+    const args = [...run, ...debug, ...(options.verbose ? ["--verbose"] : []), ...(options.realtime ? ["--max-fps", "60"] : display ? [] : ["--fixed-fps", String(fps)]), "-s", `res://${PLAY_DIR}/${name}`];
+    const result: RunResult = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, ...(env ? { env } : {}) });
+    if (options.debug?.failedAsk?.()) result.stderr = result.stderr.replace(FAILED_ASK, "");
     // Godot's own clean-up at exit comes after the exit mark: with --verbose it lists what was still alive.
     const exitAt = result.stderr.indexOf(`${MARK}_EXIT`);
     const runErr = exitAt < 0 ? result.stderr : result.stderr.slice(0, exitAt);

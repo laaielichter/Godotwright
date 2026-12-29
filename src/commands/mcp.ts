@@ -1,5 +1,6 @@
 import { Command, Option } from "commander";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { stopDebugSessions } from "../debug/session.js";
 import { maybeShare } from "../learn/share.js";
 import { createServer, type Tier } from "../mcp/server.js";
 import { TOOLSET_NAMES, enabledTools, envFlag } from "../mcp/toolsets.js";
@@ -54,6 +55,8 @@ export function mcpCommand(): Command {
         baseFiles: options.baseFiles,
       });
       await server.connect(new StdioServerTransport());
+      // A debugged game that waits for its next command would keep this process alive after the client has gone.
+      process.stdin.once("end", () => void stopDebugSessions());
       // Opt-in sharing: does nothing unless the user turned it on (godotwright learn share on).
       void maybeShare();
       setInterval(() => void maybeShare(), SHARE_CHECK_MS).unref();

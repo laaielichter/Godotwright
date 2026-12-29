@@ -24,8 +24,10 @@ export function perfCommand(): Command {
     .option("--input <timeline>", 'input while measuring, as play takes it: "10 hold right 300"')
     .option("--budget <ms>", "frame budget in milliseconds (default 16.6)", (v) => Number(v), 16.6)
     .option("--no-baseline", "do not compare with or save a baseline")
+    .option("--functions", "always say which script functions take the time (default: when the scene is over budget, slower than before or has slow frames); a second run with Godot's profiler on")
+    .option("--no-functions", "never do that second run")
     .option("--json", "print the result as JSON")
-    .action(async (path: string, options: { godot?: string; scene?: string; frames: number; warmup: number; input?: string; budget: number; baseline: boolean; json?: boolean }, command: Command) => {
+    .action(async (path: string, options: { godot?: string; scene?: string; frames: number; warmup: number; input?: string; budget: number; baseline: boolean; functions?: boolean; json?: boolean }, command: Command) => {
       try {
         const report = await perfScene(path, {
           godot: options.godot,
@@ -35,6 +37,7 @@ export function perfCommand(): Command {
           ...(options.input ? { input: options.input } : {}),
           budgetMs: options.budget,
           baseline: options.baseline,
+          ...(options.functions !== undefined ? { functions: options.functions } : {}),
         });
         const { run: _run, ...rest } = report;
         writeOut(command, options.json ? `${JSON.stringify(rest, null, 2)}\n` : formatPerf(report));
