@@ -178,6 +178,14 @@ node dist/cli.js --help
   object is (a second run with a window when there are MultiMeshes), `geometry.ts` the triangle tree and the tests on
   it, `audit.ts` the rules (pure, tested without Godot in `test/world.test.ts`), `navigation.ts` the reach on the navigation mesh (fixture `world-navigation`), `world.ts` the run and the text. A new
   rule must stay quiet on `test/fixtures/world`'s look-alikes and on the official 3D demos.
+- `src/debug/`: `godot_debug`: `variant.ts` reads and writes Godot's binary values, `link.ts` is the server end of Godot's
+  remote debugger protocol (`--remote-debug`), `breakpoints.ts` turns a written place into a line Godot stops at,
+  `run.ts` is one run and what can be asked of it, `debug.ts` the one-call run and the text, `session.ts` a game that
+  stands still between calls. `playScene`'s `debug` option starts the game under it. Expressions are wrapped in a list,
+  so a failed one can be told from null. `src/perf/functions.ts` reads the script profiler over the same link. Fixtures
+  `test/fixtures/{debug,profile}`; Godot tests `test/integration/debug-godot.test.ts`, also run in 4.3 and 4.4.1.
+- `src/setup/`: `godotwright setup`: `clients.ts` says where each coding agent reads its MCP servers (check a path in the
+  agent's own documentation before you add one), `setup.ts` finds the agents and edits the files through the journal.
 - `src/saves/`: `godot_saves`: `damage.ts` makes the broken files (pure), `saves.ts` the runs and the text.
   `src/netplay/`: `godot_netplay`: `proxy.ts` is the simulated network (UDP and TCP), `driver.ts` the steps and the GDScript
   driver of one instance, `netplay.ts` starts them, gives the start signal over a control port and compares (`judge` is

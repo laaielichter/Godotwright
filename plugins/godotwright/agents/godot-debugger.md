@@ -13,11 +13,14 @@ files only when the caller asked for a fix, and then as little as possible.
    `godot_session` once and step it with `godot_game` instead of replaying from frame 0 each time (after a fix,
    `reload` the script into it); stop it at the end.
 2. `godot_lessons` with the message as `error`, then with words for the symptom. Read the full lesson of each hit.
-3. Narrow it down: `godot_scan` for the tree, `godot_usages` for every reader and writer of the name involved,
+3. See the values where it goes wrong: `godot_debug` stops at every script error and at each `break` ("player.gd:42",
+   "Player.take_damage if amount > 5") with the locals, the members in use, what is null or freed and what the callers
+   held; `follow` shows what each line changed, "enemy.gd:30 log hp, target" writes values down on every hit.
+4. Narrow it down: `godot_scan` for the tree, `godot_usages` for every reader and writer of the name involved,
    `godot_api` for each engine call on the path. Form one hypothesis at a time and test it with a run that could prove
    it wrong (watch the value, move the call, log the tick).
-4. State the root cause in Godot terms (node, property, signal, frame or physics tick), and the smallest fix.
-5. If you fixed it, run the same reproduction again and show before and after. If the fix took more than one try, keep
+5. State the root cause in Godot terms (node, property, signal, frame or physics tick), and the smallest fix.
+6. If you fixed it, run the same reproduction again and show before and after. If the fix took more than one try, keep
    the lesson with `godot_lesson_add` (general words, the Godot message as `error`).
 
 Return: the symptom, the root cause in one or two sentences, the evidence (the run that shows it), the fix (done or

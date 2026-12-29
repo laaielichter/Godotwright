@@ -23,7 +23,7 @@ On Claude Code older than 2.1.275, add the marketplace first:
 ## What you get
 
 - **The MCP server** with all its tools (`godot_doctor`, `godot_scan`, `godot_api`, `godot_review`, `godot_fix`,
-  `godot_check`, `godot_play`, `godot_explore`, `godot_session`, `godot_game`, `godot_perf`, `godot_scene_edit`, `godot_merge`, `godot_bisect`, `godot_format`, `godot_uid`, `godot_logs`, `godot_docs`, `godot_model_build`, `godot_lessons` and more: 65 in all). See the [full list](https://github.com/laaielichter/Godotwright#the-65-tools).
+  `godot_check`, `godot_play`, `godot_debug`, `godot_explore`, `godot_session`, `godot_game`, `godot_perf`, `godot_scene_edit`, `godot_merge`, `godot_bisect`, `godot_format`, `godot_uid`, `godot_logs`, `godot_docs`, `godot_model_build`, `godot_lessons` and more: 69 in all). See the [full list](https://github.com/laaielichter/Godotwright#the-69-tools).
 - **Hooks that put Godotwright in Claude's loop,** so it does not have to remember a tool:
   - before Claude writes or edits a file (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) inside a path a
     `godotwright.json` `"protect"` list or the "Protected paths" setting keeps byte-identical, the edit is denied with

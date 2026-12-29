@@ -46,6 +46,15 @@ The integration tests run in Godot 4.7.2 and 4.8 on Linux. [How it is checked](d
 
 ## Install in your agent
 
+One command for every agent you use (Claude Code, Cursor, VS Code, Codex, Gemini CLI, opencode, Kilo Code, Kiro, Junie,
+Qwen Code, Droid, Amp, Roo Code, Antigravity, and any agent that reads `AGENTS.md`), in the Godot project folder:
+
+```sh
+npx -y godotwright setup --write    # without --write it only shows what it would add
+```
+
+Or per client:
+
 | Client | How |
 | --- | --- |
 | **Claude Code** | `/plugin install godotwright --marketplace laaielichter/Godotwright` (MCP server, hooks, eleven skills, eight subagents) |
@@ -110,6 +119,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | moved a script with `git mv` or an IDE | leaves the `.uid` behind; Godot gives the file a new uid and references by the old one fail to load | `uid sync` moves the `.uid` to the file that moved and fixes the paths; `uid check` fails CI or a pre-commit hook |
 | says "it works" | without running anything | `check`, `test` and `play` run it headless and report `file:line` |
 | tests the feature it just wrote | scripts the path it had in mind, so the test and the code agree and both are wrong | `explore` lets a seeded monkey press the inputs and click the buttons, and returns each error, crash, hang or broken claim with the smallest input that does it |
+| wants to know what a variable really held | adds `print()`, runs, reads, removes it, or guesses | `debug` stops at the line or at the error and says what every variable held, there and in the callers, without touching the code |
 | hears "it breaks when I press F5" | sees an empty log, says there are no errors and changes the wrong lines | `logs` reads the game's own log file: each error with `file:line`, its call chain and the lessons for it |
 | writes a shader | `hint_albedo`, `SCREEN_TEXTURE`, `ALBEDO` in a 2D shader | reviewed against Godot's shader tables and compiled headless; `fix` renames the Godot 3 names |
 | merges two branches that changed one scene | a conflict, or a clean merge of a file Godot cannot load | a git merge driver merges nodes by path and properties one by one, with resource ids renumbered |
@@ -123,7 +133,7 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | needs a 3D model | needs Blender | `model build` makes a clean `.glb` from one of 65 kinds, then lints it |
 | opens a pull request | nobody checks the Godot side | a GitHub Action posts a receipt: review, check and tests |
 | needs to know what a scene pulls in | opens `.tscn` files one by one | `deps graph` draws what it loads as a Mermaid diagram that GitHub renders |
-| is asked why the game runs slow | guesses at draw calls and shadows | the `perf` skill measures frame times, then hands rendering cost to the [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) |
+| is asked why the game runs slow | guesses at draw calls and shadows | the `perf` skill measures frame times, names the functions that take the time and hands rendering cost to the [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) |
 
 ## What is new
 
@@ -631,7 +641,7 @@ godotwright model library furniture/dining-chair-oak-ladder --spec > my-chair.js
 `godotwright model brief <thing>` names the library assets of that thing too. Browse all of them with their Godot
 renders on the [asset library page](https://laaielichter.github.io/Godotwright/library.html); the full list is also in [LIBRARY.md](LIBRARY.md).
 
-## The 68 tools
+## The 69 tools
 
 <details>
 <summary>All MCP tools (most are also CLI commands; <code>--tools core</code> loads 13)</summary>
@@ -676,6 +686,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_check` | Run Godot headless (load every script and scene, compile every shader) and report errors as `file:line`, runtime errors with their call chain; `shaders: true` also draws every shader; `compare_godot` diffs against a second Godot |
 | `godot_test` | Run GUT or GdUnit4 tests headless; only what failed, with `file:line` |
 | `godot_play` | Run a scene with an input timeline and return the values you watch per frame; `until` a condition, `signals` with their frame, `summary` per value, `expect` claims |
+| `godot_debug` | Godot's own debugger without the editor: stops at every script error and at your breakpoints ("player.gd:42", "Player.take_damage if amount > 5"), with the locals, the members the function uses, what is null or freed and the callers; writes values down on every hit, follows lines and shows what each changed, or keeps the game standing still so you can step and ask |
 | `godot_export` | Before an export: files the presets leave out although the game loads them, plain data files missing from `include_filter`, paths built under excluded folders; with `pck`, what an exported pack holds |
 | `godot_export_run` | Export headless (pack, release, debug or patch), check the file and the pack's contents against what the game loads, then run the build for some frames with runtime errors and call chains |
 | `godot_scenario` | Keep a passing `godot_play` run as a regression test in the project (`save` runs it once more first), `list` them, `run` one or all with every failing claim, its value and frame |
@@ -690,7 +701,7 @@ renders on the [asset library page](https://laaielichter.github.io/Godotwright/l
 | `godot_sound` | Find silent gameplay events (jump, shoot, damage, pickup) and broken audio players, measure sound files as game sounds (loudness, true peak, clipping, late start, kinds out of balance), generate seeded sound effects from presets and wire them to an event |
 | `godot_playtest` | Play a 2D level to its goals with the real controls: completable or not, frames to the goal, unreachable goals with a map, stuck spots and soft locks; replay and save the run |
 | `godot_live` | The game the user runs with F5, through an optional addon (localhost, token, never in a release export): status, tree, values, layout, monitors, frame and GPU times with spikes, the real frame from the real GPU, input timelines |
-| `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the change since the last run |
+| `godot_perf` | Measure a scene's frame times: p50/p95/p99 against a budget, the slowest frames and what changed on them, the GDScript functions that take the time, the change since the last run |
 | `godot_world` | Look over a whole 3D world as it stands once the scene runs, also one that code builds: what hangs in the air, lies under the ground or inside something else, is placed twice, flickers, does not meet or has no collision, each with node and position |
 | `godot_saves` | Test the game's save files: save in a user:// of its own, load in a new run, compare the watched values, then load the file missing, empty, cut off, garbled and without each key; saves kept from earlier versions are loaded again |
 | `godot_netplay` | Test a multiplayer game with itself: a server and clients on this machine over a network with delay, jitter and loss, each with its steps (a late join, a leave, a broken connection), and what every client holds compared with the server |
@@ -739,6 +750,8 @@ agent round has been recorded on it yet.
 | Scene editing (nodes, properties, connections) | yes, in the files, with a dry run and undo | yes, through the editor | no | no |
 | TileMap cells and animations | yes, in the scene file (tested on fixtures) | some do, through the editor | no | no |
 | GDScript formatter | yes, whitespace only, with a token guard; `format --check` for CI | some do | yes (`gdformat`) | no |
+| Breakpoints, stepping and variables | yes, headless (`godot_debug`): conditions, values written down on every hit, line by line with what each line changed, and every script error with the values that caused it | through the open editor: [gdharness](https://github.com/aureliolo/gdharness), [godot-dap-mcp-server](https://github.com/transitionmatrix/godot-dap-mcp-server), [Breakpoint MCP](https://www.godotengine.org/asset-library/asset/5335) (also C#) | no | no |
+| Which function takes the frame time | yes, headless (`godot_perf`), with the slow frame and `file:line` | [godot-ai](https://github.com/hi-godot/godot-ai) has profiling of a running game, through the editor | no | no |
 | A running game to inspect and drive | yes, headless (`godot_session`) | some do, through the editor | no | no |
 | Shader review and compile | yes, headless, also in CI | compile through the editor (godot-ai) | no | renames only |
 | Export, read the `.pck` and run the build | yes, headless; patch packs | export or patch through the editor (Godot MCP Pro) | no | no |
@@ -748,7 +761,7 @@ agent round has been recorded on it yet.
 | Audit of a whole 3D world | yes, headless, on the real triangles of the running scene, so also a world that code builds (`godot_world`) | [GodotIQ](https://pypi.org/project/godotiq/) audits a scene file (floating, z-fighting, overlap, scale) | no | no |
 | Save files tested by damaging them | yes, headless (`godot_saves`): JSON and ConfigFile key by key, other formats as bytes, and saves of earlier versions | none found in a search (December 2026); outside MCP, [godot-save-schema-guard](https://pypi.org/project/godot-save-schema-guard/) checks save files against a schema | no | no |
 | Multiplayer tested over a bad network | yes, headless (`godot_netplay`): delay, jitter, loss, a late join and a broken connection, with the state of each client compared with the server | none found in a search (December 2026); outside MCP, [netfox](https://foxssake.github.io/netfox/latest/netfox.extras/guides/network-simulator) and [laggy-multiplayer-peer](https://github.com/ricmzn/laggy-multiplayer-peer) add delay and loss inside the game | no | no |
-| Smaller tool list, read-only mode | `--lean` (2 tools, ~550 tokens for all 68), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
+| Smaller tool list, read-only mode | `--lean` (2 tools, ~580 tokens for all 69), tool sets, `--read-only` | some have tool tiers or a read-only flag | – | – |
 | C# (Godot 4 .NET) | from the files: an outline of each script (class, base, `[Export]`, `[Signal]`, methods), usages, scene checks against C# methods, signals and exports, four review rules, and C# script templates that build clean. With the .NET SDK: `dotnet build` errors in `godot_check`, `dotnet format` behind an outline and build guard, and a Godot 3 to 4 migration of C# and the `.csproj`. With `csharp-ls` (you install it): diagnostics, hover, definition, references and symbols in `godot_code`, and rename of C# symbols with scenes, resources and GDScript following. Run with dotnet 8.0.134, Godot.NET.Sdk 4.7.0, csharp-ls 0.16.0 | some do (a real build, script templates) | no | not yet |
 | Best for | checking and fixing what an agent writes, in the loop and in CI | working in the open editor with an agent | code style | a one-time port |
 
@@ -760,7 +773,7 @@ drive the editor, Godotwright to check the code.
 ## FAQ
 
 **Does it need Godot installed?** Not for `scan`, `api`, `review`, `migrate`, `format`, `merge`, `bisect`, `uid`,
-`logs` or the edits. `check`, `test`, `play` and `screenshot` run your installed Godot 4 binary headless.
+`logs` or the edits. `check`, `test`, `play`, `debug` and `screenshot` run your installed Godot 4 binary headless.
 
 **Does it need an editor plugin?** No. Everything works from the files. `godotwright editor install` adds an optional
 addon for the open editor: what is open and unsaved, save, reload, play, stop, screenshot, and undoable edits of the
@@ -778,7 +791,7 @@ default; see [PRIVACY.md](PRIVACY.md).
 **Is my game fast enough?** That is the job of the sister tool
 [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer): audit, fix, and prove each fix with a benchmark.
 
-**Older Godot 4 versions?** The offline reference and the review follow your project's release (`config/features`), back to 4.0. Run headless checks with the same Godot version your project uses. The tools that run your game (`godot_play`, `godot_saves`, `godot_netplay`, `godot_world` and the like) work in Godot 4.3 and newer; `godot_leaks` needs 4.5.
+**Older Godot 4 versions?** The offline reference and the review follow your project's release (`config/features`), back to 4.0. Run headless checks with the same Godot version your project uses. The tools that run your game (`godot_play`, `godot_debug`, `godot_saves`, `godot_netplay`, `godot_world` and the like) work in Godot 4.3 and newer (conditions and expressions of `godot_debug` in 4.4); `godot_leaks` needs 4.5.
 
 **Small or local models?** Yes, any MCP client. The `cheap` profile walks small models through checked steps;
 see [what we measured](docs/cheap-models-code.md).
