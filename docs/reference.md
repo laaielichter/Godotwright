@@ -2033,7 +2033,7 @@ A file list is text with one path per line, or JSON (strings, or objects with a
 
 ## Install in your coding agent (MCP)
 
-One command for every agent, from the project folder:
+One command for every agent, from the project folder (from version 0.19.0):
 
 ```sh
 npx -y godotwright setup            # which agents are used here, and what it would add

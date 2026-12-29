@@ -15,7 +15,7 @@ build, and it needs no API key.
 
 ## Add the server
 
-The short way, in the folder that holds `project.godot`: `npx -y godotwright setup` shows which agents it found and what
+The short way (from version 0.19.0), in the folder that holds `project.godot`: `npx -y godotwright setup` shows which agents it found and what
 it would add, `--write` adds it, and `--agent <name>` picks one (claude, cursor, vscode, codex, gemini, opencode, kilo,
 kiro, junie, qwen, droid, amp, roo, antigravity). For Cline, Windsurf, Zed and LM Studio, which read their own folder
 only, it prints the lines. By hand:

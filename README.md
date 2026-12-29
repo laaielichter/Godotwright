@@ -47,7 +47,7 @@ The integration tests run in Godot 4.7.2 and 4.8 on Linux. [How it is checked](d
 ## Install in your agent
 
 One command for every agent you use (Claude Code, Cursor, VS Code, Codex, Gemini CLI, opencode, Kilo Code, Kiro, Junie,
-Qwen Code, Droid, Amp, Roo Code, Antigravity, and any agent that reads `AGENTS.md`), in the Godot project folder:
+Qwen Code, Droid, Amp, Roo Code, Antigravity, and any agent that reads `AGENTS.md`), in the Godot project folder (from version 0.19.0):
 
 ```sh
 npx -y godotwright setup --write    # without --write it only shows what it would add

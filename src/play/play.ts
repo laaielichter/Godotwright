@@ -1066,13 +1066,13 @@ func _joy_axis(axis: int, value: float, down: bool) -> void:
 `;
 }
 
+/** What Godot prints when an expression from the debugger fails, with the game's own call chain under it. */
+const FAILED_ASK = /^ERROR: .*\n\s+at: \w+ \(core[\\/]math[\\/]expression\.cpp:\d+\)\n(?:\s+GDScript backtrace.*\n(?:\s+\[\d+\] .*\n)*)?/gm;
+
 /**
  * Runs a scene headless for a number of physics frames, plays an input timeline into it (actions, keys, buttons),
  * and samples the properties you name, so an agent can see what the game does without a screen.
  */
-/** What Godot prints when an expression from the debugger fails, with the game's own call chain under it. */
-const FAILED_ASK = /^ERROR: .*\n\s+at: \w+ \(core[\\/]math[\\/]expression\.cpp:\d+\)\n(?:\s+GDScript backtrace.*\n(?:\s+\[\d+\] .*\n)*)?/gm;
-
 export async function playScene(path: string, options: PlayOptions = {}): Promise<PlayReport> {
   const root = projectRootOf(path);
   const settingsText = existsSync(join(root, "project.godot")) ? readFileSync(join(root, "project.godot"), "utf8") : "";
