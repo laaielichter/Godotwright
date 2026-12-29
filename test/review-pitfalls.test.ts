@@ -50,6 +50,74 @@ describe("api/infer-variant on Variant values (loop variables, untyped parameter
   });
 });
 
+describe("quality/integer-division", () => {
+  const rule = "quality/integer-division";
+
+  it("points at the division before the return value becomes a float", () => {
+    expect(lines("func half(health: int) -> float:\n\treturn health / 2\n", rule)).toEqual([
+      'res://main.gd:5: info [quality/integer-division] "health / 2" divides two integers and drops the fractional part before conversion to float. Write health / 2.0, or use int for the result if truncation is intended.',
+    ]);
+  });
+
+  it("checks float initializers and assignments with known integer operands", () => {
+    const code = [
+      "var health: int = 5",
+      "var half: float = health / 2",
+      "func update(parts: int) -> void:",
+      "\tvar total := 5",
+      "\tvar share: float = total / parts",
+      "\tshare = 5 / 2",
+      "\thalf = share / 2",
+    ].join("\n");
+    expect(lines(code, rule)).toEqual([
+      expect.stringContaining("Write health / 2.0"),
+      expect.stringContaining("Write total / float(parts)"),
+      expect.stringContaining("Write 5 / 2.0"),
+    ]);
+  });
+
+  it("locates the slash on a continuation line and uses the declared return type of a call", () => {
+    const code = "func health() -> int: return 5\nfunc half() -> float:\n\treturn (health()\n\t\t/ 2)\n";
+    expect(lines(code, rule)).toEqual([expect.stringContaining("res://main.gd:7: info")]);
+  });
+
+  it("stays quiet for floats, unknown operands and exact literal quotients", () => {
+    for (const expr of ["n / 2.0", "2.0 / n", "n / weight", "weight / n", "n / other", "other / n", "10 / 2", "9007199254740993 / 3", "n / 0", "n / 1"]) {
+      expect(lines(`func ratio(n: int, weight: float, other) -> float:\n\treturn ${expr}\n`, rule), expr).toEqual([]);
+    }
+  });
+
+  it("requires a float destination for the division itself", () => {
+    const code = [
+      "func count(n: int) -> int:",
+      "\treturn n / 2",
+      "func ratio(n: int) -> float:",
+      "\tvar whole: int = n / 2",
+      "\twhole = n / 3",
+      "\tvar inferred := n / 4",
+      "\tvar callback = func() -> int:",
+      "\t\treturn n / 5",
+      "\treturn float(n / 6)",
+    ].join("\n");
+    expect(lines(code, rule)).toEqual([]);
+  });
+
+  it("does not borrow an integer type from a shadowed member or a sibling block", () => {
+    const code = [
+      "var health: int = 5",
+      "func half(health) -> float:",
+      "\treturn health / 2",
+      "func share(active: bool) -> float:",
+      "\tif active:",
+      "\t\tvar points: int = 3",
+      "\t\treturn 0.0",
+      "\tvar points = 3",
+      "\treturn points / 2",
+    ].join("\n");
+    expect(lines(code, rule)).toEqual([]);
+  });
+});
+
 describe("api/freed-check-order", () => {
   it("reports a type test before the validity check of the same value", () => {
     expect(lines("func f(holder: Variant) -> void:\n\tif holder is Node and is_instance_valid(holder):\n\t\tprint(holder)\n", "api/freed-check-order")).toHaveLength(1);

@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-174 rules used by `godotwright review`, including checks for shaders and C# scripts.
+175 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -117,6 +117,7 @@ to preview available mechanical fixes.
 | `quality/fragile-path` | info | Fragile node path | Use an @export var, a %UniqueName or a signal instead of ../.. paths. |
 | `quality/high-cognitive-complexity` | info | Function that is hard to follow | Return early instead of nesting, and move inner blocks into functions of their own. |
 | `quality/ignore-comment` | warning | godotwright-ignore comment that ignores nothing | Name rule ids as the review prints them, `# godotwright-ignore: performance/load-per-frame` (a reason goes after `--`); the comment ignores nothing for an id it does not know. |
+| `quality/integer-division` | info | Integer division where a float is expected | Use a float operand (`health / 2.0` or `health / float(parts)`), or use `int` for the result if truncation is intended. |
 | `quality/interpolation-reset-every-tick` | warning | Physics interpolation reset every tick | Call reset_physics_interpolation() only after a teleport; on every tick the node draws at its raw pose and jitters. |
 | `quality/json-parse-unchecked` | warning | JSON result used without a check | JSON.parse_string() returns null for text that is not valid JSON: keep the result as Variant and check it with `is Dictionary` (or `is Array`) before you use it. |
 | `quality/line-too-long` | info | Line longer than 120 columns | Break the line inside its brackets, after a comma or an operator. |
