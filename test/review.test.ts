@@ -1475,6 +1475,60 @@ describe("runtime pitfalls from real projects", () => {
     expect(run("extends Node\n\nvar n: int = 0\n\n\nfunc c(x: bool) -> void:\n\tn += 1 if x else 0\n", "quality/standalone-ternary")).toEqual([]);
   });
 
+  it("api/duplicate-dictionary-key: reports the repeated key and names its first line", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "func stats() -> Dictionary:",
+        '\treturn {"hp": 1, "hp": 2}',
+        "",
+        "func more() -> Dictionary:",
+        "\treturn {",
+        "\t\thp = 1,",
+        '\t\t"stats": {"hp": 2,',
+        "\t\t\t'hp': 3},",
+        '\t\t# "hp": 4,',
+        '\t\t"hp": 5,',
+        "\t\thp = 6,",
+        "\t}",
+      ].join("\n"),
+    });
+    const duplicates = reviewProject(root).findings.filter((f) => f.rule === "api/duplicate-dictionary-key");
+    expect(duplicates.map(formatFinding)).toEqual([
+      'res://a.gd:2: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 2.',
+      'res://a.gd:8: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 7.',
+      'res://a.gd:10: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 6.',
+      'res://a.gd:11: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 6.',
+    ]);
+  });
+
+  it("api/duplicate-dictionary-key: keeps literal types distinct and finds keys in large tables", () => {
+    const code = [
+      "const TABLE = [",
+      '\t"' + "x".repeat(21_000) + '",',
+      '\t{1: "a", "1": "b",',
+      '\t\t1: "c"},',
+      '\t{true: 1, "true": 2, true: 3},',
+      '\t{&"a,b": 1, "a,b": 2},',
+      "]",
+    ].join("\n");
+    expect(run(code, "api/duplicate-dictionary-key")).toEqual([4, 5, 6]);
+  });
+
+  it.each([
+    '{"a": {"x": 1}, "b": {"x": 2}}',
+    '{"x": {"x": 1}}',
+    '{key: 1, key: 2, "key": 3}',
+    '{str(key): 1, str(key): 2}',
+    '{key == "a": 1, key == "b": 2}',
+    '{"hp" + key: 1, "hp": 2}',
+    '{1: "a", "1": "b", true: 1, "true": 2}',
+    '{"hp": [1, "hp"], "other": str(2, "hp")}',
+    '{"hp": \'{"hp": 1, "hp": 2}\'}',
+  ])("api/duplicate-dictionary-key: stays quiet for %s", (value) => {
+    expect(run("func stats(key: String) -> Dictionary:\n\treturn " + value, "api/duplicate-dictionary-key")).toEqual([]);
+  });
+
   it("api/other-language-syntax: suggests GDScript for postfix steps, else if and C-style ternaries", () => {
     const root = makeProject({
       "project.godot": PROJECT,
