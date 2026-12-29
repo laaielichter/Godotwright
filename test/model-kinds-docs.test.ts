@@ -11,13 +11,14 @@ const path = (file: string) => new URL(`../${file}`, import.meta.url);
 const text = (file: string) => readFileSync(path(file), "utf8");
 const kinds = allKinds().map((k) => k.kind);
 
-/** "65 kinds", "65 ready-made kinds", "65 ready-made parametric 3D models", "65 tipos"; not "1000 base models". */
-const COUNT = /\b(\d+) (?:(?:ready-made |parametric )*(?:kinds|tipos)|(?:ready-made |parametric )+(?:3D )?models)\b/g;
+/** "65 kinds", "65 ready-made kinds", "65 ready-made parametric 3D models", "65 tipos", "65 types de modèles"; not "1000 base models". */
+const COUNT = /\b(\d+) (?:(?:ready-made |parametric )*(?:kinds|tipos|types de modèles)|(?:ready-made |parametric )+(?:3D )?models)\b/g;
 
 /** Each page that gives the number, with how many times it does, so a reworded sentence is noticed too. */
 const PAGES: Record<string, number> = {
   "README.md": 3,
   "docs/translations/README.es.md": 1,
+  "docs/translations/README.fr.md": 1,
   "docs/index.html": 4,
   "docs/library.html": 2,
   "docs/models.html": 5,
