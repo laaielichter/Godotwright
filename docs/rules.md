@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-174 rules used by `godotwright review`, including checks for shaders and C# scripts.
+175 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -105,6 +105,7 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `quality/await-in-process` | warning | Overlapping waits in _process() or _physics_process() | Use a Timer or accumulate delta to track elapsed time. |
 | `quality/cell-count-overflow` | warning | Cell limit that a huge box slips through | Check the box with is_finite() and a maximum size, or clamp it to the grid, before floori() or int(): the cell count of an invalid box wraps around to a negative number. |
 | `quality/class-member-order` | info | Members out of the style guide's order | Order the script as the GDScript style guide does: signals, enums, constants, @export, public, private and @onready variables, then engine callbacks, public methods, private methods. |
 | `quality/comparison-with-boolean` | info | bool compared with true or false | Use the value itself: `if x:` for `x == true`, `if not x:` for `x == false`. |
