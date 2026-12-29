@@ -137,6 +137,15 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.19.0
+
+- **`godot_debug`**: breakpoints, stepping and variables without the editor. Every script error comes with what the
+  variables held, there and in the callers, so your agent stops adding `print()`.
+- **`godot_perf`** names the GDScript functions that take the time.
+- **`npx -y godotwright setup --write`** adds Godotwright to every coding agent you use, in one command.
+
+See [0.19.0 in the changelog](CHANGELOG.md#0190-a-debugger-without-the-editor-69-tools) for the full list.
+
 ### New in 0.18.1
 
 The tools that run your game now work in Godot 4.3 and 4.4 too, and the review reports an assignment to a constant.
@@ -566,7 +575,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.18.1
+      - uses: laaielichter/godotwright@v0.19.0
         with: { comment: "true" }
 ```
 
