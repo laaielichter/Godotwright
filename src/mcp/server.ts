@@ -118,6 +118,9 @@ import { formatJournal, formatUndo, readJournal, undoJournal } from "../journal/
 import { depsGraph } from "../deps/graph.js";
 import { depsOf, formatCycles, formatDepsOf, formatUnused, formatWhy, sceneCycles, unusedFiles, whyUsed } from "../deps/deps.js";
 import { bisectProject, formatBisect } from "../bisect/bisect.js";
+import { debugScene, formatDebug } from "../debug/debug.js";
+import { DebugLinkError } from "../debug/link.js";
+import { DEBUG_OPS, debugSession, startDebugSession } from "../debug/session.js";
 import { diffProject, formatDiff } from "../diff/diff.js";
 import { formatMergeReport, mergeProject } from "../merge/project.js";
 import { formatFormatReport, formatProjectAll } from "../format/project.js";
@@ -2112,11 +2115,65 @@ const detailParam = z
   );
 
   tool(
+    "godot_debug",
+    {
+      title: "Debug: breakpoints, stepping, variables",
+      description:
+        'Godot\'s own debugger without the editor: see what the variables really were instead of adding print(). op run (default) plays a scene headless with an `input` timeline and answers in one call: it stops at every script error and at each `break` ("player.gd:42", "Player.take_damage if amount > 5"), reports the line, the locals, the members the function uses, what is null or a freed object, and the callers with their locals, then goes on. "enemy.gd:30 log hp, target.position" writes values down on every hit instead (a print without touching the code). `follow: 20` runs the next 20 lines after the first stop one by one and shows what each changed (`into` enters calls). To look around by hand, op start keeps the game standing still between calls: then step, next, out, continue, pause, look (`level` for a caller), eval, break, clear and stop. Nothing in the project changes. Conditions and expressions need Godot 4.4+; GDScript only.',
+      inputSchema: {
+        path: pathParam,
+        op: z.enum(["run", ...DEBUG_OPS]).optional().describe("run (default): all in one call; start and the rest: a game that waits between calls"),
+        break: z.array(z.string()).optional().describe('where to stop: "player.gd:42", "Player.take_damage if amount > 5"; op run also "enemy.gd:30 log hp, target" (write down and go on)'),
+        eval: z.array(z.string()).optional().describe('expressions to work out at every stop: "hp * 2", "target.position", "get_parent().name"'),
+        follow: z.number().int().min(1).max(500).optional().describe("run: lines to go through one by one after the first stop"),
+        into: z.boolean().optional().describe("run with follow: go into called functions too"),
+        hits: z.number().int().min(1).max(1000).optional().describe("run: stops per breakpoint (default 3), rows per log (default 40)"),
+        count: z.number().int().min(1).max(500).optional().describe("step and next: lines (default 1)"),
+        level: z.number().int().min(0).max(100).optional().describe("look and eval: the caller, 0 is the function it stands in"),
+        scene: z.string().optional().describe("run and start: res:// scene (default: the main scene)"),
+        input: z.string().optional().describe('run and start: input timeline as in godot_play: "10 press jump; 30 release jump; 40 hold right 20"'),
+        frames: z.number().int().min(1).max(10_000_000).optional().describe("physics frames until the game ends (default 300; start: 36000, which can go by in a minute: headless runs as fast as it can)"),
+        wait_seconds: z.number().min(0.1).max(300).optional().describe("start and continue: how long to wait for a stop (default 30)"),
+        timeout_seconds: z.number().int().min(10).max(3600).optional().describe("run: timeout (default 300)"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (a) => {
+      try {
+        const dir = where(a.path);
+        const op = a.op ?? "run";
+        const shared = {
+          ...(options.godot ? { godot: options.godot } : {}),
+          ...(a.scene ? { scene: a.scene } : {}),
+          ...(a.input ? { input: a.input } : {}),
+          ...(a.frames ? { frames: a.frames } : {}),
+          ...(a.break ? { breaks: a.break } : {}),
+          ...(a.eval ? { eval: a.eval } : {}),
+        };
+        if (op === "run") {
+          const report = await debugScene(dir, { ...shared, ...(a.follow ? { follow: a.follow } : {}), ...(a.into ? { into: true } : {}), ...(a.hits ? { hits: a.hits } : {}), timeoutMs: (a.timeout_seconds ?? 300) * 1000 });
+          return text(formatDebug(report));
+        }
+        const wait = a.wait_seconds ? { waitSeconds: a.wait_seconds } : {};
+        const answer =
+          op === "start"
+            ? await startDebugSession(dir, { ...shared, ...wait })
+            : await debugSession(dir, op, { ...wait, ...(a.count ? { count: a.count } : {}), ...(a.level !== undefined ? { level: a.level } : {}), ...(a.break ? { breaks: a.break } : {}), ...(a.eval ? { exprs: a.eval } : {}) });
+        return text(answer.text);
+      } catch (error) {
+        if (error instanceof GodotNotFoundError) return failure(`${error.message}\nUse godot_review for the null-flow checks without Godot.`);
+        if (error instanceof PlayError || error instanceof ProjectNotFoundError || error instanceof DebugLinkError) return failure(error.message);
+        throw error;
+      }
+    },
+  );
+
+  tool(
     "godot_perf",
     {
       title: "Measure a scene's frame times",
       description:
-        "Run a scene in Godot 4.7 headless and measure it the way a player feels it: frame-time p50, p95, p99 and max against a budget (default 16.6 ms), the physics step apart from the rest of the frame, the slowest frames with what changed on them (nodes made or freed in one frame, a heavy physics step, script work), node and orphan counts, and the change since the last run of the same scene (kept in .godot/godotwright/perf/). Headless measures the CPU side (scripts, physics, scene work), not the GPU. `input` plays a timeline as godot_play does, to measure while something happens. An error result when p95 is over budget or more than 10% worse than last time. Lessons that fit the numbers are named. Measure before and after every performance change.",
+        "Run a scene in Godot 4.7 headless and measure it the way a player feels it: frame-time p50, p95, p99 and max against a budget (default 16.6 ms), the physics step apart from the rest of the frame, the slowest frames with what changed on them (nodes made or freed in one frame, a heavy physics step, script work), node and orphan counts, and the change since the last run of the same scene (kept in .godot/godotwright/perf/). Headless measures the CPU side (scripts, physics, scene work), not the GPU. `input` plays a timeline as godot_play does, to measure while something happens. An error result when p95 is over budget or more than 10% worse than last time. When the scene is over budget, slower than before or has slow frames (or with functions: true), a second run with the script profiler of Godot names the GDScript functions that take the time: ms per frame, calls, share and their worst frame, with file:line. Lessons that fit the numbers are named. Measure before and after every performance change.",
       inputSchema: {
         path: pathParam,
         scene: z.string().optional().describe("the res:// scene to measure (default: the main scene)"),
@@ -2125,11 +2182,12 @@ const detailParam = z
         input: z.string().optional().describe('input while measuring: "10 hold right 300"'),
         budget_ms: z.number().positive().optional().describe("frame budget in ms (default 16.6)"),
         baseline: z.boolean().optional().describe("compare with and save the last run of this scene (default true)"),
+        functions: z.boolean().optional().describe("which script functions take the time: true always, false never (default: when something is slow)"),
         timeout_seconds: z.number().int().min(10).max(3600).optional().describe("timeout of the run (default 300)"),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
-    async ({ path, scene, frames, warmup, input, budget_ms, baseline, timeout_seconds }) => {
+    async ({ path, scene, frames, warmup, input, budget_ms, baseline, functions, timeout_seconds }) => {
       try {
         const report = await perfScene(where(path), {
           godot: options.godot,
@@ -2139,6 +2197,7 @@ const detailParam = z
           ...(input ? { input } : {}),
           ...(budget_ms ? { budgetMs: budget_ms } : {}),
           baseline: baseline !== false,
+          ...(functions !== undefined ? { functions } : {}),
           timeoutMs: (timeout_seconds ?? 300) * 1000,
         });
         const body = formatPerf(report);

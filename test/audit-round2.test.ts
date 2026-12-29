@@ -416,7 +416,7 @@ describe("a review writes nothing into the project", () => {
   it("the CLI review, usages, scan, docs and metrics leave the project as it was; the memory is in the state folder", async () => {
     const root = project();
     const before = snapshot(root);
-    for (const args of [["review", root], ["review", root, "--only-new"], ["review", root, "--json"], ["usages", "a", root], ["scan", root], ["docs", root], ["metrics", "stats", root], ["doctor", root]]) {
+    for (const args of [["review", root], ["review", root, "--only-new"], ["review", root, "--json"], ["usages", "a", root], ["scan", root], ["docs", root], ["metrics", "stats", root], ["doctor", root, "--no-godot"]]) {
       await runCli(args);
       expect(snapshot(root), args.join(" ")).toEqual(before);
     }

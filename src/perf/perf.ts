@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { lessonsForError, searchLessons } from "../lessons/search.js";
 import { playScene, PlayError, type PlayReport, type PlayTimings } from "../play/play.js";
 import { projectRootOf } from "../scan/scan.js";
+import { formatFunctions, profileFunctions, type FunctionReport } from "./functions.js";
 
 /**
  * Measures a scene the way a player feels it: frame times over many frames (percentiles, not an average), the frames
@@ -24,6 +25,11 @@ export interface PerfOptions {
   budgetMs?: number;
   /** Compare with the last saved measurement of this scene and save this one (default true). */
   baseline?: boolean;
+  /**
+   * Which script functions take the time, from a second run with Godot's profiler on: true always, false never;
+   * by default when the verdict is not ok or a frame was slow.
+   */
+  functions?: boolean;
   timeoutMs?: number;
 }
 
@@ -57,6 +63,7 @@ export interface PerfReport {
   baseline?: { frame: Stats; physics: Stats; process: Stats; date: string };
   verdict: "ok" | "over budget" | "worse than before";
   hints: string[];
+  functions?: FunctionReport;
   run: PlayReport;
 }
 
@@ -132,6 +139,26 @@ export async function perfScene(path: string, options: PerfOptions = {}): Promis
     writeFileSync(file, JSON.stringify({ frame, physics, process, date: new Date().toISOString() }, null, 2));
   }
 
+  let functions: FunctionReport | undefined;
+  if (options.functions ?? (run.finished && (verdict !== "ok" || overBudget > 0))) {
+    functions = await profileFunctions(root, {
+      ...(options.godot ? { godot: options.godot } : {}),
+      ...(options.scene ? { scene: options.scene } : {}),
+      ...(options.input ? { input: options.input } : {}),
+      frames: warmup + frames,
+      every: warmup + frames + 1,
+      import: false,
+      warmup,
+      slowFrames: spikes.slice(0, 8).map((x) => x.frame),
+      ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+    });
+    // The same frame in the second run names the function, when it took a real part of the time.
+    for (const s of spikes) {
+      const top = functions.slowest.find((f) => f.frame === s.frame);
+      if (top && top.ms > s.ms * 0.3) s.cause += `; most of it in ${top.name}()`;
+    }
+  }
+
   // Lessons that fit what the numbers show.
   const hints: string[] = [];
   const words: string[] = [];
@@ -167,6 +194,7 @@ export async function perfScene(path: string, options: PerfOptions = {}): Promis
     ...(baseline ? { baseline } : {}),
     verdict,
     hints,
+    ...(functions ? { functions } : {}),
     run,
   };
 }
@@ -189,6 +217,7 @@ export function formatPerf(r: PerfReport): string {
     out.push("slowest frames:");
     for (const s of r.spikes) out.push(`  frame ${s.frame}: ${s.ms} ms (physics ${s.physicsMs} ms): ${s.cause}`);
   }
+  if (r.functions) out.push(...formatFunctions(r.functions));
   if (r.baseline) {
     out.push(`vs last run (${r.baseline.date.slice(0, 16).replace("T", " ")}): frame p95 ${delta(r.frame.p95, r.baseline.frame.p95)}, p99 ${delta(r.frame.p99, r.baseline.frame.p99)}, physics p95 ${delta(r.physics.p95, r.baseline.physics.p95)}`);
   } else out.push("no earlier run of this scene: this one is the baseline for the next");

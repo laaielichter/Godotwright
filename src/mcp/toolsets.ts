@@ -38,7 +38,7 @@ export const TOOLSETS = {
   ],
   // The whole change, read from the files: what changed by meaning, what it reaches, the physics layers, and the API docs.
   verify: ["godot_diff", "godot_impact", "godot_merge", "godot_bisect", "godot_collisions", "godot_metrics", "godot_docs"],
-  run: ["godot_test", "godot_play", "godot_scenario", "godot_explore", "godot_perf", "godot_leaks", "godot_world", "godot_saves", "godot_netplay", "godot_screenshot"],
+  run: ["godot_test", "godot_play", "godot_debug", "godot_scenario", "godot_explore", "godot_perf", "godot_leaks", "godot_world", "godot_saves", "godot_netplay", "godot_screenshot"],
   game: ["godot_session", "godot_game", "godot_editor", "godot_logs"],
   // How the game looks, feels and sounds: judged frames, values tried live, recordings; and the game the user runs (F5).
   look: ["godot_look", "godot_tune", "godot_capture"],
@@ -93,6 +93,12 @@ export const WRITE_ONLY_TOOLS: readonly string[] = ["godot_undo", "godot_model_b
 
 const DRY_RUN_TOOLS = new Set(["godot_format", "godot_uid", "godot_tilemap", "godot_animation", "godot_preset", "godot_translations", "godot_merge", "godot_fix", "godot_rename", "godot_scene_edit", "godot_project_edit", "godot_resource_edit", "godot_migrate", "godot_asset"]);
 
+/** The expressions a godot_debug call works out in the game: `eval`, and what follows `if` or `log` in a breakpoint. */
+function debugExpressions(args: Record<string, unknown>): string[] {
+  const texts = (value: unknown): string[] => (Array.isArray(value) ? value.filter((v) => typeof v === "string") : []);
+  return [...texts(args["eval"]), ...texts(args["break"]).map((b) => /\s(?:if|log)\s(.*)$/s.exec(b)?.[1] ?? "")];
+}
+
 /**
  * Why a read-only server refuses this call, or undefined when it may run. Edit tools still show their dry run;
  * only the options that write are refused.
@@ -109,6 +115,8 @@ export function readOnlyRefusal(tool: string, args: Record<string, unknown>): st
   if (tool === "godot_explore" && args["save"] === true) return no("with save: true") + " Leave save out: the report holds every repro.";
   if (tool === "godot_dream" && args["apply"] !== undefined) return no("with apply") + " Leave apply out to see the proposals.";
   if (tool === "godot_game" && ["set", "call", "eval"].includes(String(args["op"]))) return no(`op ${String(args["op"])}`);
+  // Reading a variable changes nothing; a call in an expression can do anything the game and the engine can.
+  if (tool === "godot_debug" && debugExpressions(args).some((e) => e.includes("("))) return no("with a function call in an expression") + " Name variables and members only.";
   // Trying a value changes the running game; save with write changes the project.
   if (tool === "godot_tune" && (["set", "reset"].includes(String(args["op"])) || args["write"] === true)) return no(args["write"] === true ? "with write: true" : `op ${String(args["op"])}`);
   if (tool === "godot_look" && args["update_baseline"] === true) return no("with update_baseline (it writes the baseline into the project)");

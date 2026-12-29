@@ -259,6 +259,14 @@ Godotwright gets better with every use, without collecting anything personal.
     only difference found, in Godot 4.7.2 and 4.8.
     *Not yet:* values that a damaged file changes without an error; WebRTC; peers with their own `MultiplayerAPI`.
 
+43. **See the values instead of guessing.** An agent that meets a null adds `print()`, runs, reads and removes it again, or
+    guesses. `godot_debug` runs the game under Godot's own debugger, headless: every script error comes with what the
+    variables held, there and in the callers, and breakpoints with conditions, line by line runs and a game that waits
+    between calls do the rest. `godot_perf` names the functions that take the time with the engine's own profiler, and
+    `godotwright setup` puts the server in the file of every coding agent in use. ([docs/reference.md](docs/reference.md#debug-breakpoints-stepping-and-variables))
+    *Done when:* the fixture's null weapon and freed node are named with their callers in Godot 4.3, 4.4.1, 4.7.2 and 4.8.
+    *Not yet:* C#; the debugger in a game the user runs with F5; `setup` tried in each agent (CI runs Claude Code and Codex).
+
 ## After layer 1
 
 - Release on npm and the MCP Registry.
@@ -309,6 +317,7 @@ Godotwright gets better with every use, without collecting anything personal.
 - [x] Step 39: Models that import right (`godot_asset`) and the running game in the edit loop (the auto-loop hooks)
 - [x] Step 41: The whole world (`godot_world`, `godotwright world`)
 - [x] Step 42: Saves and multiplayer (`godot_saves`, `godot_netplay`)
+- [x] Step 43: Breakpoints, the function profiler and one setup for every agent (`godot_debug`, `godot_perf`, `godotwright setup`)
 - [x] Step 40: The API of the project's own Godot (4.0 to 4.8), and the Godot 4.8 upgrade rules
 - [x] Step 37: What nobody scripted (`godot_explore`, `godotwright explore`: a seeded monkey with shrinking, kept repros, the `click` step)
 - [x] Step 21, part 4: recipes placed inside a model spec (#149)

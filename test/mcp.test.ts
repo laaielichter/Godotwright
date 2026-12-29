@@ -37,6 +37,7 @@ describe("MCP server (cheap profile)", () => {
       "godot_checklist",
       "godot_code",
       "godot_collisions",
+      "godot_debug",
       "godot_deps",
       "godot_diff",
       "godot_docs",

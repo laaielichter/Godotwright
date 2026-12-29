@@ -102,5 +102,9 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="Update learned data from public projects" \
               -f head="$BRANCH" -f base=main \
               -f body="data/learned.json from this week's Learn run on the official Godot demos. Merge when the checks are green." \
-              || { echo "::error::Could not open the pull request; open one from $BRANCH by hand."; exit 1; }
+              || {
+                # The repository can forbid Actions to open pull requests; what was learned is on the branch all the same.
+                echo "::warning::Could not open the pull request: turn on 'Allow GitHub Actions to create and approve pull requests' in the Actions settings, or open one from $BRANCH by hand."
+                echo "Open the pull request: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$BRANCH?expand=1" >> "$GITHUB_STEP_SUMMARY"
+              }
           fi

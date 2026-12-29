@@ -8,6 +8,7 @@ import { dreamCommand } from "./commands/dream.js";
 import { codeCommand } from "./commands/code.js";
 import { exportCommand } from "./commands/export.js";
 import { undoCommand } from "./commands/undo.js";
+import { debugCommand } from "./commands/debug.js";
 import { depsCommand } from "./commands/deps.js";
 import { bisectCommand } from "./commands/bisect.js";
 import { diffCommand } from "./commands/diff.js";
@@ -50,6 +51,7 @@ import { playCommand } from "./commands/play.js";
 import { screenshotCommand } from "./commands/screenshot.js";
 import { shadersCommand } from "./commands/shaders.js";
 import { scanCommand } from "./commands/scan.js";
+import { setupCommand } from "./commands/setup.js";
 import { shaderCommand } from "./commands/shader.js";
 import { docsCommand } from "./commands/docs.js";
 import { maybeShare, takeShareNotice } from "./learn/share.js";
@@ -72,6 +74,7 @@ export function createProgram(): Command {
     .addCommand(testCommand())
     .addCommand(playCommand())
     .addCommand(exploreCommand())
+    .addCommand(debugCommand())
     .addCommand(perfCommand())
     .addCommand(leaksCommand())
     .addCommand(sessionCommand())
@@ -120,6 +123,7 @@ export function createProgram(): Command {
     .addCommand(resourceCommand())
     .addCommand(modelCommand())
     .addCommand(assetCommand())
+    .addCommand(setupCommand())
     .addCommand(mcpCommand())
     .addCommand(learnCommand())
     .addCommand(lessonsCommand())

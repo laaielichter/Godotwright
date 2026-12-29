@@ -68,7 +68,10 @@ too complex and signals nobody emits or hears.
 - `godot_session` loads a scene once and keeps it running; `godot_game` then shows the live tree, reads and sets
   values and steps frames with input until a condition holds; `reload` puts the scripts you edited into the running
   game with every node's values kept. Use it when a world loads slowly or a state is hard to reach; stop it when done.
-- `godot_perf` measures frame times (p50/p95/p99, the slowest frames and their cause) and compares with the last run.
+- `godot_debug` stops at every script error and at breakpoints ("player.gd:42", "Player.take_damage if amount > 5") and
+  shows what the variables held, there and in the callers: use it instead of adding `print()`.
+- `godot_perf` measures frame times (p50/p95/p99, the slowest frames and their cause), names the script functions that
+  take the time and compares with the last run.
 - `godot_leaks` loads, runs and frees a scene in cycles and names what grows per cycle (orphan nodes by class and
   script with where they were made and removed, nodes left behind, objects that are not nodes); 0 per cycle proves a fix.
 - `godot_world` looks a whole 3D scene over once it runs, also one that code builds: floating, buried or hidden objects,

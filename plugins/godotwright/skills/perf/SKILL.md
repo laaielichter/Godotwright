@@ -9,7 +9,8 @@ argument-hint: "[what is slow, optional]"
 Work on $ARGUMENTS (or what the user named). Never optimise without a number before and after.
 
 1. **Measure first, the right way.** `godot_perf` on the scene (with `input` for what happens in it) gives frame-time
-   percentiles against a budget, the slowest frames and what changed on them, and keeps a baseline. Agree on one
+   percentiles against a budget, the slowest frames and what changed on them, and keeps a baseline. When something is
+   slow it also names the GDScript functions that take the time (`functions: true` always does): start with the first. Agree on one
    repeatable case (a scene, a start position, a camera path, a time).
    Read frame time, not fps: the worst frames (99th percentile, the longest frame) show a stutter that an average
    hides. Measure an exported build or the export template when you can; editor and debug builds are slower in other
