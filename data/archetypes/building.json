@@ -76,7 +76,10 @@
    "haus",
    "häuser",
    "maison",
-   "maisons"
+   "maisons",
+   "ghar",
+   "makan",
+   "makaan"
   ],
   "extends": "building",
   "parts": [
@@ -325,7 +328,9 @@
    "turm",
    "türme",
    "tour",
-   "tours"
+   "tours",
+   "burj",
+   "minar"
   ],
   "extends": "building",
   "scale": {
@@ -438,7 +443,9 @@
    "scheune",
    "scheunen",
    "grange",
-   "granges"
+   "granges",
+   "tabeela",
+   "tabele"
   ],
   "extends": "building",
   "scale": {
@@ -545,7 +552,10 @@
    "kirche",
    "kirchen",
    "église",
-   "églises"
+   "églises",
+   "girja",
+   "girje",
+   "girjaghar"
   ],
   "extends": "building",
   "parts": [
@@ -862,7 +872,9 @@
    "burg",
    "burgen",
    "château",
-   "châteaux"
+   "châteaux",
+   "kila",
+   "kile"
   ],
   "extends": "building",
   "hints": [

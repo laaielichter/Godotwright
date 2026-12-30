@@ -210,6 +210,49 @@ describe("identify", () => {
     expect(best("Stuhl")).toBe("prop.chair");
   });
 
+  it("knows Punjabi words for common things, romanised, singular and plural", () => {
+    const cases: [string, string][] = [
+      ["kursi", "prop.chair"], ["kursian", "prop.chair"],
+      ["mez", "prop.table"], ["mezan", "prop.table"],
+      ["bistara", "prop.bed"], ["manja", "prop.bed"],
+      ["sofe", "prop.sofa"],
+      ["darwaza", "prop.door"], ["buha", "prop.door"],
+      ["ghar", "building.house"], ["makan", "building.house"],
+      ["girja", "building.church"], ["girjaghar", "building.church"],
+      ["kila", "building.fortification"], ["kile", "building.fortification"],
+      ["burj", "building.tower"], ["minar", "building.tower"],
+      ["tabeela", "building.barn"],
+      ["pul", "infrastructure.bridge"],
+      ["vaad", "infrastructure.fence"],
+      ["sadak", "infrastructure.road"], ["raah", "infrastructure.road"],
+      ["gaddi", "vehicle.wheeled.car"], ["gaddian", "vehicle.wheeled.car"],
+      ["bassan", "vehicle.wheeled.bus"],
+      ["tarak", "vehicle.wheeled.truck"], ["truckan", "vehicle.wheeled.truck"],
+      ["railgaddi", "vehicle.rail.train"],
+      ["saikal", "vehicle.wheeled.bicycle"], ["saiklan", "vehicle.wheeled.bicycle"],
+      ["motorcyclan", "vehicle.wheeled.motorcycle"],
+      ["tractoran", "vehicle.wheeled.tractor"], ["trakter", "vehicle.wheeled.tractor"],
+      ["kashti", "vessel.boat"], ["bedi", "vessel.boat"],
+      ["samundari jahaz", "vessel.ship"],
+      ["helicopteran", "aircraft.rotorcraft.helicopter"],
+      ["rocketan", "spacecraft.rocket"],
+      ["rukh", "plant.tree"], ["darakht", "plant.tree"],
+      ["jhaadi", "plant.bush"],
+      ["phull", "plant.flower"], ["phullan", "plant.flower"],
+      ["ghoda", "creature.quadruped"], ["ghode", "creature.quadruped"],
+      ["peepa", "prop.barrel"], ["peepe", "prop.barrel"],
+      ["peti", "prop.crate"], ["baksa", "prop.crate"],
+    ];
+    for (const [name, id] of cases) {
+      const r = identify(name, library);
+      expect(r.best.id, name).toBe(id);
+      expect(r.matches[0]?.via, name).toBe("exact");
+      expect(r.generic, name).toBe(false);
+    }
+    // The words that were already known keep working.
+    expect(best("chaise")).toBe("prop.chair");
+  });
+
   it("knows the pieces an open world is made of, and keeps the things that share a word apart", () => {
     expect(best("eiland")).toBe("world.terrain.island");
     expect(best("a volcano")).toBe("world.terrain.mountain");

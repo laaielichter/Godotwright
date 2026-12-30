@@ -119,7 +119,9 @@
    "automóvil",
    "pkw",
    "voiture",
-   "voitures"
+   "voitures",
+   "gaddi",
+   "gaddian"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -357,7 +359,9 @@
    "lastwagen",
    "lastkraftwagen",
    "lkw",
-   "camions"
+   "camions",
+   "tarak",
+   "truckan"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -490,7 +494,8 @@
    "autobuses",
    "guagua",
    "busse",
-   "autobus"
+   "autobus",
+   "bassan"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -604,7 +609,8 @@
    "motorrad",
    "motorräder",
    "motocyclette",
-   "motocyclettes"
+   "motocyclettes",
+   "motorcyclan"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -728,7 +734,9 @@
    "vélo",
    "vélos",
    "bicyclette",
-   "bicyclettes"
+   "bicyclettes",
+   "saikal",
+   "saiklan"
   ],
   "extends": "vehicle.wheeled",
   "parts": [
@@ -839,7 +847,9 @@
    "traktoren",
    "schlepper",
    "tracteur",
-   "tracteurs"
+   "tracteurs",
+   "tractoran",
+   "trakter"
   ],
   "extends": "vehicle.wheeled",
   "hints": [
@@ -1214,7 +1224,9 @@
    "trenes",
    "locomotora",
    "zug",
-   "züge"
+   "züge",
+   "railgaddi",
+   "railgaddian"
   ],
   "extends": "vehicle.rail",
   "scale": {

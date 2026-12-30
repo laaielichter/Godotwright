@@ -61,7 +61,10 @@
    "straße",
    "straßen",
    "route",
-   "routes"
+   "routes",
+   "sadak",
+   "sadkan",
+   "raah"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -147,7 +150,8 @@
    "brücke",
    "brücken",
    "pont",
-   "ponts"
+   "ponts",
+   "pul"
   ],
   "extends": "infrastructure",
   "parts": [
@@ -377,7 +381,9 @@
    "zaun",
    "zäune",
    "clôture",
-   "clôtures"
+   "clôtures",
+   "vaad",
+   "vaadan"
   ],
   "extends": "infrastructure",
   "scale": {

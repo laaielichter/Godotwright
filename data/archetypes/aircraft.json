@@ -452,7 +452,8 @@
    "helicópteros",
    "hubschrauber",
    "hélicoptère",
-   "hélicoptères"
+   "hélicoptères",
+   "helicopteran"
   ],
   "extends": "aircraft.rotorcraft",
   "hints": [
