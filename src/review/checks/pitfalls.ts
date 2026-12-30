@@ -1,5 +1,5 @@
 import type { ApiMethod } from "../../api/types.js";
-import { functionArity, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
+import { functionArity, IDENT, matchingParen, splitAnnotations, splitStatements, statementSpans, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
 import { bodyOf } from "./performance.js";
@@ -96,11 +96,12 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
     );
   }
 
-  // reset_physics_interpolation() on every tick: the node draws at the raw physics pose and jitters.
   for (const model of pm.modelsOf(path)) {
     for (const fn of model.outline.functions) {
       if (!TICK_CALLBACKS.has(fn.name)) continue;
       const body = bodyOf(lines, fn);
+      out.push(...awaitInProcess(body, fn.name, path));
+      // reset_physics_interpolation() on every tick: the node draws at the raw physics pose and jitters.
       for (const ll of body) {
         if (!/\breset_physics_interpolation\s*\(\s*\)/.test(ll.code) || conditional(body, ll)) continue;
         out.push(
@@ -138,8 +139,303 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
   out.push(...overrideSignatures(pm, path));
   out.push(...duplicateDeclarations(pm, path));
   out.push(...voidReturnValues(pm, path, lines));
+  out.push(...integerDivisions(pm, path, lines));
   out.push(...connectCalledHandlers(pm, path, lines));
+  if (lines.some((ll) => /\.\s*(?:erase|remove_at)\s*\(/.test(ll.code))) {
+    for (const model of pm.modelsOf(path)) {
+      for (const fn of model.outline.functions) {
+        out.push(...eraseWhileIterating(path, fn, bodyOf(lines, fn)));
+      }
+    }
+  }
   return out;
+}
+
+function awaitInProcess(body: LogicalLine[], callback: string, path: string): Finding[] {
+  if (!body.some((ll) => ll.code.includes("await"))) return [];
+  const out: Finding[] = [];
+  const statements = splitStatements([...outsideLambdas(body)]);
+  for (const [i, ll] of statements.entries()) {
+    const wait = /(?<![\p{XID_Continue}.$%])await(?!\p{XID_Continue})/u.exec(ll.code);
+    if (!wait || reentryBlocked(statements, i, callback)) continue;
+    const line = ll.lineStarts?.findLast((start) => start.offset <= wait.index)?.line ?? ll.line;
+    const tick = callback === "_process" ? "frame" : "physics tick";
+    out.push(
+      finding(
+        "quality/await-in-process",
+        path,
+        line,
+        `${callback}() can start a new wait every ${tick} while the previous one is still pending. Use a Timer or count time with delta.`,
+      ),
+    );
+  }
+  return out;
+}
+
+const FLAG_TEST = new RegExp(String.raw`^if\s+(?:\(\s*)?(not\s+|!\s*)?(?:self\s*\.\s*)?(${IDENT})(?:\s*\))?\s*:\s*(return)?$`, "u");
+const FLAG_SET = new RegExp(String.raw`^(?:self\s*\.\s*)?(${IDENT})\s*=(?!=)\s*(.*)$`, "u");
+
+/** Walk back along the path to the await. A sibling block cannot guarantee a guard, and the last assignment wins. */
+function reentryBlocked(body: LogicalLine[], at: number, callback: string): boolean {
+  const flags = new Map<string, string>();
+  let sawToggle = false;
+  let indent = body[at]!.indent;
+  for (let i = at - 1; i >= 0; i--) {
+    const ll = body[i]!;
+    if (ll.indent > indent) continue;
+    const enclosing = ll.indent < indent;
+    indent = ll.indent;
+    const toggle = /^(?:self\s*\.\s*)?set(_(?:physics_)?process)\s*\((.*)\)$/.exec(ll.code);
+    if (!sawToggle && toggle?.[1] === callback) {
+      if (toggle[2]!.trim() === "false") return true;
+      sawToggle = true;
+    }
+    const set = FLAG_SET.exec(ll.code);
+    if (set && !flags.has(set[1]!)) flags.set(set[1]!, set[2]!);
+    const test = FLAG_TEST.exec(ll.code);
+    if (!test) continue;
+    const next = body[i + 1]!;
+    const returns = test[3] || (next.indent > indent && next.code === "return");
+    if (!enclosing && !returns) continue;
+    // "if busy: return" and the body of "if not busy:" both close when busy becomes true.
+    const blocksWhenTrue = enclosing ? !!test[1] : !test[1];
+    if (flags.get(test[2]!) === (blocksWhenTrue ? "true" : "false")) return true;
+  }
+  return false;
+}
+
+const ARRAY_PATH = String.raw`${IDENT}(?:\s*\.\s*${IDENT})*`;
+const ARRAY_NAME = new RegExp(`^${ARRAY_PATH}$`, "u");
+const REMOVE = new RegExp(String.raw`^(${ARRAY_PATH})\s*\.\s*(erase|remove_at)\s*\(`, "u");
+const BINDING = new RegExp(String.raw`^(?:(var|const)\s+)?(${ARRAY_PATH})\s*(?::[^=]*)?=(?!=)\s*(.*)$`, "u");
+const FOR = new RegExp(String.raw`^for\s+(${IDENT})(?:\s*:[^:]+?)?\s+in\s+([^:]+):`, "u");
+const WHILE = new RegExp(String.raw`^while\s+(${IDENT})\s*<\s*([^:]+):`, "u");
+const SIZE = new RegExp(String.raw`^(${ARRAY_PATH})\s*\.\s*size\s*\(\s*\)$`, "u");
+
+interface ArrayScope {
+  indent: number;
+  names: Map<string, string>;
+  loop?: { source?: string; array?: string; index?: string; manual: boolean };
+  lambda?: boolean;
+}
+
+/** An unqualified member and self.member agree unless a parameter, local or loop variable shadows it. */
+function arrayKey(names: Map<string, string>, ref: string): string {
+  const name = ref.replace(/\s/g, "");
+  const [root, ...members] = name.split(".");
+  if (!members.length) return names.has(name) ? name : `self.${name}`;
+  const owner = root === "self" ? root : names.get(root!) ?? `self.${root}`;
+  return [owner, ...members].join(".");
+}
+
+function arrayValue(names: Map<string, string>, ref: string): string {
+  const key = arrayKey(names, ref);
+  return names.get(key) ?? key;
+}
+
+function bindArray(scopes: ArrayScope[], binding: RegExpExecArray, at: number): void {
+  const names = scopes.at(-1)!.names;
+  const key = binding[1] ? binding[2]! : arrayKey(names, binding[2]!);
+  const rhs = binding[3]!;
+  const value = ARRAY_NAME.test(rhs) ? arrayValue(names, rhs) : `assignment:${at}`;
+  // After a conditional reassignment neither the old nor the new alias is certain.
+  if (!binding[1] && value !== names.get(key)) {
+    for (let b = scopes.length - 2; b >= 0; b--) {
+      const parent = scopes[b]!.names;
+      if (scopes[b + 1]!.lambda || parent.get(key) !== names.get(key)) break;
+      parent.set(key, `unknown:${at}`);
+    }
+  }
+  names.set(key, value);
+}
+
+/** Keep the array the loop started with, even if a local is later rebound to another array. */
+function eraseWhileIterating(path: string, fn: FunctionInfo, body: LogicalLine[]): Finding[] {
+  if (!body.some((ll) => /^(?:for|while)\b/.test(ll.code))) return [];
+  const out: Finding[] = [];
+  const statements = splitStatements(body);
+  const params = new Map(fn.params.map((p) => [p.name, p.name]));
+  const blocks: ArrayScope[] = [{ indent: -1, names: params }];
+  for (const [i, ll] of statements.entries()) {
+    while (blocks.at(-1)!.indent >= ll.indent) blocks.pop();
+    const names = blocks.at(-1)!.names;
+    let code = ll.code;
+    if (opensMultilineLambda(code)) {
+      blocks.push({ indent: ll.indent, names: new Map(), lambda: true });
+      continue;
+    }
+    if (/^(?:for|while)\b/.test(code)) {
+      const each = FOR.exec(code);
+      const header = each ?? WHILE.exec(code);
+      const expression = header?.[2]?.trim() ?? "";
+      const range = each && /^range\s*\(\s*(?:0\s*,\s*)?(.+?)\s*\)$/.exec(expression);
+      const size = SIZE.exec(range?.[1] ?? expression);
+      const ref = size?.[1] ?? (each && ARRAY_NAME.test(expression) ? expression : undefined);
+      const source = ref?.replace(/\s/g, "");
+      const loop = { source, array: source && arrayValue(names, source), index: size ? header?.[1] : undefined, manual: !each };
+      const inner = new Map(names);
+      if (each) inner.set(each[1]!, `loop:${i}`);
+      blocks.push({ indent: ll.indent, names: inner, loop });
+      if (!header) continue;
+      code = code.slice(header[0].length).trim();
+    } else if (code.endsWith(":")) {
+      blocks.push({ indent: ll.indent, names: new Map(names) });
+      continue;
+    }
+
+    const binding = BINDING.exec(code);
+    if (binding) {
+      bindArray(blocks, binding, i);
+      continue;
+    }
+    code = code.replace(/^(?:if|elif|else)\b.*:\s*/, "");
+    const call = REMOVE.exec(code);
+    if (!call) continue;
+    const receiver = call[1]!.replace(/\s/g, "");
+    const array = arrayValue(blocks.at(-1)!.names, receiver);
+    const next = statements[i + 1];
+    for (let b = blocks.length - 1; b >= 0; b--) {
+      const { loop, indent, lambda } = blocks[b]!;
+      if (lambda) break;
+      if (!loop?.source || loop.array !== array) continue;
+      // A forward range can still remove in reverse order by computing an index from the end.
+      if (loop.index && call[2] === "remove_at" && firstCallArgument(code, call[0].length - 1) !== loop.index) continue;
+      if (next && (next.indent > indent || next.line === ll.line)) {
+        if (/^return\b/.test(next.code)) break;
+        if (next.code === "break" && !blocks.slice(b + 1).some((block) => block.loop)) continue;
+      }
+      if (loop.manual && (!loop.index || !advancesIndex(statements, i, indent, loop.index))) continue;
+      out.push(
+        finding(
+          "api/erase-while-iterating",
+          path,
+          ll.line,
+          `${receiver}.${call[2]}() shifts elements while you loop over ${loop.source}, so you can skip the next element. Loop over ${loop.source}.duplicate(), go backwards by index, or use ${loop.source}.filter(...).`,
+        ),
+      );
+      break;
+    }
+  }
+  return out;
+}
+
+/** A while loop can safely keep the same index after removal. Only warn when it advances on this path. */
+function advancesIndex(body: LogicalLine[], at: number, loopIndent: number, index: string): boolean {
+  let indent = body[at]!.indent;
+  for (let i = at + 1; i < body.length; i++) {
+    const ll = body[i]!;
+    if (ll.indent <= loopIndent) break;
+    if (ll.indent > indent) continue;
+    indent = ll.indent;
+    if (/^(?:break|continue|return)\b/.test(ll.code)) break;
+    const step = ll.code.replace(/\s/g, "");
+    if (step === `${index}+=1` || step === `${index}=${index}+1`) return true;
+    if (step.startsWith(`${index}=`) || step.startsWith(`${index}-=`)) break;
+  }
+  return false;
+}
+
+const DECLARATION = new RegExp(String.raw`^(?:static\s+)?(var|const)\s+(${IDENT})(?:\s*:\s*([^:=]+?))?\s*(?:(:?=)\s*(.*))?$`, "u");
+const LOOP_VARIABLE = new RegExp(String.raw`^for\s+(${IDENT})(?:\s*:\s*(${IDENT}))?\s+in\b`, "u");
+const ASSIGNMENT = new RegExp(String.raw`^((?:self\.)?${IDENT})\s*=(?!=)\s*(.*)$`, "u");
+const OPERAND = new RegExp(String.raw`^(self\.)?(${IDENT})(\(\))?$`, "u");
+const INTEGER = /^[+-]?\d(?:_?\d)*$/;
+
+/** Only a division that directly supplies a float. A nested division may deliberately produce an integer. */
+function integerDivisions(pm: ProjectModel, path: string, lines: LogicalLine[]): Finding[] {
+  if (!lines.some((ll) => ll.code.includes("/"))) return [];
+  const out: Finding[] = [];
+  const locals: { indent: number; name: string; type?: string }[] = [];
+  let currentFn: FunctionInfo | undefined;
+  let lambdaIndent: number | undefined;
+  for (const { line, start, end } of statementSpans(lines)) {
+    if (lambdaIndent !== undefined && line.indent > lambdaIndent) continue;
+    lambdaIndent = undefined;
+    while (locals.length && locals.at(-1)!.indent > line.indent) locals.pop();
+
+    let { rest: code } = splitAnnotations(line.code.slice(start, end));
+    if (/^(?:static\s+)?func\s+/.test(code)) {
+      const colon = code.indexOf(":", matchingParen(code, code.indexOf("(")));
+      if (colon < 0) continue;
+      code = code.slice(colon + 1).trim();
+    } else if (code.includes("func") && opensMultilineLambda(code)) {
+      lambdaIndent = line.indent;
+    }
+
+    const decl = DECLARATION.exec(code);
+    const loop = LOOP_VARIABLE.exec(code);
+    if (!decl && !loop && !code.includes("/")) continue;
+    const scope = pm.scopeAt(path, line.line);
+    if (!scope) continue;
+    const { model, fn } = scope;
+    const literalType = (expr: string) => {
+      const type = pm.literalType(expr, model);
+      return type?.kind === "native" ? type.name : undefined;
+    };
+    if (fn !== currentFn) {
+      currentFn = fn;
+      locals.length = 0;
+      for (const p of fn?.params ?? []) {
+        const type = p.type ?? (p.inferred && p.default ? literalType(p.default) : undefined);
+        locals.push({ indent: fn!.indent, name: p.name, type });
+      }
+    }
+    if (fn && loop) locals.push({ indent: line.indent + 1, name: loop[1]!, type: loop[2] });
+    if (fn && decl) {
+      // A plain var x = 5 is still a Variant. Record unknown types too, so they hide a member of the same name.
+      const inferred = decl[4] === ":=" || decl[1] === "const";
+      const type = decl[3] ?? (inferred && decl[5] ? literalType(decl[5]) : undefined);
+      locals.push({ indent: line.indent, name: decl[2]!, type });
+    }
+    if (!code.includes("/")) continue;
+
+    const typeOf = (expr: string): string | undefined => {
+      if (INTEGER.test(expr)) return "int";
+      const operand = OPERAND.exec(expr);
+      if (!operand) return undefined;
+      const [, self, name, call] = operand;
+      const local = !self && locals.findLast((v) => v.name === name);
+      if (local) return call ? undefined : local.type;
+      const member = pm.memberOf({ kind: "script", model, meta: false }, name!);
+      if (!member || (call ? member.kind !== "method" : member.kind !== "property" && member.kind !== "constant")) return undefined;
+      return member.type?.kind === "native" ? member.type.name : undefined;
+    };
+
+    const assignment = ASSIGNMENT.exec(code);
+    let value: string | undefined;
+    if (decl) {
+      if (decl[3] === "float") value = decl[5];
+    } else if (assignment) {
+      if (typeOf(assignment[1]!) === "float") value = assignment[2];
+    } else if (fn?.returnType === "float") {
+      value = returnValueOnLine(withoutInlineLambdaBodies(code));
+    }
+    if (!value) continue;
+    const message = integerDivisionMessage(value, typeOf);
+    if (!message) continue;
+    const offset = end - value.length + value.indexOf("/");
+    const at = line.lineStarts?.findLast((s) => s.offset <= offset)?.line ?? line.line;
+    out.push(finding("quality/integer-division", path, at, message));
+  }
+  return out;
+}
+
+function integerDivisionMessage(value: string, typeOf: (expr: string) => string | undefined): string | undefined {
+  const parts = unwrapParentheses(value).split("/");
+  if (parts.length !== 2) return undefined;
+  const left = unwrapParentheses(parts[0]!);
+  const right = unwrapParentheses(parts[1]!);
+  if (typeOf(left) !== "int" || typeOf(right) !== "int") return undefined;
+
+  let fix = `float(${right})`;
+  if (INTEGER.test(right)) {
+    // Use integer arithmetic even for GDScript literals beyond JavaScript's safe integer range.
+    const divisor = BigInt(right.replaceAll("_", ""));
+    if (divisor === 0n || divisor === 1n || divisor === -1n) return undefined;
+    if (INTEGER.test(left) && BigInt(left.replaceAll("_", "")) % divisor === 0n) return undefined;
+    fix = `${right}.0`;
+  }
+  return `"${left} / ${right}" divides two integers and drops the fractional part before conversion to float. Write ${left} / ${fix}, or use int for the result if truncation is intended.`;
 }
 
 /** A signal needs a Callable, not the result of immediately calling a local no-value handler. */
@@ -188,19 +484,21 @@ function returnsNoValue(lines: LogicalLine[], fn: FunctionInfo): boolean {
 }
 
 function hasValueReturn(lines: LogicalLine[], fn: FunctionInfo): boolean {
-  const lambdaIndents: number[] = [];
-  for (const ll of bodyOf(lines, fn)) {
-    while (lambdaIndents.length > 0 && ll.indent <= lambdaIndents[lambdaIndents.length - 1]!) lambdaIndents.pop();
-    const lambda = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])/u.exec(ll.code);
-    const opensLambda = lambda !== null && opensMultilineLambda(ll.code);
-    const inLambda = lambdaIndents.length > 0;
-    if (opensLambda) lambdaIndents.push(ll.indent);
-    if (inLambda) continue;
-
-    const code = withoutInlineLambdaBodies(ll.code);
-    if (hasValueReturnOnLine(code)) return true;
+  for (const ll of outsideLambdas(bodyOf(lines, fn))) {
+    if (hasValueReturnOnLine(ll.code)) return true;
   }
   return false;
+}
+
+/** Skip indented lambda bodies and mask inline ones without moving tokens in the enclosing function. */
+function* outsideLambdas(body: LogicalLine[]): Iterable<LogicalLine> {
+  let lambdaIndent = Infinity;
+  for (const ll of body) {
+    if (ll.indent > lambdaIndent) continue;
+    const lambda = LAMBDA_DECLARATION.test(ll.code);
+    lambdaIndent = lambda && opensMultilineLambda(ll.code) ? ll.indent : Infinity;
+    yield lambda ? { ...ll, code: withoutInlineLambdaBodies(ll.code) } : ll;
+  }
 }
 
 function hasValueReturnOnLine(code: string): boolean {
@@ -310,16 +608,8 @@ function voidReturnValues(pm: ProjectModel, path: string, lines: LogicalLine[]):
   for (const model of pm.modelsOf(path)) {
     for (const fn of model.outline.functions) {
       if (fn.returnType !== "void") continue;
-      const lambdaIndents: number[] = [];
-      for (const ll of bodyOf(lines, fn)) {
-        while (lambdaIndents.length > 0 && ll.indent <= lambdaIndents[lambdaIndents.length - 1]!) lambdaIndents.pop();
-        const lambda = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])/u.exec(ll.code);
-        const opensLambda = lambda !== null && opensMultilineLambda(ll.code);
-        const inLambda = lambdaIndents.length > 0;
-        if (opensLambda) lambdaIndents.push(ll.indent);
-        if (inLambda) continue;
-        const code = withoutInlineLambdaBodies(ll.code);
-        const value = returnValueOnLine(code);
+      for (const ll of outsideLambdas(bodyOf(lines, fn))) {
+        const value = returnValueOnLine(ll.code);
         if (!value || isDirectCall(value)) continue;
         out.push(
           finding(

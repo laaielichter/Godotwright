@@ -26,7 +26,7 @@ Claude Code, Codex, Cursor, VS Code, Gemini CLI, opencode, Kilo Code, Kiro, Juni
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/laaielichter/Godotwright/issues/163">Contribute</a>
 </p>
-<p align="center">Translations: <a href="docs/translations/README.es.md">Español</a></p>
+<p align="center">Translations: <a href="docs/translations/README.es.md">Español</a> · <a href="docs/translations/README.fr.md">Français</a></p>
 <p align="center">
   <a href="https://laaielichter.github.io/Godotwright/"><img src="docs/assets/social.jpg" alt="Godotwright: big worlds, better code, keep creating" width="1000"></a><br>
   <sub>Concept artwork. Explore the toolkit, real demo and model gallery on the <a href="https://laaielichter.github.io/Godotwright/">website</a>.</sub>
@@ -156,6 +156,16 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 | is asked why the game runs slow | guesses at draw calls and shadows | the `perf` skill measures frame times, names the functions that take the time and hands rendering cost to the [Game Optimizer](https://github.com/laaielichter/godotwright-gameoptimizer) |
 
 ## What is new
+
+### New in 0.20.0
+
+- **Four new review rules** find duplicate dictionary keys, elements skipped by `erase()` in a loop, waits that pile up
+  in `_process()`, and integer division where you expect a float.
+- **`migrate`** moves Godot 3's `intersect_ray()` and `$Tween` animations to their Godot 4 form.
+- **[Le README en français](docs/translations/README.fr.md)**.
+
+Made by contributors: thank you @SuNeK9 and @guilliannnn! See
+[0.20.0 in the changelog](CHANGELOG.md#0200-more-bugs-found-more-godot-3-code-moved) for the full list.
 
 ### New in 0.19.0
 
@@ -595,7 +605,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.19.0
+      - uses: laaielichter/godotwright@v0.20.0
         with: { comment: "true" }
 ```
 

@@ -1212,6 +1212,98 @@ describe("api/open-compressed-gzip and quality/visibility-margin-hysteresis", ()
   });
 });
 
+describe("api/erase-while-iterating", () => {
+  const run = (code: string) => {
+    const root = makeProject({ "project.godot": PROJECT, "main.gd": code });
+    return reviewProject(root).findings.filter((f) => f.rule === "api/erase-while-iterating");
+  };
+
+  it("warns on the erase, with ways to avoid skipping the next element", () => {
+    const found = run("func clean() -> void:\n\tfor item in items:\n\t\tif item == 1:\n\t\t\titems.erase(item)\n");
+    expect(found).toMatchObject([{ line: 4, severity: "warning" }]);
+    expect(found[0]!.message).toContain("skip the next");
+    expect(found[0]!.message).toContain("items.duplicate()");
+    expect(found[0]!.message).toContain("backwards by index");
+    expect(found[0]!.message).toContain("items.filter(");
+  });
+
+  it("follows the array through local aliases and distinguishes it from the loop variable", () => {
+    const found = run([
+      "func clean() -> void:",
+      "\tvar active := self.items",
+      "\tfor item: Array in active:",
+      "\t\tvar alias: Array = items",
+      "\t\titem.erase(1)",
+      "\t\talias.remove_at(0)",
+      "\t\talias = other",
+      "\t\talias.erase(item)",
+    ].join("\n"));
+    expect(found.map((f) => f.line)).toEqual([6]);
+    expect(found[0]!.message).toContain("active.duplicate()");
+  });
+
+  it("checks forward index loops and a while that advances past the shifted element", () => {
+    const found = run([
+      "func clean(items: Array) -> void:",
+      "\tfor i in range(items.size()):",
+      "\t\titems.remove_at(i)",
+      "\tvar j := 0",
+      "\twhile j < items.size():",
+      "\t\tif items[j] == 1:",
+      "\t\t\titems.remove_at(j)",
+      "\t\tj += 1",
+    ].join("\n"));
+    expect(found.map((f) => f.line)).toEqual([3, 7]);
+  });
+
+  it("only discounts an exit that stops the affected loop", () => {
+    const found = run([
+      "func clean():",
+      "\tfor item in items:",
+      "\t\tfor tag in tags:",
+      "\t\t\titems.erase(item)",
+      "\t\t\tbreak",
+      "\t\titems.erase(item)",
+      "\treturn true",
+    ].join("\n"));
+    expect(found.map((f) => f.line)).toEqual([4, 6]);
+  });
+
+  it("distinguishes a member from a shadowing parameter and tracks the original array after reassignment", () => {
+    const found = run([
+      "func clean(items: Array):",
+      "\tvar original := items",
+      "\tfor item in items:",
+      "\t\tself.items.erase(item)",
+      "\t\titems = []",
+      "\t\titems.erase(item)",
+      "\t\tif item == 1: original.erase(item)",
+    ].join("\n"));
+    expect(found.map((f) => f.line)).toEqual([7]);
+  });
+
+  it.each([
+    "for item in items:\n\t\tif item == 1:\n\t\t\titems.erase(item)\n\t\t\t# done\n\t\t\tbreak",
+    "for item in items:\n\t\titems.remove_at(0)\n\t\treturn item",
+    "for item in items:\n\t\titems.erase(item); break",
+    "for item in items.duplicate():\n\t\titems.erase(item)",
+    "for key in items.keys():\n\t\titems.erase(key)",
+    "for item in items:\n\t\tother.erase(item)\n\t\tother.items.remove_at(0)",
+    "for item in box.items:\n\t\tvar box := other\n\t\tbox.items.erase(item)",
+    "for item in items:\n\t\tvar copy := items.duplicate()\n\t\tcopy.erase(item)",
+    "for item in items:\n\t\tvar later := func(): items.erase(item)",
+    "for item in items:\n\t\tvar later := func():\n\t\t\titems.erase(item)",
+    "for item in items:\n\t\tprint('items.erase(item)') # items.remove_at(0)\n\titems.erase(1)",
+    "for i in range(items.size() - 1, -1, -1):\n\t\titems.remove_at(i)",
+    "for i in range(items.size()):\n\t\titems.remove_at(items.size() - 1 - i)",
+    "for item in items:\n\t\tvar alias := items\n\t\tif reset:\n\t\t\talias = other\n\t\talias.erase(item)",
+    "var i := 0\n\twhile i < items.size():\n\t\tif items[i] == 1:\n\t\t\titems.remove_at(i)\n\t\telse:\n\t\t\ti += 1",
+    "while not items.is_empty():\n\t\titems.remove_at(0)",
+  ])("stays quiet for %s", (body) => {
+    expect(run("func clean():\n\t" + body + "\n")).toEqual([]);
+  });
+});
+
 describe("api/connect-called-handler", () => {
   const rule = "api/connect-called-handler";
   const run = (code: string) => {
@@ -1473,6 +1565,60 @@ describe("runtime pitfalls from real projects", () => {
     const code = "extends Node\n\n\nfunc a() -> void:\n\tpass\n\n\nfunc b() -> void:\n\tpass\n\n\nfunc c(x: bool) -> void:\n\ta() if x else b()\n\tvar y: int = 1 if x else 2\n\tprint(y if x else 0)\n";
     expect(run(code, "quality/standalone-ternary")).toEqual([13]);
     expect(run("extends Node\n\nvar n: int = 0\n\n\nfunc c(x: bool) -> void:\n\tn += 1 if x else 0\n", "quality/standalone-ternary")).toEqual([]);
+  });
+
+  it("api/duplicate-dictionary-key: reports the repeated key and names its first line", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "a.gd": [
+        "func stats() -> Dictionary:",
+        '\treturn {"hp": 1, "hp": 2}',
+        "",
+        "func more() -> Dictionary:",
+        "\treturn {",
+        "\t\thp = 1,",
+        '\t\t"stats": {"hp": 2,',
+        "\t\t\t'hp': 3},",
+        '\t\t# "hp": 4,',
+        '\t\t"hp": 5,',
+        "\t\thp = 6,",
+        "\t}",
+      ].join("\n"),
+    });
+    const duplicates = reviewProject(root).findings.filter((f) => f.rule === "api/duplicate-dictionary-key");
+    expect(duplicates.map(formatFinding)).toEqual([
+      'res://a.gd:2: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 2.',
+      'res://a.gd:8: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 7.',
+      'res://a.gd:10: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 6.',
+      'res://a.gd:11: error [api/duplicate-dictionary-key] Key "hp" was already used in this dictionary on line 6.',
+    ]);
+  });
+
+  it("api/duplicate-dictionary-key: keeps literal types distinct and finds keys in large tables", () => {
+    const code = [
+      "const TABLE = [",
+      '\t"' + "x".repeat(21_000) + '",',
+      '\t{1: "a", "1": "b",',
+      '\t\t1: "c"},',
+      '\t{true: 1, "true": 2, true: 3},',
+      '\t{&"a,b": 1, "a,b": 2},',
+      "]",
+    ].join("\n");
+    expect(run(code, "api/duplicate-dictionary-key")).toEqual([4, 5, 6]);
+  });
+
+  it.each([
+    '{"a": {"x": 1}, "b": {"x": 2}}',
+    '{"x": {"x": 1}}',
+    '{key: 1, key: 2, "key": 3}',
+    '{str(key): 1, str(key): 2}',
+    '{key == "a": 1, key == "b": 2}',
+    '{"hp" + key: 1, "hp": 2}',
+    '{1: "a", "1": "b", true: 1, "true": 2}',
+    '{"hp": [1, "hp"], "other": str(2, "hp")}',
+    '{"hp": \'{"hp": 1, "hp": 2}\'}',
+  ])("api/duplicate-dictionary-key: stays quiet for %s", (value) => {
+    expect(run("func stats(key: String) -> Dictionary:\n\treturn " + value, "api/duplicate-dictionary-key")).toEqual([]);
   });
 
   it("api/other-language-syntax: suggests GDScript for postfix steps, else if and C-style ternaries", () => {

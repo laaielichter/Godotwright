@@ -50,6 +50,74 @@ describe("api/infer-variant on Variant values (loop variables, untyped parameter
   });
 });
 
+describe("quality/integer-division", () => {
+  const rule = "quality/integer-division";
+
+  it("points at the division before the return value becomes a float", () => {
+    expect(lines("func half(health: int) -> float:\n\treturn health / 2\n", rule)).toEqual([
+      'res://main.gd:5: info [quality/integer-division] "health / 2" divides two integers and drops the fractional part before conversion to float. Write health / 2.0, or use int for the result if truncation is intended.',
+    ]);
+  });
+
+  it("checks float initializers and assignments with known integer operands", () => {
+    const code = [
+      "var health: int = 5",
+      "var half: float = health / 2",
+      "func update(parts: int) -> void:",
+      "\tvar total := 5",
+      "\tvar share: float = total / parts",
+      "\tshare = 5 / 2",
+      "\thalf = share / 2",
+    ].join("\n");
+    expect(lines(code, rule)).toEqual([
+      expect.stringContaining("Write health / 2.0"),
+      expect.stringContaining("Write total / float(parts)"),
+      expect.stringContaining("Write 5 / 2.0"),
+    ]);
+  });
+
+  it("locates the slash on a continuation line and uses the declared return type of a call", () => {
+    const code = "func health() -> int: return 5\nfunc half() -> float:\n\treturn (health()\n\t\t/ 2)\n";
+    expect(lines(code, rule)).toEqual([expect.stringContaining("res://main.gd:7: info")]);
+  });
+
+  it("stays quiet for floats, unknown operands and exact literal quotients", () => {
+    for (const expr of ["n / 2.0", "2.0 / n", "n / weight", "weight / n", "n / other", "other / n", "10 / 2", "9007199254740993 / 3", "n / 0", "n / 1"]) {
+      expect(lines(`func ratio(n: int, weight: float, other) -> float:\n\treturn ${expr}\n`, rule), expr).toEqual([]);
+    }
+  });
+
+  it("requires a float destination for the division itself", () => {
+    const code = [
+      "func count(n: int) -> int:",
+      "\treturn n / 2",
+      "func ratio(n: int) -> float:",
+      "\tvar whole: int = n / 2",
+      "\twhole = n / 3",
+      "\tvar inferred := n / 4",
+      "\tvar callback = func() -> int:",
+      "\t\treturn n / 5",
+      "\treturn float(n / 6)",
+    ].join("\n");
+    expect(lines(code, rule)).toEqual([]);
+  });
+
+  it("does not borrow an integer type from a shadowed member or a sibling block", () => {
+    const code = [
+      "var health: int = 5",
+      "func half(health) -> float:",
+      "\treturn health / 2",
+      "func share(active: bool) -> float:",
+      "\tif active:",
+      "\t\tvar points: int = 3",
+      "\t\treturn 0.0",
+      "\tvar points = 3",
+      "\treturn points / 2",
+    ].join("\n");
+    expect(lines(code, rule)).toEqual([]);
+  });
+});
+
 describe("api/freed-check-order", () => {
   it("reports a type test before the validity check of the same value", () => {
     expect(lines("func f(holder: Variant) -> void:\n\tif holder is Node and is_instance_valid(holder):\n\t\tprint(holder)\n", "api/freed-check-order")).toHaveLength(1);
@@ -129,6 +197,70 @@ describe("quality/mojibake", () => {
 
   it("stays quiet for real accents", () => {
     expect(lines('func f() -> void:\n\tprint("Café, Ærø, São Paulo")\n', "quality/mojibake")).toEqual([]);
+  });
+});
+
+describe("quality/await-in-process", () => {
+  const rule = "quality/await-in-process";
+  const wait = "await get_tree().create_timer(1.0).timeout";
+  const process = "func _process(_delta: float) -> void:";
+  const physics = "func _physics_process(_delta: float) -> void:";
+
+  it("warns on the await that starts a new wait each frame", () => {
+    expect(lines(`${process}\n\t${wait}\n\tspawn_enemy()\n`, rule)).toEqual([
+      "res://main.gd:5: warning [quality/await-in-process] _process() can start a new wait every frame while the previous one is still pending. Use a Timer or count time with delta.",
+    ]);
+  });
+
+  it("finds an awaited expression on a continuation line and a one-line callback", () => {
+    expect(lines(`${physics}\n\tvar result = (\n\t\tawait finished\n\t)\n`, rule)).toEqual([
+      expect.stringContaining("main.gd:6: warning [quality/await-in-process] _physics_process()"),
+    ]);
+    expect(lines(`${physics} ${wait}\n`, rule)).toHaveLength(1);
+  });
+
+  it("stays quiet when the same flag blocks re-entry before the wait", () => {
+    for (const guard of [
+      "\tif busy: return\n\tbusy = true\n",
+      "\tif self.busy:\n\t\treturn\n\tself.busy = true\n",
+      "\tif (busy): return\n\tbusy = true\n",
+    ]) {
+      expect(lines(`var busy := false\n\n\n${process}\n${guard}\t${wait}\n\tbusy = false\n`, rule), guard).toEqual([]);
+    }
+    expect(lines(`var busy := false\n\n\n${physics}\n\tif not busy:\n\t\tbusy = true\n\t\t${wait}\n`, rule)).toEqual([]);
+  });
+
+  it("stays quiet when processing is disabled before the wait", () => {
+    expect(lines(`${process}\n\tset_process(false)\n\t${wait}\n\tset_process(true)\n`, rule)).toEqual([]);
+    expect(lines(`${physics}\n\tself.set_physics_process(false); ${wait}\n`, rule)).toEqual([]);
+  });
+
+  it("ignores comments, strings, other functions and inline and multiline lambdas", () => {
+    const body = [
+      process,
+      '\tprint("await finished") # await finished',
+      "\tvar later := func():",
+      "\t\tset_process(false)",
+      "\t\tawait finished",
+      "\tfinished.connect(func(): await get_tree().process_frame)",
+    ].join("\n");
+    expect(lines(`${body}\nfunc _ready() -> void:\n\tawait finished\n`, rule)).toEqual([]);
+    expect(lines(`${body}\n\t${wait}\n`, rule)).toEqual([expect.stringContaining("main.gd:10: warning")]);
+  });
+
+  it("still warns when a guard is late, unrelated or in another block", () => {
+    for (const body of [
+      `\tif busy: return\n\t${wait}\n\tbusy = true`,
+      `\tif busy: return\n\tother = true\n\t${wait}`,
+      `\tif busy: return\n\tbusy = false\n\t${wait}`,
+      `\tif busy: return\n\tif other:\n\t\tbusy = true\n\t${wait}`,
+      `\tif busy:\n\t\tset_process(false)\n\t${wait}`,
+      `\tother.set_process(false)\n\t${wait}`,
+      `\tset_process(false)\n\tset_process(true)\n\t${wait}`,
+      `\t${wait}\n\tset_process(false)`,
+    ]) {
+      expect(lines(`var busy := false\n\n\n${process}\n${body}\n`, rule), body).toHaveLength(1);
+    }
   });
 });
 

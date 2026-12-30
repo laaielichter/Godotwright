@@ -1,6 +1,6 @@
 {
   "name": "godotwright",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "mcpName": "io.github.laaielichter/godotwright",
   "description": "MCP server and CLI that makes Claude Code, Codex and any coding agent better at Godot 4: the API of your Godot version (4.0 to 4.8) offline, project map, headless checks, a debugger and profiler without the editor, an AAA GDScript review, safe edits and renames, a git merge driver for scenes, a GDScript formatter, C# checks, GUT/GdUnit4 tests, play-testing with input, screenshots, and 3D models built and checked from code.",
   "license": "MIT",

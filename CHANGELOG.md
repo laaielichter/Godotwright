@@ -2,6 +2,21 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## 0.20.0 (more bugs found, more Godot 3 code moved)
+
+Every new feature in this release was made by contributors. Thank you!
+
+### New
+
+- **Four new review rules, 178 in total.** Thanks to @SuNeK9!
+  - `api/duplicate-dictionary-key`: the same key twice in a dictionary (#449).
+  - `api/erase-while-iterating`: `erase()` or `remove_at()` on the array a loop goes over, which skips the next element (#382, #451).
+  - `quality/await-in-process`: an `await` in `_process()` or `_physics_process()` that starts a new wait every frame (#380, #450).
+  - `quality/integer-division`: `health / 2` where a float is expected, which drops the fraction (#383, #452).
+- **`migrate` rewrites `intersect_ray(from, to, ...)`** to a Godot 4 ray query, in 2D and 3D, with the mask and the excluded RIDs in the right place. Thanks to @SuNeK9! (#350, #453)
+- **`migrate` turns `$Tween.interpolate_property(...)` and `$Tween.start()` into `create_tween()`**, with tracks that run together kept together. What it cannot move safely stays, with a TO DO. Thanks to @SuNeK9! (#351, #454)
+- **The README in French.** Thanks to @guilliannnn! (#448)
+
 ## 0.19.0 (a debugger without the editor: 69 tools)
 
 ### New

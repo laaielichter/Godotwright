@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-174 rules used by `godotwright review`, including checks for shaders and C# scripts.
+178 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -24,6 +24,8 @@ to preview available mechanical fixes.
 | `api/csharp-signal-name` | error | [Signal] delegate without EventHandler | End the delegate's name with EventHandler: `[Signal] public delegate void HealthChangedEventHandler(int value);` declares the signal HealthChanged. |
 | `api/debug-only-monitor` | info | Debug-only monitor read in every build | Read orphan-node and static-memory monitors only when OS.is_debug_build() is true; they are 0 in release exports. |
 | `api/duplicate-declaration` | error | Declared twice | Remove the second declaration (a merge or a patch often adds the same code twice), or rename one. |
+| `api/duplicate-dictionary-key` | error | Duplicate dictionary key | Remove the repeated entry or give it a different key. |
+| `api/erase-while-iterating` | warning | Removing elements while iterating over the array | Loop over `items.duplicate()`, go backwards by index, or use `items.filter(...)`. |
 | `api/export-without-type` | error | Export without type or default | Give it a type (`@export var speed: float`) or a default value (`@export var speed := 200.0`). |
 | `api/extends-own-inner-class` | error | Script extends its own inner class | Move the inner class to a script of its own and extend that: Godot 4.8 no longer finds it as a base. |
 | `api/freed-check-order` | warning | Type test before the freed check | Check is_instance_valid(x) first and test `x is T` after it: a type test on a freed object is itself an error. |
@@ -105,6 +107,7 @@ to preview available mechanical fixes.
 
 | ID | Default severity | Title | Fix |
 | --- | --- | --- | --- |
+| `quality/await-in-process` | warning | Overlapping waits in _process() or _physics_process() | Use a Timer or accumulate delta to track elapsed time. |
 | `quality/cell-count-overflow` | warning | Cell limit that a huge box slips through | Check the box with is_finite() and a maximum size, or clamp it to the grid, before floori() or int(): the cell count of an invalid box wraps around to a negative number. |
 | `quality/class-member-order` | info | Members out of the style guide's order | Order the script as the GDScript style guide does: signals, enums, constants, @export, public, private and @onready variables, then engine callbacks, public methods, private methods. |
 | `quality/comparison-with-boolean` | info | bool compared with true or false | Use the value itself: `if x:` for `x == true`, `if not x:` for `x == false`. |
@@ -117,6 +120,7 @@ to preview available mechanical fixes.
 | `quality/fragile-path` | info | Fragile node path | Use an @export var, a %UniqueName or a signal instead of ../.. paths. |
 | `quality/high-cognitive-complexity` | info | Function that is hard to follow | Return early instead of nesting, and move inner blocks into functions of their own. |
 | `quality/ignore-comment` | warning | godotwright-ignore comment that ignores nothing | Name rule ids as the review prints them, `# godotwright-ignore: performance/load-per-frame` (a reason goes after `--`); the comment ignores nothing for an id it does not know. |
+| `quality/integer-division` | info | Integer division where a float is expected | Use a float operand (`health / 2.0` or `health / float(parts)`), or use `int` for the result if truncation is intended. |
 | `quality/interpolation-reset-every-tick` | warning | Physics interpolation reset every tick | Call reset_physics_interpolation() only after a teleport; on every tick the node draws at its raw pose and jitters. |
 | `quality/json-parse-unchecked` | warning | JSON result used without a check | JSON.parse_string() returns null for text that is not valid JSON: keep the result as Variant and check it with `is Dictionary` (or `is Array`) before you use it. |
 | `quality/line-too-long` | info | Line longer than 120 columns | Break the line inside its brackets, after a comma or an operator. |
