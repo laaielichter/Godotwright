@@ -25,6 +25,7 @@ to preview available mechanical fixes.
 | `api/debug-only-monitor` | info | Debug-only monitor read in every build | Read orphan-node and static-memory monitors only when OS.is_debug_build() is true; they are 0 in release exports. |
 | `api/duplicate-declaration` | error | Declared twice | Remove the second declaration (a merge or a patch often adds the same code twice), or rename one. |
 | `api/duplicate-dictionary-key` | error | Duplicate dictionary key | Remove the repeated entry or give it a different key. |
+| `api/erase-while-iterating` | warning | Removing elements while iterating over the array | Loop over `items.duplicate()`, go backwards by index, or use `items.filter(...)`. |
 | `api/export-without-type` | error | Export without type or default | Give it a type (`@export var speed: float`) or a default value (`@export var speed := 200.0`). |
 | `api/extends-own-inner-class` | error | Script extends its own inner class | Move the inner class to a script of its own and extend that: Godot 4.8 no longer finds it as a base. |
 | `api/freed-check-order` | warning | Type test before the freed check | Check is_instance_valid(x) first and test `x is T` after it: a type test on a freed object is itself an error. |

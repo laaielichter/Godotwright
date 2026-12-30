@@ -140,6 +140,13 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
   out.push(...duplicateDeclarations(pm, path));
   out.push(...voidReturnValues(pm, path, lines));
   out.push(...connectCalledHandlers(pm, path, lines));
+  if (lines.some((ll) => /\.\s*(?:erase|remove_at)\s*\(/.test(ll.code))) {
+    for (const model of pm.modelsOf(path)) {
+      for (const fn of model.outline.functions) {
+        out.push(...eraseWhileIterating(path, fn, bodyOf(lines, fn)));
+      }
+    }
+  }
   return out;
 }
 
@@ -192,6 +199,137 @@ function reentryBlocked(body: LogicalLine[], at: number, callback: string): bool
     // "if busy: return" and the body of "if not busy:" both close when busy becomes true.
     const blocksWhenTrue = enclosing ? !!test[1] : !test[1];
     if (flags.get(test[2]!) === (blocksWhenTrue ? "true" : "false")) return true;
+  }
+  return false;
+}
+
+const ARRAY_PATH = String.raw`${IDENT}(?:\s*\.\s*${IDENT})*`;
+const ARRAY_NAME = new RegExp(`^${ARRAY_PATH}$`, "u");
+const REMOVE = new RegExp(String.raw`^(${ARRAY_PATH})\s*\.\s*(erase|remove_at)\s*\(`, "u");
+const BINDING = new RegExp(String.raw`^(?:(var|const)\s+)?(${ARRAY_PATH})\s*(?::[^=]*)?=(?!=)\s*(.*)$`, "u");
+const FOR = new RegExp(String.raw`^for\s+(${IDENT})(?:\s*:[^:]+?)?\s+in\s+([^:]+):`, "u");
+const WHILE = new RegExp(String.raw`^while\s+(${IDENT})\s*<\s*([^:]+):`, "u");
+const SIZE = new RegExp(String.raw`^(${ARRAY_PATH})\s*\.\s*size\s*\(\s*\)$`, "u");
+
+interface ArrayScope {
+  indent: number;
+  names: Map<string, string>;
+  loop?: { source?: string; array?: string; index?: string; manual: boolean };
+  lambda?: boolean;
+}
+
+/** An unqualified member and self.member agree unless a parameter, local or loop variable shadows it. */
+function arrayKey(names: Map<string, string>, ref: string): string {
+  const name = ref.replace(/\s/g, "");
+  const [root, ...members] = name.split(".");
+  if (!members.length) return names.has(name) ? name : `self.${name}`;
+  const owner = root === "self" ? root : names.get(root!) ?? `self.${root}`;
+  return [owner, ...members].join(".");
+}
+
+function arrayValue(names: Map<string, string>, ref: string): string {
+  const key = arrayKey(names, ref);
+  return names.get(key) ?? key;
+}
+
+function bindArray(scopes: ArrayScope[], binding: RegExpExecArray, at: number): void {
+  const names = scopes.at(-1)!.names;
+  const key = binding[1] ? binding[2]! : arrayKey(names, binding[2]!);
+  const rhs = binding[3]!;
+  const value = ARRAY_NAME.test(rhs) ? arrayValue(names, rhs) : `assignment:${at}`;
+  // After a conditional reassignment neither the old nor the new alias is certain.
+  if (!binding[1] && value !== names.get(key)) {
+    for (let b = scopes.length - 2; b >= 0; b--) {
+      const parent = scopes[b]!.names;
+      if (scopes[b + 1]!.lambda || parent.get(key) !== names.get(key)) break;
+      parent.set(key, `unknown:${at}`);
+    }
+  }
+  names.set(key, value);
+}
+
+/** Keep the array the loop started with, even if a local is later rebound to another array. */
+function eraseWhileIterating(path: string, fn: FunctionInfo, body: LogicalLine[]): Finding[] {
+  if (!body.some((ll) => /^(?:for|while)\b/.test(ll.code))) return [];
+  const out: Finding[] = [];
+  const statements = splitStatements(body);
+  const params = new Map(fn.params.map((p) => [p.name, p.name]));
+  const blocks: ArrayScope[] = [{ indent: -1, names: params }];
+  for (const [i, ll] of statements.entries()) {
+    while (blocks.at(-1)!.indent >= ll.indent) blocks.pop();
+    const names = blocks.at(-1)!.names;
+    let code = ll.code;
+    if (opensMultilineLambda(code)) {
+      blocks.push({ indent: ll.indent, names: new Map(), lambda: true });
+      continue;
+    }
+    if (/^(?:for|while)\b/.test(code)) {
+      const each = FOR.exec(code);
+      const header = each ?? WHILE.exec(code);
+      const expression = header?.[2]?.trim() ?? "";
+      const range = each && /^range\s*\(\s*(?:0\s*,\s*)?(.+?)\s*\)$/.exec(expression);
+      const size = SIZE.exec(range?.[1] ?? expression);
+      const ref = size?.[1] ?? (each && ARRAY_NAME.test(expression) ? expression : undefined);
+      const source = ref?.replace(/\s/g, "");
+      const loop = { source, array: source && arrayValue(names, source), index: size ? header?.[1] : undefined, manual: !each };
+      const inner = new Map(names);
+      if (each) inner.set(each[1]!, `loop:${i}`);
+      blocks.push({ indent: ll.indent, names: inner, loop });
+      if (!header) continue;
+      code = code.slice(header[0].length).trim();
+    } else if (code.endsWith(":")) {
+      blocks.push({ indent: ll.indent, names: new Map(names) });
+      continue;
+    }
+
+    const binding = BINDING.exec(code);
+    if (binding) {
+      bindArray(blocks, binding, i);
+      continue;
+    }
+    code = code.replace(/^(?:if|elif|else)\b.*:\s*/, "");
+    const call = REMOVE.exec(code);
+    if (!call) continue;
+    const receiver = call[1]!.replace(/\s/g, "");
+    const array = arrayValue(blocks.at(-1)!.names, receiver);
+    const next = statements[i + 1];
+    for (let b = blocks.length - 1; b >= 0; b--) {
+      const { loop, indent, lambda } = blocks[b]!;
+      if (lambda) break;
+      if (!loop?.source || loop.array !== array) continue;
+      // A forward range can still remove in reverse order by computing an index from the end.
+      if (loop.index && call[2] === "remove_at" && firstCallArgument(code, call[0].length - 1) !== loop.index) continue;
+      if (next && (next.indent > indent || next.line === ll.line)) {
+        if (/^return\b/.test(next.code)) break;
+        if (next.code === "break" && !blocks.slice(b + 1).some((block) => block.loop)) continue;
+      }
+      if (loop.manual && (!loop.index || !advancesIndex(statements, i, indent, loop.index))) continue;
+      out.push(
+        finding(
+          "api/erase-while-iterating",
+          path,
+          ll.line,
+          `${receiver}.${call[2]}() shifts elements while you loop over ${loop.source}, so you can skip the next element. Loop over ${loop.source}.duplicate(), go backwards by index, or use ${loop.source}.filter(...).`,
+        ),
+      );
+      break;
+    }
+  }
+  return out;
+}
+
+/** A while loop can safely keep the same index after removal. Only warn when it advances on this path. */
+function advancesIndex(body: LogicalLine[], at: number, loopIndent: number, index: string): boolean {
+  let indent = body[at]!.indent;
+  for (let i = at + 1; i < body.length; i++) {
+    const ll = body[i]!;
+    if (ll.indent <= loopIndent) break;
+    if (ll.indent > indent) continue;
+    indent = ll.indent;
+    if (/^(?:break|continue|return)\b/.test(ll.code)) break;
+    const step = ll.code.replace(/\s/g, "");
+    if (step === `${index}+=1` || step === `${index}=${index}+1`) return true;
+    if (step.startsWith(`${index}=`) || step.startsWith(`${index}-=`)) break;
   }
   return false;
 }
