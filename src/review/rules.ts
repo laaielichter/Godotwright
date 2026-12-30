@@ -41,6 +41,7 @@ const list: Rule[] = [
   { id: "api/export-without-type", category: "api", severity: "error", title: "Export without type or default", fix: "Give it a type (`@export var speed: float`) or a default value (`@export var speed := 200.0`)." },
   { id: "api/node-only-member", category: "api", severity: "error", title: "@onready or node export outside a Node", fix: "Remove @onready or the node export: only classes that inherit Node can use them." },
   { id: "api/duplicate-declaration", category: "api", severity: "error", title: "Declared twice", fix: "Remove the second declaration (a merge or a patch often adds the same code twice), or rename one." },
+  { id: "api/duplicate-dictionary-key", category: "api", severity: "error", title: "Duplicate dictionary key", fix: "Remove the repeated entry or give it a different key." },
   { id: "api/redefines-native-member", category: "api", severity: "error", title: "Member already defined in native class", fix: "Remove the declaration to use the inherited member, or rename it." },
   { id: "api/assign-to-constant", category: "api", severity: "error", title: "Assignment to a constant", fix: "Make it a `var`, or assign to a variable instead." },
   // C# scripts (Godot 4 .NET), from the files: what stops the build or the script from working.

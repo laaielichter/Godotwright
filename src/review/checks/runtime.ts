@@ -24,6 +24,49 @@ const POSTFIX_STEP = new RegExp(String.raw`^(${IDENT}(?:\s*\.\s*${IDENT})*)\s*(\
 const ELSE_IF = /^else\s+if(?!\p{XID_Continue})/u;
 const TERNARY_KEYWORD = /(?<!\p{XID_Continue})(?:if|else)(?!\p{XID_Continue})/u;
 const MAX_TERNARY_SOURCE_LENGTH = 200;
+const ASSIGNED_KEY = new RegExp(String.raw`^(${IDENT})\s*=(?!=)`, "u");
+
+/** Only a whole literal before `:` or a name before `=` is known. A name before `:` is an expression. */
+function dictionaryKey(line: LogicalLine, start: number): string | undefined {
+  const rest = line.code.slice(start);
+  const name = ASSIGNED_KEY.exec(rest);
+  if (name) return JSON.stringify(name[1]);
+  // The outline blanks string contents, so even escaped quotes and commas in the key are safe to skip.
+  const quoted = /^&?("""|'''|"|') *\1(?=\s*:)/.exec(rest);
+  if (quoted) {
+    const width = quoted[1]!.length;
+    const from = start + (rest.startsWith("&") ? 1 : 0) + width;
+    return JSON.stringify(line.text.slice(from, start + quoted[0].length - width));
+  }
+  return /^(?:-?\d+(?:\.\d+)?|true|false|null)(?=\s*:)/.exec(rest)?.[0];
+}
+
+function checkDictionaryKeys(line: LogicalLine, path: string, out: Finding[]): void {
+  if (!line.code.includes("{") || /^enum\b/.test(line.code)) return;
+  // Each dictionary owns its keys. Commas in calls and arrays do not start entries in the surrounding dictionary.
+  const stack: (Map<string, number> | undefined)[] = [];
+  let nextLineStart = 0;
+  for (const match of line.code.matchAll(/[()[\]{},]\s*/g)) {
+    const ch = match[0][0];
+    if (ch === "{") stack.push(new Map());
+    else if (ch === "(" || ch === "[") stack.push(undefined);
+    else if (ch !== ",") {
+      stack.pop();
+      continue;
+    }
+    const keys = stack.at(-1);
+    if (!keys) continue;
+    const start = match.index + match[0].length;
+    const key = dictionaryKey(line, start);
+    if (key === undefined) continue;
+    const starts = line.lineStarts;
+    while ((starts?.[nextLineStart]?.offset ?? Infinity) <= start) nextLineStart++;
+    const here = starts?.[nextLineStart - 1]?.line ?? line.line;
+    const first = keys.get(key);
+    if (first === undefined) keys.set(key, here);
+    else out.push(finding("api/duplicate-dictionary-key", path, here, `Key ${key} was already used in this dictionary on line ${first}.`));
+  }
+}
 
 /** Index of the `=` in the first assignment token in bracket-masked code, or -1. */
 function assignmentAt(top: string): number {
@@ -156,6 +199,7 @@ export function checkScriptRuntime(pm: ProjectModel, path: string): Finding[] {
   if (!script) return [];
   const lines = script.logicalLines;
   const out = checkOtherLanguageSyntax(lines, path);
+  for (const line of lines) checkDictionaryKeys(uncollapsed(line), path, out);
   const functions = functionsOf(pm, path);
 
   // A coroutine whose result is used without await: Godot stops with an error when it loads the script.
