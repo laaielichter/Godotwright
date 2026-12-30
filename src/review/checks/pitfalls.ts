@@ -1,5 +1,5 @@
 import type { ApiMethod } from "../../api/types.js";
-import { functionArity, IDENT, splitStatements, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
+import { functionArity, IDENT, matchingParen, splitAnnotations, splitStatements, statementSpans, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
 import { bodyOf } from "./performance.js";
@@ -139,6 +139,7 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
   out.push(...overrideSignatures(pm, path));
   out.push(...duplicateDeclarations(pm, path));
   out.push(...voidReturnValues(pm, path, lines));
+  out.push(...integerDivisions(pm, path, lines));
   out.push(...connectCalledHandlers(pm, path, lines));
   if (lines.some((ll) => /\.\s*(?:erase|remove_at)\s*\(/.test(ll.code))) {
     for (const model of pm.modelsOf(path)) {
@@ -332,6 +333,109 @@ function advancesIndex(body: LogicalLine[], at: number, loopIndent: number, inde
     if (step.startsWith(`${index}=`) || step.startsWith(`${index}-=`)) break;
   }
   return false;
+}
+
+const DECLARATION = new RegExp(String.raw`^(?:static\s+)?(var|const)\s+(${IDENT})(?:\s*:\s*([^:=]+?))?\s*(?:(:?=)\s*(.*))?$`, "u");
+const LOOP_VARIABLE = new RegExp(String.raw`^for\s+(${IDENT})(?:\s*:\s*(${IDENT}))?\s+in\b`, "u");
+const ASSIGNMENT = new RegExp(String.raw`^((?:self\.)?${IDENT})\s*=(?!=)\s*(.*)$`, "u");
+const OPERAND = new RegExp(String.raw`^(self\.)?(${IDENT})(\(\))?$`, "u");
+const INTEGER = /^[+-]?\d(?:_?\d)*$/;
+
+/** Only a division that directly supplies a float. A nested division may deliberately produce an integer. */
+function integerDivisions(pm: ProjectModel, path: string, lines: LogicalLine[]): Finding[] {
+  if (!lines.some((ll) => ll.code.includes("/"))) return [];
+  const out: Finding[] = [];
+  const locals: { indent: number; name: string; type?: string }[] = [];
+  let currentFn: FunctionInfo | undefined;
+  let lambdaIndent: number | undefined;
+  for (const { line, start, end } of statementSpans(lines)) {
+    if (lambdaIndent !== undefined && line.indent > lambdaIndent) continue;
+    lambdaIndent = undefined;
+    while (locals.length && locals.at(-1)!.indent > line.indent) locals.pop();
+
+    let { rest: code } = splitAnnotations(line.code.slice(start, end));
+    if (/^(?:static\s+)?func\s+/.test(code)) {
+      const colon = code.indexOf(":", matchingParen(code, code.indexOf("(")));
+      if (colon < 0) continue;
+      code = code.slice(colon + 1).trim();
+    } else if (code.includes("func") && opensMultilineLambda(code)) {
+      lambdaIndent = line.indent;
+    }
+
+    const decl = DECLARATION.exec(code);
+    const loop = LOOP_VARIABLE.exec(code);
+    if (!decl && !loop && !code.includes("/")) continue;
+    const scope = pm.scopeAt(path, line.line);
+    if (!scope) continue;
+    const { model, fn } = scope;
+    const literalType = (expr: string) => {
+      const type = pm.literalType(expr, model);
+      return type?.kind === "native" ? type.name : undefined;
+    };
+    if (fn !== currentFn) {
+      currentFn = fn;
+      locals.length = 0;
+      for (const p of fn?.params ?? []) {
+        const type = p.type ?? (p.inferred && p.default ? literalType(p.default) : undefined);
+        locals.push({ indent: fn!.indent, name: p.name, type });
+      }
+    }
+    if (fn && loop) locals.push({ indent: line.indent + 1, name: loop[1]!, type: loop[2] });
+    if (fn && decl) {
+      // A plain var x = 5 is still a Variant. Record unknown types too, so they hide a member of the same name.
+      const inferred = decl[4] === ":=" || decl[1] === "const";
+      const type = decl[3] ?? (inferred && decl[5] ? literalType(decl[5]) : undefined);
+      locals.push({ indent: line.indent, name: decl[2]!, type });
+    }
+    if (!code.includes("/")) continue;
+
+    const typeOf = (expr: string): string | undefined => {
+      if (INTEGER.test(expr)) return "int";
+      const operand = OPERAND.exec(expr);
+      if (!operand) return undefined;
+      const [, self, name, call] = operand;
+      const local = !self && locals.findLast((v) => v.name === name);
+      if (local) return call ? undefined : local.type;
+      const member = pm.memberOf({ kind: "script", model, meta: false }, name!);
+      if (!member || (call ? member.kind !== "method" : member.kind !== "property" && member.kind !== "constant")) return undefined;
+      return member.type?.kind === "native" ? member.type.name : undefined;
+    };
+
+    const assignment = ASSIGNMENT.exec(code);
+    let value: string | undefined;
+    if (decl) {
+      if (decl[3] === "float") value = decl[5];
+    } else if (assignment) {
+      if (typeOf(assignment[1]!) === "float") value = assignment[2];
+    } else if (fn?.returnType === "float") {
+      value = returnValueOnLine(withoutInlineLambdaBodies(code));
+    }
+    if (!value) continue;
+    const message = integerDivisionMessage(value, typeOf);
+    if (!message) continue;
+    const offset = end - value.length + value.indexOf("/");
+    const at = line.lineStarts?.findLast((s) => s.offset <= offset)?.line ?? line.line;
+    out.push(finding("quality/integer-division", path, at, message));
+  }
+  return out;
+}
+
+function integerDivisionMessage(value: string, typeOf: (expr: string) => string | undefined): string | undefined {
+  const parts = unwrapParentheses(value).split("/");
+  if (parts.length !== 2) return undefined;
+  const left = unwrapParentheses(parts[0]!);
+  const right = unwrapParentheses(parts[1]!);
+  if (typeOf(left) !== "int" || typeOf(right) !== "int") return undefined;
+
+  let fix = `float(${right})`;
+  if (INTEGER.test(right)) {
+    // Use integer arithmetic even for GDScript literals beyond JavaScript's safe integer range.
+    const divisor = BigInt(right.replaceAll("_", ""));
+    if (divisor === 0n || divisor === 1n || divisor === -1n) return undefined;
+    if (INTEGER.test(left) && BigInt(left.replaceAll("_", "")) % divisor === 0n) return undefined;
+    fix = `${right}.0`;
+  }
+  return `"${left} / ${right}" divides two integers and drops the fractional part before conversion to float. Write ${left} / ${fix}, or use int for the result if truncation is intended.`;
 }
 
 /** A signal needs a Callable, not the result of immediately calling a local no-value handler. */
