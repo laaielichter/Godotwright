@@ -157,6 +157,16 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.20.0
+
+- **Four new review rules** find duplicate dictionary keys, elements skipped by `erase()` in a loop, waits that pile up
+  in `_process()`, and integer division where you expect a float.
+- **`migrate`** moves Godot 3's `intersect_ray()` and `$Tween` animations to their Godot 4 form.
+- **[Le README en français](docs/translations/README.fr.md)**.
+
+Made by contributors: thank you @SuNeK9 and @guilliannnn! See
+[0.20.0 in the changelog](CHANGELOG.md#0200-more-bugs-found-more-godot-3-code-moved) for the full list.
+
 ### New in 0.19.0
 
 - **`godot_debug`**: breakpoints, stepping and variables without the editor. Every script error comes with what the
@@ -595,7 +605,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.19.0
+      - uses: laaielichter/godotwright@v0.20.0
         with: { comment: "true" }
 ```
 

@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-175 rules used by `godotwright review`, including checks for shaders and C# scripts.
+178 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
