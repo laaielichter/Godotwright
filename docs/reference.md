@@ -1213,7 +1213,12 @@ res://hero.gd take_damage()
   `out`, `continue`, `pause`, `look` (`level: 1` is the caller), `eval`, `break`, `clear` and `stop`. One game per
   project; it ends after 10 minutes without a call, and with the server. Headless frames go by as fast as they can, so
   a game without a stop reaches its last frame (36,000 by default) soon.
-- **Limits.** GDScript only: for C# use a .NET debugger. Conditions, expressions and engine properties need Godot 4.4 or
+- **C# exceptions.** Use the .NET build of Godot and run `dotnet build` in the project so the Debug assembly and
+  symbols match the source. Install [netcoredbg](https://github.com/Samsung/netcoredbg/releases) and put its folder
+  on `PATH`. When the project contains C# scripts, `debug` attaches before loading the scene. An exception that
+  escapes the game's C# code shows the source line, locals and callers. In an interactive session, use `look`,
+  `eval` with a local name, or `continue`. Breakpoints and stepping are GDScript only.
+- **Limits.** GDScript conditions, expressions and engine properties need Godot 4.4 or
   newer; in 4.3 it gives the locals and the script's own members. Expressions know locals, members and engine singletons,
   not class names, enums or assignments. Tested in Godot 4.3, 4.4.1, 4.7.2 and 4.8 on Linux.
 

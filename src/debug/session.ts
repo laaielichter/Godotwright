@@ -178,7 +178,7 @@ async function answer(root: string, live: Live, op: Exclude<DebugOp, "start">, c
     return live.at ? tell(live, call) : arrive(root, live, wait, call.exprs);
   }
   if (op === "continue") {
-    if (live.at) run.link.go("continue");
+    if (live.at) await run.resume();
     return arrive(root, live, wait, call.exprs);
   }
   if (!live.at) {
@@ -191,9 +191,10 @@ async function answer(root: string, live: Live, op: Exclude<DebugOp, "start">, c
   if (op === "eval") {
     if (!call.exprs?.length) throw new PlayError("eval needs an expression");
     const level = levelOf(at, call.level);
-    const asked = await run.ask(call.exprs, level, run.canEvaluate ? undefined : await run.link.variables(level));
+    const asked = await run.ask(call.exprs, level, run.canEvaluate || run.inCSharp ? undefined : await run.link.variables(level));
     return { state: "stopped", text: `${asked.map((a) => `${a.expr} -> ${a.value ?? a.error}`).join("\n")}\n` };
   }
+  if (run.inCSharp) throw new PlayError("C# stops support look, local variables by name and continue. Stepping needs GDScript.");
   // Without a script stack (a script that does not parse) there is no line to go to.
   if (!at.stack.length) throw new PlayError("the game stands still before any script line runs: use op continue");
   if (op === "out") {

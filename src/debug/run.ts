@@ -4,6 +4,7 @@ import { currentRun, withRun } from "../check/progress.js";
 import { isAtLeast, versionOf } from "../check/runner-file.js";
 import { playScene, PlayError, type PlayOptions, type PlayReport } from "../play/play.js";
 import type { Breakpoint, Scripts } from "./breakpoints.js";
+import { CSharpLink, netcoredbg } from "./csharp.js";
 import { DebugLink, DebugLinkError, type FrameProfile, type StackEntry, type StackVariable, type StopEvent } from "./link.js";
 import { objectIds, valueText, type GodotValue } from "./variant.js";
 
@@ -64,6 +65,8 @@ export class DebugRun {
   private readonly stopRun = new AbortController();
   /** Asked to stand still at the game's next line. */
   private pausing = false;
+  private pid?: number;
+  private csharp?: CSharpLink;
   /** Settles when Godot has ended. */
   readonly done: Promise<void>;
 
@@ -76,6 +79,7 @@ export class DebugRun {
     options: PlayOptions,
     breakpoints: Breakpoint[],
     detached: boolean,
+    private readonly adapter?: string,
   ) {
     link.on("frame", (n: number) => (this.frame = n));
     link.on("stop", () => this.wake?.());
@@ -86,14 +90,16 @@ export class DebugRun {
     // Godot splits the list at commas, so a path with one in it is sent over the connection.
     const listed = lines.filter((l) => !l.includes(","));
     for (const l of lines.filter((x) => x.includes(","))) link.breakpoint(l.slice(0, l.lastIndexOf(":")), Number(l.slice(l.lastIndexOf(":") + 1)), true);
+    const attach = adapter ? (pid: number) => (this.pid = pid) : undefined;
     this.done = withRun({ signal: this.stopRun.signal, ...(outer?.onProgress ? { onProgress: outer.onProgress } : {}) }, () =>
-      playScene(root, { ...options, debug: { port: link.port, breakpoints: listed, failedAsk: () => this.failedAsk } }),
+      playScene(root, { ...options, debug: { port: link.port, attach, breakpoints: listed, failedAsk: () => this.failedAsk } }),
     )
       .then(
         (report) => void (this.report = report),
         (error: unknown) => void (this.failure = error),
       )
-      .finally(() => {
+      .finally(async () => {
+        await this.csharp?.close();
         this.ended = true;
         link.close();
         this.wake?.();
@@ -101,10 +107,12 @@ export class DebugRun {
   }
 
   static async start(root: string, scripts: Scripts, options: PlayOptions, breakpoints: Breakpoint[], how: { profile?: boolean; detached?: boolean } = {}): Promise<DebugRun> {
+    const adapter = !how.profile && scripts.hasCSharp ? netcoredbg() : undefined;
     const version = await versionOf(findGodot(options.godot));
+    if (adapter && version && !version.includes(".mono")) throw new PlayError("C# debugging needs the .NET build of Godot. Point GODOT at it and build the project with dotnet build.");
     const link = await DebugLink.open();
     if (how.profile) link.profiler(true);
-    return new DebugRun(root, link, scripts, version !== undefined && isAtLeast(version, EVALUATE_SINCE), version, options, breakpoints, how.detached === true);
+    return new DebugRun(root, link, scripts, version !== undefined && isAtLeast(version, EVALUATE_SINCE), version, options, breakpoints, how.detached === true, adapter);
   }
 
   get running(): boolean {
@@ -130,11 +138,21 @@ export class DebugRun {
     this.link.pause();
   }
 
+  get inCSharp(): boolean {
+    return Boolean(this.csharp?.stopped);
+  }
+
+  /** Continue on the connection that stopped the game. */
+  async resume(): Promise<void> {
+    if (this.csharp?.stopped) await this.csharp.resume();
+    else this.link.go("continue");
+  }
+
   /** The next stop in the game's own code, or undefined when the game ended, or when it did not stop in time. */
   async next(timeoutMs?: number): Promise<{ stop: StopEvent; stack: StackEntry[] } | undefined> {
     const until = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
     for (;;) {
-      while (!this.link.stopped && !this.ended) {
+      while (!this.link.stopped && !this.inCSharp && !this.ended) {
         const left = until === undefined ? undefined : until - Date.now();
         if (left !== undefined && left <= 0) return undefined;
         let timer: NodeJS.Timeout | undefined;
@@ -145,20 +163,37 @@ export class DebugRun {
         clearTimeout(timer);
         this.wake = undefined;
       }
+      if (this.csharp?.stopped && !this.ended) {
+        const stack = await this.csharp.stack(this.scripts);
+        if (stack.length) return { stop: this.csharp.stopped, stack };
+        await this.csharp.resume();
+        continue;
+      }
       const stop = this.link.stopped;
       if (!stop || this.ended) return undefined;
+      let stack: StackEntry[];
       try {
-        const stack = await this.link.stack();
-        if (stack.length && !stack[0]!.file.startsWith(OWN)) this.pausing = false;
-        if (stack.length && !stack[0]!.file.startsWith(OWN)) return { stop, stack: stack.filter((s) => !s.file.startsWith(OWN)) };
-        // A script that does not parse has no stack: Godot's words name it.
-        if (!stack.length && !/^Breakpoint/.test(stop.reason)) return { stop, stack };
+        stack = await this.link.stack();
       } catch (error) {
         if (!(error instanceof DebugLinkError)) throw error;
         if (!this.link.connected) {
           await this.done;
           return undefined;
         }
+        this.link.go(this.pausing ? "step" : "continue");
+        continue;
+      }
+      const top = stack[0];
+      if (top && !top.file.startsWith(OWN)) {
+        this.pausing = false;
+        return { stop, stack: stack.filter((s) => !s.file.startsWith(OWN)) };
+      }
+      // A script that does not parse has no stack: Godot's words name it.
+      if (!top && !/^Breakpoint/.test(stop.reason)) return { stop, stack };
+      // The runner waits here with the CLR loaded, before even the scene's _Ready can run.
+      if (this.adapter && !this.csharp && this.pid && top?.func === "_initialize") {
+        this.csharp = new CSharpLink(this.adapter, () => this.wake?.());
+        await this.csharp.attach(this.pid);
       }
       // Godot can answer a pause between two scripts (no stack, before 4.4) or in our runner: on to the game's next line.
       this.link.go(this.pausing ? "step" : "continue");
@@ -167,6 +202,13 @@ export class DebugRun {
 
   /** What expressions give in a stack frame, each on its own: a wrong one does not take the others with it. */
   async ask(exprs: readonly string[], level: number, vars?: readonly StackVariable[]): Promise<Asked[]> {
+    if (this.csharp?.stopped && exprs.length) {
+      const locals = await this.csharp.locals(level);
+      return exprs.map((expr) => {
+        const found = locals.find((v) => v.name === expr);
+        return found ? { expr, value: found.value } : { expr, error: "C# stops give local variables by name only" };
+      });
+    }
     const out: Asked[] = [];
     for (const expr of exprs) {
       if (!this.canEvaluate) {
@@ -216,6 +258,7 @@ export class DebugRun {
 
   /** The values of a stack frame that matter there: its locals, and the members its code uses. */
   async look(entry: StackEntry, level: number): Promise<{ vars: StackVariable[]; locals: Shown[]; members: Shown[] }> {
+    if (this.csharp?.stopped) return { vars: [], locals: await this.csharp.locals(level), members: [] };
     const vars = await this.link.variables(level);
     const fn = this.scripts.functionAt(entry.file, entry.line) ?? this.scripts.accessorAt(entry.file, entry.line);
     const lines = this.scripts.get(entry.file)?.lines ?? [];

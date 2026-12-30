@@ -38,19 +38,20 @@ export class RpcTimeoutError extends Error {
   }
 }
 
-export function encodeMessage(message: RpcMessage): Buffer {
+/** DAP uses the same byte framing as LSP. */
+export function encodeMessage(message: object): Buffer {
   const body = Buffer.from(JSON.stringify(message), "utf8");
   return Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]);
 }
 
 /** Splits a byte stream into messages; bytes may arrive in any chunks. */
-export class MessageReader {
+export class MessageReader<T = RpcMessage> {
   private buffer: Buffer = Buffer.alloc(0);
 
   /** Adds bytes and returns the messages they complete. A message that is not JSON is skipped. */
-  push(chunk: Buffer): RpcMessage[] {
+  push(chunk: Buffer): T[] {
     this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
-    const out: RpcMessage[] = [];
+    const out: T[] = [];
     for (;;) {
       const end = this.buffer.indexOf("\r\n\r\n");
       if (end < 0) break;
@@ -66,7 +67,7 @@ export class MessageReader {
       const body = this.buffer.subarray(end + 4, end + 4 + size).toString("utf8");
       this.buffer = this.buffer.subarray(end + 4 + size);
       try {
-        out.push(JSON.parse(body) as RpcMessage);
+        out.push(JSON.parse(body) as T);
       } catch {
         // Not JSON: skip it.
       }

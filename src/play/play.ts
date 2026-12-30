@@ -119,6 +119,8 @@ export interface PlayOptions {
   debug?: {
     port: number;
     breakpoints?: string[];
+    /** Pause in the runner before loading the scene so netcoredbg can attach to this process. */
+    attach?: (pid: number) => void;
     /** True when the debugger asked for an expression that failed: Godot prints that as an error of the game. */
     failedAsk?: () => boolean;
   };
@@ -737,7 +739,7 @@ export interface PlayScriptExtra {
   /** Measure the GPU time of each frame for the probe (display runs). */
   gpu?: boolean;
   /** Tell the debugger that is connected which frame starts. */
-  debug?: boolean;
+  debug?: boolean | "csharp";
 }
 
 export function playScript(scene: string, steps: InputStep[], watch: string[], frames: number, every: number, extra: PlayScriptExtra = {}): string {
@@ -811,7 +813,7 @@ ${SIGNAL_RECORDER_VARS}
 ${cycles ? CYCLE_VARS : ""}${monkey ? monkeyVars(monkey) : ""}${driver ? `${driver.vars}\n` : ""}
 
 func _initialize() -> void:
-${extra.rngSeed !== undefined ? `\tseed(${extra.rngSeed})\n` : ""}${extra.gpu ? "\tRenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)\n" : ""}${
+${extra.debug === "csharp" ? "\tbreakpoint\n" : ""}${extra.rngSeed !== undefined ? `\tseed(${extra.rngSeed})\n` : ""}${extra.gpu ? "\tRenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)\n" : ""}${
     extra.screen
       ? `\t# A headless window is 64x64 and cannot be resized: lay the game out at its own size, so its buttons are on screen.
 \tif DisplayServer.get_name() == "headless":
@@ -1116,7 +1118,12 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
   const how = captures.length || display ? screen() : { command: "", prefix: [] };
   if ("error" in how) throw new PlayError(how.error);
 
-  const bin = findGodot(options.godot);
+  let bin = findGodot(options.godot);
+  // The Windows console launcher starts the engine as another process. Attach to the engine itself.
+  if (options.debug?.attach && process.platform === "win32" && /_mono_win64_console\.exe$/i.test(bin)) {
+    const engine = bin.replace(/_console\.exe$/i, ".exe");
+    if (existsSync(engine)) bin = engine;
+  }
   const timeoutMs = options.timeoutMs ?? 5 * 60_000;
   if (options.cycles && !options.cycles.timelines) {
     const version = await versionOf(bin);
@@ -1144,7 +1151,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
       ...(options.probe ? { probe: options.probe } : {}),
       ...(options.driver ? { driver: options.driver } : {}),
       ...(display && options.probe ? { gpu: true } : {}),
-      ...(options.debug ? { debug: true } : {}),
+      ...(options.debug ? { debug: options.debug.attach ? "csharp" : true } : {}),
       // Clicks need the game laid out at its own size; a run without them stays as it always was.
       ...(options.monkey || options.trace || steps.some((s) => s.input.startsWith(CLICK))
         ? { screen: { width: Number(settings.values["display/window/size/viewport_width"] ?? 1152) || 1152, height: Number(settings.values["display/window/size/viewport_height"] ?? 648) || 648 } }
@@ -1170,7 +1177,7 @@ export async function playScene(path: string, options: PlayOptions = {}): Promis
         : base;
     const debug = options.debug ? ["--remote-debug", `tcp://127.0.0.1:${options.debug.port}`, ...(options.debug.breakpoints?.length ? ["--breakpoints", options.debug.breakpoints.join(",")] : [])] : [];
     const args = [...run, ...debug, ...(options.verbose ? ["--verbose"] : []), ...(options.realtime ? ["--max-fps", "60"] : display ? [] : ["--fixed-fps", String(fps)]), "-s", `res://${PLAY_DIR}/${name}`];
-    const result: RunResult = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, ...(env ? { env } : {}) });
+    const result: RunResult = how.command ? await runGodot(how.command, [...how.prefix, bin, ...args], { cwd: root, timeoutMs, ...(env ? { env } : {}) }) : await runGodot(bin, args, { cwd: root, timeoutMs, onSpawn: options.debug?.attach, ...(env ? { env } : {}) });
     if (options.debug?.failedAsk?.()) result.stderr = result.stderr.replace(FAILED_ASK, "");
     // Godot's own clean-up at exit comes after the exit mark: with --verbose it lists what was still alive.
     const exitAt = result.stderr.indexOf(`${MARK}_EXIT`);

@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { outlineScript, type FunctionInfo, type ScriptOutline } from "../godot/gdscript.js";
 import { PlayError } from "../play/play.js";
-import { fromResPath, listProjectFiles } from "../project/files.js";
+import { fromResPath, listProjectFiles, realResPath, toResPath } from "../project/files.js";
 
 /**
  * Breakpoints as an agent writes them, turned into the lines Godot stops at:
@@ -33,6 +33,20 @@ export class Scripts {
     this.files = listProjectFiles(root).filter((f) => /\.(?:gd|cs)$/.test(f));
   }
 
+  get hasCSharp(): boolean {
+    return this.files.some((f) => f.endsWith(".cs"));
+  }
+
+  /** Only project scripts, never generated glue or arbitrary paths from the debug symbols. */
+  csharpFile(path: string): string | undefined {
+    if (!path.endsWith(".cs")) return undefined;
+    for (const root of [this.root, realpathSync(this.root)]) {
+      const file = toResPath(root, path);
+      if (this.files.includes(file) && realResPath(this.root, file)) return file;
+    }
+    return undefined;
+  }
+
   get gd(): string[] {
     return this.files.filter((f) => f.endsWith(".gd"));
   }
@@ -58,7 +72,7 @@ export class Scripts {
       const near = this.files.filter((f) => basename(f).toLowerCase() === basename(plain).toLowerCase())[0];
       throw new PlayError(`${name} is not a script of this project${near ? `; there is ${near}` : ""}`);
     }
-    if (found[0]!.endsWith(".cs")) throw new PlayError(`${found[0]} is C#: Godot's debugger stops in GDScript only. Use a .NET debugger for C#`);
+    if (found[0]!.endsWith(".cs")) throw new PlayError(`${found[0]} is C#: only uncaught exceptions stop there. Set breakpoints in GDScript`);
     return found[0]!;
   }
 
@@ -88,6 +102,9 @@ export class Scripts {
   }
 
   code(file: string, line: number): string {
+    if (file.endsWith(".cs") && this.files.includes(file) && realResPath(this.root, file)) {
+      return readFileSync(fromResPath(this.root, file), "utf8").split(/\r\n?|\n/)[line - 1]?.trim() ?? "";
+    }
     return this.get(file)?.lines[line - 1]?.trim() ?? "";
   }
 }
