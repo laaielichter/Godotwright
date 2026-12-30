@@ -1392,6 +1392,11 @@ engine method: it waited for that node's own signal). `connect("sig", target, "m
 `sig.connect(target.method.bind(...))`, and `emit_signal` and `funcref` become signals and callables. The SceneTree's
 networking (`get_tree().is_network_server()`, `network_peer`, `network_peer_connected`) moves to `multiplayer`.
 `update()` becomes `queue_redraw()` in CanvasItem scripts, also through the project's own base classes.
+One or more consecutive `$Tween.interpolate_property(...)` calls followed by `$Tween.start()` become a local
+`create_tween()` and `tween_property(...)` calls. Tracks that share a start run together with `set_parallel()`.
+The initial value, transition, easing and delay become `.from()`, `.set_trans()`, `.set_ease()` and `.set_delay()`.
+Mixed or incomplete groups, `interpolate_method()`, `stop_all()` and waits or connections on the old Tween signals
+stay in place with a TO DO showing the Godot 4 form.
 `apply_impulse(Vector3.ZERO, j)` becomes `apply_impulse(j)`, and a 2D `add_force(offset, force)` becomes
 `add_constant_force(force, offset)` (Godot 3's 2D forces stayed until removed; `apply_force` lasts one physics step),
 with `add_central_force`, `add_torque` and the server forms likewise; in 3D they are the `apply_` forms (C# too).

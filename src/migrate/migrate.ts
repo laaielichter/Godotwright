@@ -3,7 +3,7 @@ import { posix, resolve } from "node:path";
 import { JournalWriter } from "../journal/journal.js";
 import { GodotApi } from "../api/api.js";
 import type { ApiMethod } from "../api/types.js";
-import { matchingParen, outlineScript, parseParams, splitAnnotations, type ScriptOutline } from "../godot/gdscript.js";
+import { logicalLines, matchingParen, outlineScript, parseParams, splitAnnotations, type LogicalLine, type ScriptOutline } from "../godot/gdscript.js";
 import { findProjectRoot, fromResPath, listProjectFiles, toResPath } from "../project/files.js";
 import { checkFiles } from "../project/options.js";
 import { assertPathExists, ProjectNotFoundError } from "../scan/scan.js";
@@ -260,6 +260,47 @@ function splitArgs(text: string): string[] {
 
 const quoted = (s: string): string | undefined => (/^&?"[^"]*"$/.test(s) || /^&?'[^']*'$/.test(s) ? s.replace(/^&?["']|["']$/g, "") : undefined);
 
+const TWEEN_PROPERTY = /^\$Tween\s*\.\s*interpolate_property\s*\(/;
+const TWEEN_START = /^\$Tween\s*\.\s*start\s*\(\s*\)$/;
+
+/** Only a complete statement: a return value, another call on the same line or a missing argument needs a hand rewrite. */
+function tweenProperty(statement: LogicalLine, continuation: string): string | undefined {
+  const { code, text } = statement;
+  const head = TWEEN_PROPERTY.exec(code);
+  if (!head || !code.endsWith(")") || closeParen(text, head[0].length - 1, codeMask(text, {})) !== text.length - 1) return undefined;
+  const args = splitArgs(text.slice(head[0].length, -1));
+  if (args.at(-1) === "") args.pop(); // trailing comma
+  if (args.length < 5 || args.length > 8 || args.includes("")) return undefined;
+  const [target, property, initial, final, duration, trans, ease, delay] = args;
+  // null asked Godot 3 to use the property's current value, already the default in Godot 4.
+  let chain = initial === "null" ? "" : `.from(${initial})`;
+  if (trans) chain += `.set_trans(${trans})`;
+  if (ease) chain += `.set_ease(${ease})`;
+  if (delay) chain += `.set_delay(${delay})`;
+  const wrap = statement.line !== statement.endLine && chain ? continuation : "";
+  return `tween_property(${target}, ${property}, ${final}, ${duration})${wrap}${chain}`;
+}
+
+/** Only consecutive tracks at the same indentation ending with a bare start(). */
+function tweenTracks(statements: LogicalLine[], first: number, lines: string[], continuation: string): string[] | undefined {
+  const begin = statements[first]!;
+  const tracks: string[] = [];
+  for (let i = first; i < statements.length; i++) {
+    const call = statements[i]!;
+    if (call.indent !== begin.indent) return undefined;
+    if (TWEEN_START.test(call.code)) {
+      // Never fold away a comment, or change the contents of a multi-line string.
+      const span = lines.slice(begin.line - 1, call.endLine);
+      if (span.some((s) => lineParts(s).comment < s.length || /"""|'''/.test(s))) return undefined;
+      return tracks;
+    }
+    const track = tweenProperty(call, continuation);
+    if (!track) return undefined;
+    tracks.push(track);
+  }
+  return undefined;
+}
+
 /** `a * b` keeps its meaning around another operator: a plain name, number or call stays as it is, the rest gets parentheses. */
 const operand = (s: string): string => (/^[\w.]+(?:\([^()]*\))?$/.test(s) ? s : `(${s})`);
 
@@ -476,7 +517,7 @@ class Migrator {
   /** The script extends something the migration cannot follow to an engine class (a path or a name it does not know). */
   private readonly baseUnknown: boolean;
   /** Lines that refer to the Godot 3 RigidBody property, if the script inherits it. */
-  private readonly rigidMode?: Set<number>;
+  private rigidMode?: Set<number>;
   /** One level of indentation in this script. */
   private readonly indentUnit: string;
   /** Variables this script declares with a type (`var agent: NavigationAgent2D`), by name. */
@@ -534,10 +575,6 @@ class Migrator {
     this.baseUnknown = engineBase === undefined;
     this.isCanvasItem = engineBase !== undefined && this.api.inheritsFrom(engineBase, "CanvasItem");
     if (source.includes("intersect_ray")) this.rayScript = outlineScript(source);
-    const isRigidBody = engineBase !== undefined && (this.api.inheritsFrom(engineBase, "RigidBody2D") || this.api.inheritsFrom(engineBase, "RigidBody3D"));
-    if (isRigidBody && !this.members.has("mode") && !this.defined.has("set_mode") && !/^(?:export\b.*|onready\s+|@\w+.*)?\b(?:var|const)\s+mode\b/m.test(source)) {
-      this.rigidMode = rigidModeLines(source);
-    }
     this.typedVars = new Map([...source.matchAll(/^[ \t]*(?:[^#"'\n]*?[ \t])?var\s+(\w+)\s*:\s*([A-Za-z_]\w*)\b(?!\s*\.)/gm)].map((m) => [m[1] as string, m[2] as string]));
     this.treeVars = new Set([...source.matchAll(/^\s*(?:@?onready\s+)?var\s+(\w+)\s*(?::\s*SceneTree\s*)?:?=\s*get_tree\s*\(\s*\)\s*(?:#.*)?$/gm)].map((m) => m[1] as string));
     // Comment lines are left out: a comment can be indented by anything.
@@ -545,7 +582,81 @@ class Migrator {
     this.indentUnit = indents.some((i) => i.startsWith("\t")) || indents.length === 0 ? "\t" : " ".repeat(Math.min(...indents.map((i) => i.length)));
   }
 
+  /**
+   * Godot 3 queued tracks until start(). Only replace a whole run of statements, never the tail of a mixed
+   * batch. Do this before the line rules so they see the new line numbers and can still migrate the arguments.
+   */
+  private tweenNodes(source: string, keep: Set<number>): string {
+    const statements = logicalLines(source);
+    const lines = source.split("\n");
+    const newline = source.includes("\r\n") ? "\r\n" : "\n";
+    const used = new Set(statements.flatMap((s) => s.code.match(/\btween\d*\b/g) ?? []));
+    const shadowed =
+      this.types.has("Tween") || this.defined.has("create_tween") || this.members.has("create_tween") ||
+      this.methods.has("interpolate_property") || this.ctx?.funcs.has("interpolate_property");
+    const out: string[] = [];
+    let cursor = 0;
+    let pending = false;
+    let number = 1;
+    for (let i = 0; i < statements.length; i++) {
+      const statement = statements[i]!;
+      const { code, line, endLine } = statement;
+      if (/^(?:\w+\s+)?func\b/.test(code)) pending = false;
+      if (!code.includes("$Tween")) continue;
+      const member = /\$Tween\s*\.\s*(\w+)/.exec(code)?.[1] ?? "";
+      const queue = /^(?:interpolate_(?:property|method|callback|deferred_callback)|(?:follow|targeting)_(?:property|method))$/.test(member);
+      const wait = /\byield\s*\(\s*\$Tween\s*[,)]/.test(code);
+      const signal =
+        /^tween_(?:all_completed|completed|started|step)$/.test(member) ||
+        (/^(?:connect|disconnect|is_connected)$/.test(member) && /["']tween_(?:all_completed|completed|started|step)["']/.test(statement.text));
+      if (!queue && !wait && !signal && !/^(?:start|stop_all|remove_all)$/.test(member)) continue;
+      out.push(...lines.slice(cursor, line - 1));
+      this.line = out.length + 1;
+      const indent = /^[ \t]*/.exec(lines[line - 1]!)![0];
+      if (TWEEN_PROPERTY.test(code) && !pending && !shadowed) {
+        const tracks = tweenTracks(statements, i, lines, ` \\${newline}${indent}${this.indentUnit.repeat(2)}`);
+        if (tracks) {
+          let name = "tween";
+          while (used.has(name) || this.members.has(name)) name = `tween${++number}`;
+          used.add(name);
+          const create = `var ${name} = create_tween()${tracks.length > 1 ? ".set_parallel()" : ""}`;
+          const calls = tracks.map((track) => `${name}.${track}`);
+          const group = statements.slice(i, i + tracks.length + 1);
+          this.note("tween", group.map((s) => s.text).join("; "), [create, ...calls].join("; ").replace(/ \\\r?\n\s*/g, ""));
+          i += tracks.length;
+          cursor = statements[i]!.endLine;
+          const cr = lines[cursor - 1]!.endsWith("\r") ? "\r" : "";
+          const replacement = [create, ...calls].map((s) => indent + s).join(newline) + cr;
+          out.push(...replacement.split("\n"));
+          continue;
+        }
+      }
+      // Leave the statement intact, especially yield and connect: the ordinary signal rules would still refer to
+      // a node that no longer exists.
+      if (wait) this.todo("yield on $Tween needs a reference to the new Tween. Use var tween = create_tween() and await tween.finished for the whole animation");
+      else if (member === "interpolate_method") this.todo("$Tween.interpolate_method() becomes create_tween().tween_method(object.method, initial, final, duration)");
+      else if (member === "stop_all" || member === "remove_all") this.todo(`$Tween.${member}() needs the Tween returned by create_tween(). Use tween.kill() to cancel it`);
+      else if (signal) this.todo("Replace $Tween.tween_all_completed with tween.finished on the Tween returned by create_tween() (tween.finished.connect(callback)). Check individual tracks by hand");
+      else if (member.includes("callback")) this.todo("Use create_tween().tween_callback(object.method).set_delay(delay) for a delayed callback");
+      else if (member === "start") this.todo("$Tween.start() has no separate step in Godot 4. A Tween made with create_tween() starts automatically");
+      else this.todo("Godot 4 has no Tween node. Replace the whole group through $Tween.start() with var tween = create_tween() and tween.tween_property(object, property, final, duration).from(initial). Use set_parallel() for simultaneous tracks");
+      if (queue) pending = true;
+      if (TWEEN_START.test(code)) pending = false;
+      for (let k = line; k <= endLine; k++) keep.add(this.line + k - line);
+      out.push(...lines.slice(line - 1, endLine));
+      cursor = endLine;
+    }
+    return out.concat(lines.slice(cursor)).join("\n");
+  }
+
   migrate(source: string): ScriptMigration {
+    const keep = new Set<number>();
+    if (source.includes("$Tween")) source = this.tweenNodes(source, keep);
+    const engineBase = this.engineBase;
+    const isRigidBody = engineBase !== undefined && (this.api.inheritsFrom(engineBase, "RigidBody2D") || this.api.inheritsFrom(engineBase, "RigidBody3D"));
+    if (isRigidBody && !this.members.has("mode") && !this.defined.has("set_mode") && !/^(?:export\b.*|onready\s+|@\w+.*)?\b(?:var|const)\s+mode\b/m.test(source)) {
+      this.rigidMode = rigidModeLines(source);
+    }
     const state: { triple?: string } = {};
     let depth = 0;
     let backslash = false;
@@ -556,8 +667,8 @@ class Migrator {
       this.index = index;
       const before = { ...state };
       const mask = codeMask(line, state);
-      // A line inside a multi-line string is left alone.
-      if (before.triple) return line;
+      // Leave multi-line strings and Tween statements that need a hand rewrite intact.
+      if (before.triple || keep.has(this.line)) return line;
       this.continuation = depth > 0 || backslash;
       this.before = ends;
       const migrated = this.migrateLine(line);
@@ -590,6 +701,7 @@ class Migrator {
     if (this.godot3Project || this.changes.length > 0 || this.left.length > 0) for (const l of this.maybe) this.left.push(l);
     for (const item of [...this.changes, ...this.left]) item.line = lineOf[item.line] ?? item.line;
     for (const [change, at] of this.moved) change.line = at + 1;
+    if (this.changes.some((c) => c.rule === "tween")) this.changes.sort((a, b) => a.line - b.line);
     this.left.sort((a, b) => a.line - b.line);
     return {
       code: out.join("\n"),

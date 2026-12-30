@@ -97,6 +97,107 @@ describe("migrate a script", () => {
     expect(dynamic.left[0]?.message).toContain("dynamic");
   });
 
+  it("replaces a multi-line Tween track and its start with one running Tween (#351)", () => {
+    const source = '$Tween.interpolate_property(self, "position",\n\t\tposition, Vector2(1, 1), 0.5, Tween.TRANS_SINE, Tween.EASE_IN)\n$Tween.start()\n';
+    const m = migrateScript(source, api);
+    expect(m.code).toBe('var tween = create_tween()\ntween.tween_property(self, "position", Vector2(1, 1), 0.5) \\\n\t\t.from(position).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)\n');
+    expect(m.left).toEqual([]);
+    expect(m.changes).toHaveLength(1);
+    expect(migrateScript(m.code, api)).toEqual({ code: m.code, changes: [], left: [] });
+  });
+
+  it("runs tracks together, keeping nested arguments, current values, delays and fresh local names", () => {
+    const head = "extends Node2D\nfunc move(tween):\n";
+    const source = head + [
+      '\t$Tween.interpolate_property(self, "position:x", 0, pick([1, 2], "a,b"), 1, \\',
+      '\t\t\tTween.TRANS_SINE, Tween.EASE_OUT, wait_time(1, 2))',
+      '\t$Tween.interpolate_property($Sprite, "modulate", null, Color.red, 2)',
+      "\t$Tween.start()",
+      '\t$Tween.interpolate_property(self, "rotation", 0, deg2rad(90), 1)',
+      "\t$Tween.start()",
+      "\tmove_and_slide(v)",
+    ].join("\n");
+    const m = migrateScript(source, api);
+    expect(m.code).toBe(head + [
+      "\tvar tween2 = create_tween().set_parallel()",
+      '\ttween2.tween_property(self, "position:x", pick([1, 2], "a,b"), 1) \\',
+      "\t\t\t.from(0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT).set_delay(wait_time(1, 2))",
+      '\ttween2.tween_property($Sprite, "modulate", Color.RED, 2)',
+      "\tvar tween3 = create_tween()",
+      '\ttween3.tween_property(self, "rotation", deg_to_rad(90), 1).from(0)',
+      "\tmove_and_slide(v)",
+    ].join("\n"));
+    expect(m.left.map((l) => l.line)).toEqual([9]);
+    expect(migrateScript(m.code, api)).toEqual({ code: m.code, changes: [], left: m.left });
+  });
+
+  it("keeps CRLF, space indentation and migrated line numbers when a long Tween call shrinks", () => {
+    const head = "extends RigidBody2D\r\nfunc go():\r\n";
+    const source = head + '    $Tween.interpolate_property(\r\n        self, "rotation",\r\n        0, 1, 2,\r\n    )\r\n    $Tween.start()\r\n    mode = MODE_RIGID\r\n    $Tween.stop_all()';
+    const m = migrateScript(source, api);
+    expect(m.code).toBe(head + '    var tween = create_tween()\r\n    tween.tween_property(self, "rotation", 1, 2) \\\r\n            .from(0)\r\n    freeze = false\r\n    $Tween.stop_all()');
+    expect(m.left.map((l) => l.line)).toEqual([7]);
+    expect(migrateScript(m.code, api).changes).toEqual([]);
+  });
+
+  it("keeps incomplete or mixed Tween groups intact, including the last track before start", () => {
+    const track = '$Tween.interpolate_property(self, "position:x", 0, 1, 1)';
+    for (const source of [
+      track,
+      track + "\n$Other.start()",
+      track + "\n\t$Tween.start()",
+      track + "\nprint(1)\n" + track + "\n$Tween.start()",
+      "var ok = " + track + "\n$Tween.start()",
+      "func create_tween(): pass\nfunc go():\n\t" + track + "\n\t$Tween.start()",
+      '$Tween.interpolate_property(self, "x", 0, 1)\n' + track + "\n$Tween.start()",
+      '$Tween.interpolate_method(self, "go", 0, 1, 1)\n' + track + "\n$Tween.start()",
+      '$Tween.interpolate_property(self, "x", # keep this\n\t0, 1, 1)\n$Tween.start()',
+    ]) {
+      const m = migrateScript(source, api);
+      expect(m.code).toBe(source);
+      expect(m.changes).toEqual([]);
+      expect(m.left.map((l) => l.message).join(" ")).toContain("tween_property(");
+      expect(migrateScript(m.code, api)).toEqual(m);
+    }
+  });
+
+  it("shows the new Tween methods and signal without rewriting a wait or connection to the removed node", () => {
+    const source = [
+      '$Tween.interpolate_method(self, "go", 0, 1, 1)',
+      '$Tween.connect("tween_all_completed", self, "done")',
+      'yield($Tween, "tween_all_completed")',
+      "$Tween.stop_all()",
+    ].join("\n");
+    const m = migrateScript(source, api);
+    expect(m.code).toBe(source);
+    expect(m.changes).toEqual([]);
+    expect(m.left.map((l) => l.line)).toEqual([1, 2, 3, 4]);
+    expect(m.left[0]?.message).toContain("tween_method(");
+    expect(m.left[1]?.message).toContain("tween.finished.connect(");
+    expect(m.left[2]?.message).toContain("await tween.finished");
+    expect(m.left[3]?.message).toContain("tween.kill()");
+  });
+
+  it("ignores a project's own Tween class, functions and look-alikes in strings and comments", () => {
+    const source = [
+      "class Tween:",
+      "\tfunc interpolate_property(a, b, c, d, e): pass",
+      "\tfunc start(): pass",
+      "func interpolate_method(): pass",
+      "func stop_all(): pass",
+      "func go():",
+      "\tvar tween = Tween.new()",
+      '\ttween.interpolate_property(self, "x", 0, 1, 1)',
+      "\ttween.start()",
+      "\tinterpolate_method()",
+      "\tself.stop_all()",
+      "\t# $Tween.stop_all()",
+      '\tvar s = """\n$Tween.interpolate_property(self, "x", 0, 1, 1)\n$Tween.start()\n"""',
+    ].join("\n");
+    expect(migrateScript(source, api)).toEqual({ code: source, changes: [], left: [] });
+    expect(code('$Tween.connect("ready", self, "go")')).toBe("$Tween.ready.connect(self.go)");
+  });
+
   it("rewrites call_func(), call_funcv() and sort_custom() with the method they name", () => {
     expect(code("handler.call_func(1, 2)")).toBe("handler.call(1, 2)");
     expect(code("values.call_funcv([1, 2])")).toBe("values.callv([1, 2])");
