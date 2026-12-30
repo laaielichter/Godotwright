@@ -1,8 +1,9 @@
 import { connect, type Socket } from "node:net";
-import { describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { readKey } from "../src/commands/debug.js";
 import { resolveBreakpoint, Scripts, splitList, splitSpec } from "../src/debug/breakpoints.js";
-import { formatStop } from "../src/debug/debug.js";
+import { debugScene, formatStop } from "../src/debug/debug.js";
 import { DebugLink, type FrameProfile, type StopEvent } from "../src/debug/link.js";
 import { objectName } from "../src/debug/run.js";
 import { decodeVariant, encodeVariant, valueText } from "../src/debug/variant.js";
@@ -210,6 +211,30 @@ class Bag:
     expect(() => splitSpec("a.gd:3 if ")).toThrow(/no condition/);
     expect(() => splitSpec("a.gd:3 log ")).toThrow(/nothing to write down/);
     expect(splitList("a, [1, 2], {k: 1}")).toEqual(["a", "[1, 2]", "{k: 1}"]);
+  });
+});
+
+describe("C# stops", () => {
+  it("only reads lines from the project's own C# scripts", () => {
+    const root = makeProject({ "actors/Hero.cs": "class Hero {\n  void Aim() {}\n}", ".godot/Glue.cs": "// generated" });
+    const scripts = new Scripts(root);
+    expect(scripts.csharpFile(join(root, "actors", "Hero.cs"))).toBe("res://actors/Hero.cs");
+    expect(scripts.code("res://actors/Hero.cs", 2)).toBe("void Aim() {}");
+    expect(scripts.csharpFile(join(root, ".godot", "Glue.cs"))).toBeUndefined();
+    expect(scripts.csharpFile(join(root, "..", "Hero.cs"))).toBeUndefined();
+    expect(scripts.code("res://../Hero.cs", 1)).toBe("");
+  });
+
+  it("checks for netcoredbg only when there is C# to debug", async () => {
+    const root = makeProject({ "project.godot": "config_version=5", "Hero.cs": "class Hero {}" });
+    const gd = makeProject({ "project.godot": "config_version=5", "hero.gd": "extends Node" });
+    vi.stubEnv("PATH", "");
+    try {
+      await expect(debugScene(root)).rejects.toThrow(/install netcoredbg.*releases.*PATH/);
+      await expect(debugScene(gd, { godot: "no-such-engine" })).rejects.toThrow(/Godot binary not found/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

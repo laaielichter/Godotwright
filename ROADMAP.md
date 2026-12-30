@@ -265,7 +265,8 @@ Godotwright gets better with every use, without collecting anything personal.
     between calls do the rest. `godot_perf` names the functions that take the time with the engine's own profiler, and
     `godotwright setup` puts the server in the file of every coding agent in use. ([docs/reference.md](docs/reference.md#debug-breakpoints-stepping-and-variables))
     *Done when:* the fixture's null weapon and freed node are named with their callers in Godot 4.3, 4.4.1, 4.7.2 and 4.8.
-    *Not yet:* C#; the debugger in a game the user runs with F5; `setup` tried in each agent (CI runs Claude Code and Codex).
+    With netcoredbg, uncaught C# exceptions show the source line, locals and callers.
+    *Not yet:* C# breakpoints and stepping, the debugger in a game the user runs with F5, `setup` tried in each agent (CI runs Claude Code and Codex).
 
 ## After layer 1
 

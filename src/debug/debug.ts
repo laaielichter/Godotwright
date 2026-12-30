@@ -157,7 +157,7 @@ export async function debugScene(path: string, options: DebugOptions = {}): Prom
       const top = at.stack[0];
       if (isError || !top) {
         await onError(at);
-        run.link.go("continue");
+        await run.resume();
         continue;
       }
       const onLine = points.some((p) => p.file === top.file && p.line === top.line);
@@ -183,7 +183,7 @@ export async function debugScene(path: string, options: DebugOptions = {}): Prom
         if (walked.at && !/^Breakpoint/.test(walked.at.stop.reason)) await onError(walked.at);
         if (!walked.at) break;
       }
-      run.link.go("continue");
+      await run.resume();
     }
     if (left) notes.push(`${left} more stops at other errors were not looked at: fix these first`);
   } catch (error) {

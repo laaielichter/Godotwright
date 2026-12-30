@@ -47,7 +47,7 @@ const WINDOWS_EXTS = [".exe", ""];
 const BATCH = /\.(?:cmd|bat)$/i;
 
 /** The first executable with a bare command name (no folder part) on PATH, as the shell would find it. */
-function onPath(name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+export function onPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
   const exts = platform === "win32" ? WINDOWS_EXTS : [""];
   for (const dir of pathDirs(env, platform)) {
     for (const ext of exts) {
@@ -250,6 +250,8 @@ export interface RunOptions {
   timeoutMs?: number;
   /** Stops the Godot process tree and rejects with CancelledError (default: the signal of the current run context). */
   signal?: AbortSignal;
+  /** The actual child to attach a debugger to. */
+  onSpawn?: (pid: number) => void;
   /** Called with every complete line Godot prints. */
   onLine?: (line: string, stream: "stdout" | "stderr") => void;
   /** Extra environment variables for the process, on top of this process's own. */
@@ -366,6 +368,7 @@ export function runProcess(bin: string, args: string[], options: RunOptions = {}
     const env = options.env ? { ...process.env, ...options.env } : process.env;
     const child = spawn(bin, args, { cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"], detached: group, env, shell: false });
     if (group) trackGroup(child);
+    if (child.pid !== undefined) options.onSpawn?.(child.pid);
     let stdout = "";
     let stderr = "";
     let timedOut = false;
