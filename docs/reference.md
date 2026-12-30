@@ -1395,6 +1395,10 @@ networking (`get_tree().is_network_server()`, `network_peer`, `network_peer_conn
 `apply_impulse(Vector3.ZERO, j)` becomes `apply_impulse(j)`, and a 2D `add_force(offset, force)` becomes
 `add_constant_force(force, offset)` (Godot 3's 2D forces stayed until removed; `apply_force` lasts one physics step),
 with `add_central_force`, `add_torque` and the server forms likewise; in 3D they are the `apply_` forms (C# too).
+In GDScript, `space.intersect_ray(from, to, [self], 1)` becomes
+`space.intersect_ray(PhysicsRayQueryParameters2D.create(from, to, 1, [get_rid()]))` in 2D and uses
+`PhysicsRayQueryParameters3D` in 3D. An omitted mask keeps Godot 3's default. If the dimension or the RIDs in
+the exclude list are unclear, or the call sets collision flags, `migrate` leaves a TO DO.
 `rect_rotation` becomes `rotation_degrees` (it was in degrees; `rotation` is in radians), in C#, `godot_api` and the
 review too.
 Members that moved (`OS.get_ticks_msec()`) move to their new class. Strings, comments and node paths are left alone.
