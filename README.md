@@ -157,6 +157,15 @@ there is an optional addon (`godot_editor`), and it works fine next to an editor
 
 ## What is new
 
+### New in 0.21.0
+
+- **`godot_debug` in C#**: the game stops at an exception your code does not catch, and your agent sees the line, the
+  variables and what was null. It needs [netcoredbg](https://github.com/Samsung/netcoredbg/releases), which is free.
+- **`model identify`** knows the common things by their Punjabi names.
+
+Made by contributors: thank you @SuNeK9 and @gurinderpreetbrraich-cyber! See
+[0.21.0 in the changelog](CHANGELOG.md#0210-stops-at-c-exceptions) for the full list.
+
 ### New in 0.20.0
 
 - **Four new review rules** find duplicate dictionary keys, elements skipped by `erase()` in a loop, waits that pile up
@@ -605,7 +614,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: laaielichter/godotwright@v0.20.0
+      - uses: laaielichter/godotwright@v0.21.0
         with: { comment: "true" }
 ```
 
