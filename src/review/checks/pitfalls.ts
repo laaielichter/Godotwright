@@ -1,5 +1,5 @@
 import type { ApiMethod } from "../../api/types.js";
-import { functionArity, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
+import { functionArity, IDENT, splitStatements, type FunctionInfo, type LogicalLine } from "../../godot/gdscript.js";
 import { finding, type Finding } from "../rules.js";
 import type { ClassModel, ProjectModel } from "../model.js";
 import { bodyOf } from "./performance.js";
@@ -96,11 +96,12 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
     );
   }
 
-  // reset_physics_interpolation() on every tick: the node draws at the raw physics pose and jitters.
   for (const model of pm.modelsOf(path)) {
     for (const fn of model.outline.functions) {
       if (!TICK_CALLBACKS.has(fn.name)) continue;
       const body = bodyOf(lines, fn);
+      out.push(...awaitInProcess(body, fn.name, path));
+      // reset_physics_interpolation() on every tick: the node draws at the raw physics pose and jitters.
       for (const ll of body) {
         if (!/\breset_physics_interpolation\s*\(\s*\)/.test(ll.code) || conditional(body, ll)) continue;
         out.push(
@@ -140,6 +141,59 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
   out.push(...voidReturnValues(pm, path, lines));
   out.push(...connectCalledHandlers(pm, path, lines));
   return out;
+}
+
+function awaitInProcess(body: LogicalLine[], callback: string, path: string): Finding[] {
+  if (!body.some((ll) => ll.code.includes("await"))) return [];
+  const out: Finding[] = [];
+  const statements = splitStatements([...outsideLambdas(body)]);
+  for (const [i, ll] of statements.entries()) {
+    const wait = /(?<![\p{XID_Continue}.$%])await(?!\p{XID_Continue})/u.exec(ll.code);
+    if (!wait || reentryBlocked(statements, i, callback)) continue;
+    const line = ll.lineStarts?.findLast((start) => start.offset <= wait.index)?.line ?? ll.line;
+    const tick = callback === "_process" ? "frame" : "physics tick";
+    out.push(
+      finding(
+        "quality/await-in-process",
+        path,
+        line,
+        `${callback}() can start a new wait every ${tick} while the previous one is still pending. Use a Timer or count time with delta.`,
+      ),
+    );
+  }
+  return out;
+}
+
+const FLAG_TEST = new RegExp(String.raw`^if\s+(?:\(\s*)?(not\s+|!\s*)?(?:self\s*\.\s*)?(${IDENT})(?:\s*\))?\s*:\s*(return)?$`, "u");
+const FLAG_SET = new RegExp(String.raw`^(?:self\s*\.\s*)?(${IDENT})\s*=(?!=)\s*(.*)$`, "u");
+
+/** Walk back along the path to the await. A sibling block cannot guarantee a guard, and the last assignment wins. */
+function reentryBlocked(body: LogicalLine[], at: number, callback: string): boolean {
+  const flags = new Map<string, string>();
+  let sawToggle = false;
+  let indent = body[at]!.indent;
+  for (let i = at - 1; i >= 0; i--) {
+    const ll = body[i]!;
+    if (ll.indent > indent) continue;
+    const enclosing = ll.indent < indent;
+    indent = ll.indent;
+    const toggle = /^(?:self\s*\.\s*)?set(_(?:physics_)?process)\s*\((.*)\)$/.exec(ll.code);
+    if (!sawToggle && toggle?.[1] === callback) {
+      if (toggle[2]!.trim() === "false") return true;
+      sawToggle = true;
+    }
+    const set = FLAG_SET.exec(ll.code);
+    if (set && !flags.has(set[1]!)) flags.set(set[1]!, set[2]!);
+    const test = FLAG_TEST.exec(ll.code);
+    if (!test) continue;
+    const next = body[i + 1]!;
+    const returns = test[3] || (next.indent > indent && next.code === "return");
+    if (!enclosing && !returns) continue;
+    // "if busy: return" and the body of "if not busy:" both close when busy becomes true.
+    const blocksWhenTrue = enclosing ? !!test[1] : !test[1];
+    if (flags.get(test[2]!) === (blocksWhenTrue ? "true" : "false")) return true;
+  }
+  return false;
 }
 
 /** A signal needs a Callable, not the result of immediately calling a local no-value handler. */
@@ -188,19 +242,21 @@ function returnsNoValue(lines: LogicalLine[], fn: FunctionInfo): boolean {
 }
 
 function hasValueReturn(lines: LogicalLine[], fn: FunctionInfo): boolean {
-  const lambdaIndents: number[] = [];
-  for (const ll of bodyOf(lines, fn)) {
-    while (lambdaIndents.length > 0 && ll.indent <= lambdaIndents[lambdaIndents.length - 1]!) lambdaIndents.pop();
-    const lambda = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])/u.exec(ll.code);
-    const opensLambda = lambda !== null && opensMultilineLambda(ll.code);
-    const inLambda = lambdaIndents.length > 0;
-    if (opensLambda) lambdaIndents.push(ll.indent);
-    if (inLambda) continue;
-
-    const code = withoutInlineLambdaBodies(ll.code);
-    if (hasValueReturnOnLine(code)) return true;
+  for (const ll of outsideLambdas(bodyOf(lines, fn))) {
+    if (hasValueReturnOnLine(ll.code)) return true;
   }
   return false;
+}
+
+/** Skip indented lambda bodies and mask inline ones without moving tokens in the enclosing function. */
+function* outsideLambdas(body: LogicalLine[]): Iterable<LogicalLine> {
+  let lambdaIndent = Infinity;
+  for (const ll of body) {
+    if (ll.indent > lambdaIndent) continue;
+    const lambda = LAMBDA_DECLARATION.test(ll.code);
+    lambdaIndent = lambda && opensMultilineLambda(ll.code) ? ll.indent : Infinity;
+    yield lambda ? { ...ll, code: withoutInlineLambdaBodies(ll.code) } : ll;
+  }
 }
 
 function hasValueReturnOnLine(code: string): boolean {
@@ -310,16 +366,8 @@ function voidReturnValues(pm: ProjectModel, path: string, lines: LogicalLine[]):
   for (const model of pm.modelsOf(path)) {
     for (const fn of model.outline.functions) {
       if (fn.returnType !== "void") continue;
-      const lambdaIndents: number[] = [];
-      for (const ll of bodyOf(lines, fn)) {
-        while (lambdaIndents.length > 0 && ll.indent <= lambdaIndents[lambdaIndents.length - 1]!) lambdaIndents.pop();
-        const lambda = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])/u.exec(ll.code);
-        const opensLambda = lambda !== null && opensMultilineLambda(ll.code);
-        const inLambda = lambdaIndents.length > 0;
-        if (opensLambda) lambdaIndents.push(ll.indent);
-        if (inLambda) continue;
-        const code = withoutInlineLambdaBodies(ll.code);
-        const value = returnValueOnLine(code);
+      for (const ll of outsideLambdas(bodyOf(lines, fn))) {
+        const value = returnValueOnLine(ll.code);
         if (!value || isDirectCall(value)) continue;
         out.push(
           finding(

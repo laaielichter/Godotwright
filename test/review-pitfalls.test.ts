@@ -132,6 +132,70 @@ describe("quality/mojibake", () => {
   });
 });
 
+describe("quality/await-in-process", () => {
+  const rule = "quality/await-in-process";
+  const wait = "await get_tree().create_timer(1.0).timeout";
+  const process = "func _process(_delta: float) -> void:";
+  const physics = "func _physics_process(_delta: float) -> void:";
+
+  it("warns on the await that starts a new wait each frame", () => {
+    expect(lines(`${process}\n\t${wait}\n\tspawn_enemy()\n`, rule)).toEqual([
+      "res://main.gd:5: warning [quality/await-in-process] _process() can start a new wait every frame while the previous one is still pending. Use a Timer or count time with delta.",
+    ]);
+  });
+
+  it("finds an awaited expression on a continuation line and a one-line callback", () => {
+    expect(lines(`${physics}\n\tvar result = (\n\t\tawait finished\n\t)\n`, rule)).toEqual([
+      expect.stringContaining("main.gd:6: warning [quality/await-in-process] _physics_process()"),
+    ]);
+    expect(lines(`${physics} ${wait}\n`, rule)).toHaveLength(1);
+  });
+
+  it("stays quiet when the same flag blocks re-entry before the wait", () => {
+    for (const guard of [
+      "\tif busy: return\n\tbusy = true\n",
+      "\tif self.busy:\n\t\treturn\n\tself.busy = true\n",
+      "\tif (busy): return\n\tbusy = true\n",
+    ]) {
+      expect(lines(`var busy := false\n\n\n${process}\n${guard}\t${wait}\n\tbusy = false\n`, rule), guard).toEqual([]);
+    }
+    expect(lines(`var busy := false\n\n\n${physics}\n\tif not busy:\n\t\tbusy = true\n\t\t${wait}\n`, rule)).toEqual([]);
+  });
+
+  it("stays quiet when processing is disabled before the wait", () => {
+    expect(lines(`${process}\n\tset_process(false)\n\t${wait}\n\tset_process(true)\n`, rule)).toEqual([]);
+    expect(lines(`${physics}\n\tself.set_physics_process(false); ${wait}\n`, rule)).toEqual([]);
+  });
+
+  it("ignores comments, strings, other functions and inline and multiline lambdas", () => {
+    const body = [
+      process,
+      '\tprint("await finished") # await finished',
+      "\tvar later := func():",
+      "\t\tset_process(false)",
+      "\t\tawait finished",
+      "\tfinished.connect(func(): await get_tree().process_frame)",
+    ].join("\n");
+    expect(lines(`${body}\nfunc _ready() -> void:\n\tawait finished\n`, rule)).toEqual([]);
+    expect(lines(`${body}\n\t${wait}\n`, rule)).toEqual([expect.stringContaining("main.gd:10: warning")]);
+  });
+
+  it("still warns when a guard is late, unrelated or in another block", () => {
+    for (const body of [
+      `\tif busy: return\n\t${wait}\n\tbusy = true`,
+      `\tif busy: return\n\tother = true\n\t${wait}`,
+      `\tif busy: return\n\tbusy = false\n\t${wait}`,
+      `\tif busy: return\n\tif other:\n\t\tbusy = true\n\t${wait}`,
+      `\tif busy:\n\t\tset_process(false)\n\t${wait}`,
+      `\tother.set_process(false)\n\t${wait}`,
+      `\tset_process(false)\n\tset_process(true)\n\t${wait}`,
+      `\t${wait}\n\tset_process(false)`,
+    ]) {
+      expect(lines(`var busy := false\n\n\n${process}\n${body}\n`, rule), body).toHaveLength(1);
+    }
+  });
+});
+
 describe("quality/interpolation-reset-every-tick", () => {
   it("reports a reset that runs on every tick", () => {
     expect(lines("func _physics_process(_delta: float) -> void:\n\tglobal_position += Vector3.UP\n\treset_physics_interpolation()\n", "quality/interpolation-reset-every-tick")).toHaveLength(1);
