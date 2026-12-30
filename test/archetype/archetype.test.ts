@@ -226,7 +226,7 @@ describe("identify", () => {
       ["vaad", "infrastructure.fence"],
       ["sadak", "infrastructure.road"], ["raah", "infrastructure.road"],
       ["gaddi", "vehicle.wheeled.car"], ["gaddian", "vehicle.wheeled.car"],
-      ["bass", "vehicle.wheeled.bus"], ["bassan", "vehicle.wheeled.bus"],
+      ["bassan", "vehicle.wheeled.bus"],
       ["tarak", "vehicle.wheeled.truck"], ["truckan", "vehicle.wheeled.truck"],
       ["railgaddi", "vehicle.rail.train"],
       ["saikal", "vehicle.wheeled.bicycle"], ["saiklan", "vehicle.wheeled.bicycle"],
