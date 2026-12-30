@@ -253,6 +253,88 @@ describe("migrate a script", () => {
     expect(code("var a = foo(1,\n\tColor.red)")).toBe("var a = foo(1,\n\tColor.RED)");
   });
 
+  it("passes a single ray query with the mask before the excluded RIDs (#350)", () => {
+    const source = "extends KinematicBody2D\nfunc cast(space, from, to):\n\tvar hit = space.intersect_ray(from, to, [self], 1) # keep\n\treturn hit\n";
+    const m = migrateScript(source, api);
+    expect(m.code).toBe("extends CharacterBody2D\nfunc cast(space, from, to):\n\tvar hit = space.intersect_ray(PhysicsRayQueryParameters2D.create(from, to, 1, [get_rid()])) # keep\n\treturn hit\n");
+    expect(m.left).toEqual([]);
+    expect(migrateScript(m.code, api)).toEqual({ code: m.code, changes: [], left: [] });
+  });
+
+  it("uses the receiver's world or type, even for the same local name in another function", () => {
+    const source = [
+      "extends Node",
+      "func flat():",
+      "\tvar s := get_world_2d().direct_space_state",
+      "\treturn s.intersect_ray(a, b)",
+      "func deep():",
+      "\tvar s = get_world().direct_space_state",
+      "\treturn s.intersect_ray(a, b, [other.get_rid()])",
+      "func typed(state: Physics2DDirectSpaceState):",
+      "\treturn state.intersect_ray(a, b, [], layers(1, 2))",
+    ].join("\n");
+    const m = migrateScript(source, api);
+    expect(m.code).toContain("s.intersect_ray(PhysicsRayQueryParameters2D.create(a, b, 2147483647))");
+    expect(m.code).toContain("s.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 2147483647, [other.get_rid()]))");
+    expect(m.code).toContain("state.intersect_ray(PhysicsRayQueryParameters2D.create(a, b, layers(1, 2), []))");
+    expect(m.left).toEqual([]);
+    expect(migrateScript(m.code, api).changes).toEqual([]);
+    expect(code("extends Spatial\nvar hit = space.intersect_ray(a, b)")).toContain("PhysicsRayQueryParameters3D.create(a, b, 2147483647)");
+  });
+
+  it("keeps nested ray arguments, strings and calls inside other rewrites", () => {
+    const src = 'extends Node3D\nfunc cast():\n\temit_signal("hit", get_world_2d().direct_space_state.intersect_ray(point("a,b", 0), polar2cartesian(4, t), [self, other.get_rid()], mask))';
+    const m = migrateScript(src, api);
+    expect(m.code).toContain('hit.emit(get_world_2d().direct_space_state.intersect_ray(PhysicsRayQueryParameters2D.create(point("a,b", 0), (Vector2.from_angle(t) * 4), mask, [get_rid(), other.get_rid()])))');
+    expect(migrateScript(m.code, api).changes).toEqual([]);
+  });
+
+  it("reports ambiguous, multi-line and non-mechanical rays without changing them", () => {
+    const src = "var hit = space.intersect_ray(from, to, [self], 1)";
+    const unknown = migrateScript(src, api);
+    expect(unknown.code).toBe(src);
+    expect(unknown.left[0]?.message).toContain("PhysicsRayQueryParameters2D or PhysicsRayQueryParameters3D");
+    expect(migrateScript('space.intersect_ray(points["Vector2"], end)', api).left).toHaveLength(1);
+    expect(code("space.intersect_ray(Vector3(0, 1, 2), end)")).toBe("space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(0, 1, 2), end, 2147483647))");
+    const manual = "extends Node3D\nfunc cast(space):\n\tspace.intersect_ray(a, b, excluded)\n\tspace.intersect_ray(a, b, [body], 2)\n\tspace.intersect_ray(a, b, [], 3, false, true)\n\tspace.intersect_ray(\n\t\ta, b, [])";
+    const m = migrateScript(manual, api);
+    expect(m.code).toBe(manual);
+    expect(m.left.map((l) => l.line)).toEqual([3, 4, 5, 6]);
+    expect(m.left[0]?.message).toContain("RIDs");
+    expect(m.left[2]?.message).toContain("collide_with_areas");
+    expect(m.left[3]?.message).toContain("PhysicsRayQueryParameters3D.create");
+    expect(migrateScript(m.code, api)).toEqual(m);
+  });
+
+  it("leaves a project's own intersect_ray, Godot 4 queries and look-alikes alone", () => {
+    const own = [
+      "extends Node2D",
+      "class Finder:",
+      "\tstatic func intersect_ray(a, b): return a",
+      "func intersect_ray(a, b): return b",
+      "func cast(space):",
+      "\tintersect_ray(a, b)",
+      "\tself.intersect_ray(a, b)",
+      "\tFinder.intersect_ray(a, b)",
+      "\tspace.intersect_ray(a, b)",
+    ].join("\n");
+    const same = 'extends Node3D\nvar x = "space.intersect_ray(a, b)" # space.intersect_ray(a, b)\nfunc cast(space):\n\tspace.intersect_ray(query)\n\tspace.intersect_ray(\n\t\tPhysicsRayQueryParameters3D.create(a, b),\n\t)';
+    for (const s of [own, same]) expect(migrateScript(s, api)).toEqual({ code: s, changes: [], left: [] });
+  });
+
+  it("distinguishes a project's intersect_ray from a known space state in the same file", () => {
+    const root = makeProject({
+      "project.godot": PROJECT,
+      "finder.gd": "class_name Finder\nfunc intersect_ray(a, b): return a\n",
+      "cast.gd": "extends Node2D\nfunc cast(space):\n\tspace.intersect_ray(a, b)\n\treturn get_world_2d().direct_space_state.intersect_ray(a, b)\n",
+    });
+    const m = migrateProject(root, { write: true });
+    expect(m.changes).toBe(1);
+    expect(m.left).toBe(0);
+    expect(m.files[0]?.code).toContain("\tspace.intersect_ray(a, b)\n\treturn get_world_2d().direct_space_state.intersect_ray(PhysicsRayQueryParameters2D.create(a, b, 2147483647))");
+    expect(migrateProject(root).files).toEqual([]);
+  });
+
   it("rewrites Godot 3 network keywords to @rpc annotations (#115)", () => {
     expect(code("remote func hit(damage):\n\tpass")).toBe('@rpc("any_peer") func hit(damage):\n\tpass');
     expect(code("remotesync func chat(text):\n\tpass")).toBe('@rpc("any_peer", "call_local") func chat(text):\n\tpass');

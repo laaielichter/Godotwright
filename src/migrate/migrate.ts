@@ -3,7 +3,7 @@ import { posix, resolve } from "node:path";
 import { JournalWriter } from "../journal/journal.js";
 import { GodotApi } from "../api/api.js";
 import type { ApiMethod } from "../api/types.js";
-import { matchingParen, outlineScript, parseParams, splitAnnotations } from "../godot/gdscript.js";
+import { matchingParen, outlineScript, parseParams, splitAnnotations, type ScriptOutline } from "../godot/gdscript.js";
 import { findProjectRoot, fromResPath, listProjectFiles, toResPath } from "../project/files.js";
 import { checkFiles } from "../project/options.js";
 import { assertPathExists, ProjectNotFoundError } from "../scan/scan.js";
@@ -483,6 +483,8 @@ class Migrator {
   private readonly typedVars: Map<string, string>;
   /** Variables this script declares with get_tree() as their value (`var tree = get_tree()`). */
   private readonly treeVars: Set<string>;
+  /** A space state can have the same local name in functions that query different worlds. */
+  private readonly rayScript?: ScriptOutline;
 
   constructor(
     private readonly api: GodotApi,
@@ -531,6 +533,7 @@ class Migrator {
     this.engineBase = engineBase;
     this.baseUnknown = engineBase === undefined;
     this.isCanvasItem = engineBase !== undefined && this.api.inheritsFrom(engineBase, "CanvasItem");
+    if (source.includes("intersect_ray")) this.rayScript = outlineScript(source);
     const isRigidBody = engineBase !== undefined && (this.api.inheritsFrom(engineBase, "RigidBody2D") || this.api.inheritsFrom(engineBase, "RigidBody3D"));
     if (isRigidBody && !this.members.has("mode") && !this.defined.has("set_mode") && !/^(?:export\b.*|onready\s+|@\w+.*)?\b(?:var|const)\s+mode\b/m.test(source)) {
       this.rigidMode = rigidModeLines(source);
@@ -1085,9 +1088,9 @@ class Migrator {
     return undefined;
   }
 
-  /** yield(), connect(), disconnect(), is_connected(), emit_signal(), funcref(), JSON, ColorN, polar2cartesian, update, print, dectime, impulse and force calls. */
+  /** yield(), connect(), disconnect(), is_connected(), emit_signal(), funcref(), JSON, ColorN, polar2cartesian, update, print, dectime, impulse, force and ray calls. */
   private calls(line: string): string {
-    const re = /\b(yield|connect|disconnect|is_connected|emit_signal|funcref|sort_custom|to_json|parse_json|ColorN|polar2cartesian|update|print|dectime|apply_impulse|body_apply_impulse|add_force|add_central_force|add_torque|body_add_force|body_add_central_force|body_add_torque)\s*\(/g;
+    const re = /\b(yield|connect|disconnect|is_connected|emit_signal|funcref|sort_custom|to_json|parse_json|ColorN|polar2cartesian|update|print|dectime|apply_impulse|body_apply_impulse|add_force|add_central_force|add_torque|body_add_force|body_add_central_force|body_add_torque|intersect_ray)\s*\(/g;
     let from = 0;
     for (;;) {
       const mask = codeMask(line, {});
@@ -1142,10 +1145,13 @@ class Migrator {
         continue;
       }
       const renamedOnly = Object.hasOwn(FORCES, name) && to.slice(to.indexOf("(", receiver.length)).replace(/\s+/g, "") === whole.slice(whole.indexOf("(", receiver.length)).replace(/\s+/g, "");
-      const rule = name === "yield" ? "await" : renamedOnly ? "rename" : /^(apply_impulse|body_apply_impulse|add_force|body_add_force)$/.test(name) ? "arguments" : /^(connect|disconnect|is_connected|emit_signal|funcref)$/.test(name) ? "signal" : "rename";
+      const rule = name === "yield" ? "await" : renamedOnly ? "rename" : /^(intersect_ray|apply_impulse|body_apply_impulse|add_force|body_add_force)$/.test(name) ? "arguments" : /^(connect|disconnect|is_connected|emit_signal|funcref)$/.test(name) ? "signal" : "rename";
       this.note(rule, whole, to);
       line = line.slice(0, receiverStart) + to + line.slice(close + 1);
-      from = receiverStart + to.length;
+      // A ray can be inside another rewrite (emit_signal) and contain one itself (polar2cartesian).
+      // Resume at the ray: its single-argument Godot 4 form lets the scan continue into its arguments.
+      const ray = to.indexOf(".intersect_ray");
+      from = receiverStart + (ray < 0 ? to.length : ray + 1);
     }
   }
 
@@ -1153,7 +1159,7 @@ class Migrator {
    * 2 for a 2D body or server, 3 for a 3D one: from a server class in the receiver, else the vectors in the arguments,
    * else the script's own base class (a 2D script works with 2D bodies); undefined when none of them tells.
    */
-  private dimension(receiver: string, args: string[]): 2 | 3 | undefined {
+  private dimension(receiver: string, args: string[], base = this.engineBase): 2 | 3 | undefined {
     if (/\b(?:Physics2DServer|PhysicsServer2D|Physics2DDirectBodyState|PhysicsDirectBodyState2D)\b/.test(receiver)) return 2;
     if (/\b(?:PhysicsServer|PhysicsServer3D|PhysicsDirectBodyState|PhysicsDirectBodyState3D)\b/.test(receiver)) return 3;
     // A variable this script declares with a body type (`var ball: RigidBody2D`).
@@ -1166,9 +1172,79 @@ class Migrator {
     const text = args.join(" ");
     if (/\bVector2i?\b/.test(text) && !/\bVector3i?\b/.test(text)) return 2;
     if (/\bVector3i?\b/.test(text) && !/\bVector2i?\b/.test(text)) return 3;
-    if (this.engineBase !== undefined && this.api.inheritsFrom(this.engineBase, "CanvasItem")) return 2;
-    if (this.engineBase !== undefined && this.api.inheritsFrom(this.engineBase, "Node3D")) return 3;
+    if (base !== undefined && this.api.inheritsFrom(base, "CanvasItem")) return 2;
+    if (base !== undefined && this.api.inheritsFrom(base, "Node3D")) return 3;
     return undefined;
+  }
+
+  /** The state itself tells more than the script's base: a 3D script can query a 2D world and vice versa. */
+  private rayDimension(receiver: string, args: string[], whole: string): 2 | 3 | undefined {
+    const script = this.rayScript;
+    if (!script || !receiver || receiver === "self" || receiver === "super" || this.projectClass(receiver)) return undefined;
+
+    const here = (part: { line: number; endLine: number }) => part.line <= this.line && this.line <= part.endLine;
+    const inner = script.innerClasses.find(here);
+    const owner = inner ?? script;
+    const fn = owner.functions.find(here);
+    const name = receiver.replace(/^self\./, "");
+    let state = receiver;
+    if (/^\w+$/.test(name)) {
+      const param = receiver === name && fn?.params.find((p) => p.name === name);
+      const member = owner.variables.find((v) => v.name === name);
+      const declaration = new RegExp(`\\bvar\\s+${name}\\b\\s*(?::\\s*(\\w+))?\\s*(?::?=\\s*(.*))?$`);
+      const local = receiver === name && fn && script.logicalLines.findLast((l) => l.line > fn.line && l.line < this.line && declaration.test(l.code));
+      const decl = local || (!param && member && script.logicalLines.find((l) => l.line === member.line));
+      const match = decl ? declaration.exec(decl.code) : undefined;
+      const type = param ? param.type : match?.[1];
+      if (type) {
+        if (this.types.has(type)) return undefined;
+        const cls = this.api.renamedClass(type)?.to ?? type;
+        if (cls === "PhysicsDirectSpaceState2D") return 2;
+        if (cls === "PhysicsDirectSpaceState3D") return 3;
+        return undefined;
+      }
+      state = match?.[2] ?? receiver;
+    }
+    const world = /(?:^|\.)get_world(?:_([23])d)?\s*\(\s*\)\s*\.\s*(?:direct_space_state|get_direct_space_state\s*\(\s*\))$/.exec(state);
+    if (world) return world[1] === "2" ? 2 : 3;
+
+    // Without a known space state, leave the project's own methods alone, including calls through an instance.
+    if (this.defined.has("intersect_ray") || this.ctx?.funcs.has("intersect_ray")) return undefined;
+    if (!/(?:^|\.)(?:space|space_state|state|direct_space_state|get_direct_space_state\(\))$/.test(state)) return undefined;
+    const base = inner ? (this.api.renamedClass(inner.extends ?? "")?.to ?? inner.extends ?? "RefCounted") : this.engineBase;
+    const endpoints = args.slice(0, 2).join(" ");
+    const mask = codeMask(endpoints, {});
+    const dimension = this.dimension("", [endpoints.replace(/./g, (c, i) => mask[i] ? c : " ")], base);
+    if (!dimension) {
+      this.todo(`${whole}: migrate cannot tell 2D from 3D. Pass one PhysicsRayQueryParameters2D or PhysicsRayQueryParameters3D to intersect_ray(), using create(from, to, mask, exclude) with RIDs in exclude`);
+    }
+    return dimension;
+  }
+
+  /** Godot 4 takes one query. Keep it inline so that a return, a condition or two rays on one line need no new names. */
+  private rayCall(receiver: string, args: string[], whole: string): string | undefined {
+    if (args.at(-1) === "") args.pop();
+    if (args.length < 2) return undefined;
+    const dimension = this.rayDimension(receiver, args, whole);
+    if (!dimension) return undefined;
+    const query = `PhysicsRayQueryParameters${dimension}D.create`;
+    if (args.length > 4) {
+      this.todo(`${whole}: use ${query}(from, to, mask, exclude) with RIDs in exclude, set collide_with_bodies and collide_with_areas on the query, then pass it to intersect_ray()`);
+      return undefined;
+    }
+    // Godot 3.6's intersect_ray default in both dimensions. Godot 4's create() also includes layer 32.
+    const [from, to, exclude, mask = "2147483647"] = args;
+    const params = [from, to, mask];
+    if (exclude !== undefined) {
+      const items = exclude.startsWith("[") && closeParen(exclude, 0, codeMask(exclude, {})) === exclude.length - 1 ? splitArgs(exclude.slice(1, -1)) : undefined;
+      if (items?.at(-1) === "") items.pop();
+      if (!items || items.some((item) => item !== "self" && !/(?:^|\.)get_rid\s*\(\s*\)$/.test(item))) {
+        this.todo(`${whole}: pass ${query}(from, to, mask, exclude) to intersect_ray(). The exclude array must contain RIDs (use get_rid() for self and body.get_rid() for a body)`);
+        return undefined;
+      }
+      params.push(`[${items.map((item) => item === "self" ? "get_rid()" : item).join(", ")}]`);
+    }
+    return `${receiver}.intersect_ray(${query}(${params.join(", ")}))`;
   }
 
   /**
@@ -1319,6 +1395,7 @@ class Migrator {
   }
 
   private call(name: string, receiver: string, args: string[], whole: string): string | undefined {
+    if (name === "intersect_ray") return this.rayCall(receiver, args, whole);
     if (name === "print") {
       if (receiver !== "JSON") return undefined;
       if (args.length === 1) return `JSON.stringify(${args[0]}, "", false)`;
