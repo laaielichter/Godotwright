@@ -2,6 +2,13 @@
 
 All notable changes. Versions follow semver; before 1.0 a minor version may change behaviour.
 
+## 0.21.0 (stops at C# exceptions)
+
+### New
+
+- **`godot_debug` works for C# projects.** The game stops at an exception that leaves your own code, with the line, the variables, what was null and the callers. An exception your code catches does not stop it. It needs the free [netcoredbg](https://github.com/Samsung/netcoredbg/releases); breakpoints and stepping stay GDScript only for now. Thanks to @SuNeK9! (#359, #455)
+- **`model identify` knows the common things in Punjabi.** Thanks to @gurinderpreetbrraich-cyber! (#221, #457)
+
 ## 0.20.0 (more bugs found, more Godot 3 code moved)
 
 Every new feature in this release was made by contributors. Thank you!
