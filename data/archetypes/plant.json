@@ -57,7 +57,9 @@
    "baum",
    "bäume",
    "arbre",
-   "arbres"
+   "arbres",
+   "rukh",
+   "darakht"
   ],
   "extends": "plant",
   "parts": [
@@ -309,7 +311,9 @@
    "strauch",
    "sträucher",
    "buisson",
-   "buissons"
+   "buissons",
+   "jhaadi",
+   "jhaadian"
   ],
   "extends": "plant",
   "scale": {
@@ -449,7 +453,9 @@
    "blume",
    "blumen",
    "fleur",
-   "fleurs"
+   "fleurs",
+   "phull",
+   "phullan"
   ],
   "extends": "plant",
   "scale": {

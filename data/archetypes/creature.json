@@ -142,7 +142,9 @@
    "pferd",
    "pferde",
    "cheval",
-   "chevaux"
+   "chevaux",
+   "ghoda",
+   "ghode"
   ],
   "extends": "creature",
   "hints": [

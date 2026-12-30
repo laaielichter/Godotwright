@@ -51,7 +51,8 @@
    "schiff",
    "schiffe",
    "navire",
-   "navires"
+   "navires",
+   "samundari jahaz"
   ],
   "extends": "vessel",
   "parts": [
@@ -194,7 +195,10 @@
    "lancha",
    "boote",
    "bateau",
-   "bateaux"
+   "bateaux",
+   "kashti",
+   "kashtian",
+   "bedi"
   ],
   "extends": "vessel",
   "parts": [
