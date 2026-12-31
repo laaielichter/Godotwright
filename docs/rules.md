@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-178 rules used by `godotwright review`, including checks for shaders and C# scripts.
+179 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -130,6 +130,7 @@ to preview available mechanical fixes.
 | `quality/naming` | info | Naming style | Follow the GDScript style guide: snake_case, PascalCase classes, CONSTANT_CASE constants. |
 | `quality/packed-setter-skipped` | warning | Packed array element write skips the setter | Assign the whole array (var p := arr; p[i] = v; arr = p) so the set() block runs, as it did before Godot 4.7. |
 | `quality/platform-layers-not-restored` | warning | Moving platforms switched off for good | Save platform_floor_layers before setting it to 0 and restore it when your own carrying ends. |
+| `quality/self-comparison` | warning | Comparison or assignment with itself | Use the value you meant on one side: `a == a` and `hp = hp` have the same name on both sides, so the comparison tells you nothing and the assignment changes nothing. |
 | `quality/shader-color-no-source-color` | warning | Colour uniform without source_color | Add `: source_color` to colour uniforms and albedo textures, so Forward+ and Mobile convert them to linear. |
 | `quality/shader-reads-own-depth` | warning | Shader reads the depth it writes itself | Use depth_draw_always instead of depth_prepass_alpha in a shader that reads the depth texture. |
 | `quality/standalone-ternary` | warning | Ternary used as a statement | Write an if/else statement: the value of a lone ternary is thrown away, and with void calls the script does not load. |
