@@ -140,6 +140,7 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
   out.push(...duplicateDeclarations(pm, path));
   out.push(...voidReturnValues(pm, path, lines));
   out.push(...integerDivisions(pm, path, lines));
+  out.push(...selfComparisons(pm, path, lines));
   out.push(...connectCalledHandlers(pm, path, lines));
   if (lines.some((ll) => /\.\s*(?:erase|remove_at)\s*\(/.test(ll.code))) {
     for (const model of pm.modelsOf(path)) {
@@ -418,6 +419,250 @@ function integerDivisions(pm: ProjectModel, path: string, lines: LogicalLine[]):
     out.push(finding("quality/integer-division", path, at, message));
   }
   return out;
+}
+
+interface SelfBlock {
+  indent: number;
+  /** Locals, parameters and loop variables in scope, with their declared type when known. */
+  names: Map<string, string | undefined>;
+  /** Names that hide a member without being plain locals themselves (local constants, a setter's parameter). */
+  shadowed: Set<string>;
+  /** True inside a function, lambda or property accessor, where a `var` is a local. */
+  localScope: boolean;
+}
+
+interface SelfRef {
+  kind: "local" | "member";
+  name: string;
+  display: string;
+  type?: string;
+}
+
+const SELF_KEYWORDS = new Set(["and", "or", "not", "in", "is", "as", "await", "return", "if", "elif", "else", "while", "for", "match", "func", "var", "const", "static", "self", "super", "true", "false", "null", "pass", "break", "continue", "void"]);
+const SELF_OPERAND = new RegExp(String.raw`^(self\s*\.\s*)?(${IDENT})$`, "u");
+const SELF_ASSIGNMENT = new RegExp(String.raw`(?:^|:\s*)(\(?\s*(?:self\s*\.\s*)?${IDENT}\s*\)?)\s*=(?!=)\s*(\(?\s*(?:self\s*\.\s*)?${IDENT}\s*\)?)\s*$`, "u");
+const ACCESSOR_HEAD = new RegExp(String.raw`^(?:set|get)\s*(?:\(\s*(${IDENT})(?:\s*:[^)]*)?\))?\s*:$`, "u");
+const LAMBDA_PARAMS = /(?<![\p{XID_Continue}.])func(?![\p{XID_Continue}])\s*(?:[\p{XID_Start}_][\p{XID_Continue}_]*\s*)?\(([^)]*)\)/u;
+
+/**
+ * `a == a` and `hp = hp`: both sides are the same name, so the comparison tells nothing and the assignment
+ * changes nothing; almost always one side was meant to be another value (`hp = value`). It stays quiet
+ * whenever the name might be a property: declared in this file with a `set` or `get`, or not declared in
+ * this file at all (it can come from a parent class, a native class or an autoload). Only a local, a
+ * parameter, a loop variable, or a plain member variable declared in this file can fire, and a float
+ * compared with itself is the NaN test, like `x != x`.
+ */
+function selfComparisons(pm: ProjectModel, path: string, lines: LogicalLine[]): Finding[] {
+  if (!lines.some((ll) => ll.code.includes("==") || ll.code.includes("="))) return [];
+  const out: Finding[] = [];
+  const seen = new Set<string>();
+  const plainByModel = new Map<string, Map<string, string | undefined>>();
+
+  const plainMembers = (model: ClassModel): Map<string, string | undefined> => {
+    let plain = plainByModel.get(model.id);
+    if (plain) return plain;
+    plain = new Map();
+    const accessor = new Set<string>();
+    for (const v of model.outline.variables) {
+      if (hasAccessor(lines, v.name, v.line)) accessor.add(v.name);
+      else if (!plain.has(v.name)) plain.set(v.name, v.type);
+    }
+    for (const name of accessor) plain.delete(name);
+    plainByModel.set(model.id, plain);
+    return plain;
+  };
+
+  let scopeKey = "";
+  let blocks: SelfBlock[] = [];
+  for (const ll of splitStatements(lines)) {
+    const scope = pm.scopeAt(path, ll.line);
+    if (!scope) continue;
+    const { model, fn } = scope;
+    const key = `${model.id}:${fn?.line ?? 0}`;
+    if (key !== scopeKey) {
+      scopeKey = key;
+      const names = new Map<string, string | undefined>();
+      for (const p of fn?.params ?? []) names.set(p.name, p.type);
+      if (fn?.rest) names.set(fn.rest.name, fn.rest.type);
+      blocks = [{ indent: -1, names, shadowed: new Set(), localScope: fn !== undefined }];
+    }
+    while (blocks.length > 1 && blocks.at(-1)!.indent >= ll.indent) blocks.pop();
+    const block = blocks.at(-1)!;
+    const plain = plainMembers(model);
+
+    const resolve = (operand: string, at: SelfBlock = block): SelfRef | undefined => {
+      const m = SELF_OPERAND.exec(operand.replace(/\s+/g, ""));
+      if (!m || SELF_KEYWORDS.has(m[2]!)) return undefined;
+      const name = m[2]!;
+      if (m[1]) {
+        if (fn?.static || !plain.has(name)) return undefined;
+        return { kind: "member", name, display: `self.${name}`, type: plain.get(name) };
+      }
+      if (at.names.has(name)) return { kind: "local", name, display: name, type: at.names.get(name) };
+      if (at.shadowed.has(name) || !plain.has(name)) return undefined;
+      return { kind: "member", name, display: name, type: plain.get(name) };
+    };
+    const report = (message: string) => {
+      const at = `${ll.line}:${message}`;
+      if (seen.has(at)) return;
+      seen.add(at);
+      out.push(finding("quality/self-comparison", path, ll.line, message));
+    };
+    const scan = (code: string, at: SelfBlock = block) => {
+      const resolveAt = (operand: string) => resolve(operand, at);
+      // A self-assignment is a whole statement (or the body after a colon), so on a very long line only
+      // its tail can hold one; scanning the whole line would make the review quadratic on long lines.
+      const assign = SELF_ASSIGNMENT.exec(code.length <= 4096 ? code : code.slice(-512));
+      if (assign) {
+        const left = resolveAt(unwrapOperand(assign[1]!));
+        const right = resolveAt(unwrapOperand(assign[2]!));
+        if (left && right && left.kind === right.kind && left.name === right.name) {
+          report(`"${left.display} = ${right.display}" assigns "${left.name}" to itself, so nothing changes. Did you mean to assign a different value?`);
+        }
+      }
+      for (let i = code.indexOf("=="); i >= 0; i = code.indexOf("==", i + 2)) {
+        if (/[=!<>]/.test(code[i - 1] ?? "") || code[i + 2] === "=") continue;
+        // Only a window around the operator: an operand longer than this is not a plain name anyone
+        // writes, and slicing the whole line per operator is quadratic on a line of comparisons.
+        const leftText = operandBefore(code.slice(Math.max(0, i - 160), i));
+        const rightText = operandAfter(code.slice(i + 2, i + 162));
+        if (!leftText || !rightText) continue;
+        const left = resolveAt(leftText);
+        const right = resolveAt(rightText);
+        if (!left || !right || left.kind !== right.kind || left.name !== right.name) continue;
+        if (left.type === "float" || right.type === "float") continue;
+        report(`"${left.display} == ${right.display}" compares "${left.name}" with itself. Did you mean to compare it with a different value?`);
+      }
+    };
+    const pushBlock = (names: Map<string, string | undefined>, shadowed: Set<string>, localScope: boolean): SelfBlock => {
+      const inner: SelfBlock = { indent: ll.indent, names, shadowed, localScope };
+      blocks.push(inner);
+      return inner;
+    };
+    const copyBlock = (localScope = block.localScope): SelfBlock => pushBlock(new Map(block.names), new Set(block.shadowed), localScope);
+
+    let { rest: code } = splitAnnotations(ll.code.trim());
+    code = code.trim();
+    if (!code || /^(?:extends|class_name|signal|enum|class)\b/.test(code)) continue;
+
+    if (/^(?:static\s+)?func\s+/.test(code) && fn && ll.line === fn.line) {
+      const colon = code.indexOf(":", matchingParen(code, code.indexOf("(")));
+      if (colon >= 0) scan(withoutInlineLambdaBodies(code.slice(colon + 1).trim()));
+      continue;
+    }
+    const accessor = ACCESSOR_HEAD.exec(code);
+    if (accessor) {
+      const inner = copyBlock(true);
+      if (accessor[1]) inner.shadowed.add(accessor[1]);
+      continue;
+    }
+    if (opensMultilineLambda(code)) {
+      const lambda = LAMBDA_PARAMS.exec(code);
+      scan(withoutInlineLambdaBodies(code.slice(0, lambda?.index ?? code.length)));
+      const decl = DECLARATION.exec(code);
+      if (decl && block.localScope) block.names.set(decl[2]!, decl[3]);
+      const inner = copyBlock(true);
+      for (const param of (lambda?.[1] ?? "").split(",")) {
+        const p = new RegExp(String.raw`^(?:\.\.\.)?(${IDENT})(?:\s*:\s*(${IDENT}))?`, "u").exec(param.trim());
+        if (p) inner.names.set(p[1]!, p[2]);
+      }
+      continue;
+    }
+    code = withoutInlineLambdaBodies(code);
+    const loop = FOR.exec(code);
+    if (loop) {
+      scan(code.slice(0, loop[0].length));
+      const inner = copyBlock(true);
+      inner.names.set(loop[1]!, LOOP_VARIABLE.exec(code)?.[2]);
+      const rest = code.slice(loop[0].length).trim();
+      if (rest) scan(rest, inner);
+      continue;
+    }
+    if (/^for\b/.test(code)) {
+      scan(code);
+      copyBlock(true);
+      continue;
+    }
+    scan(code);
+    if (code.endsWith(":")) {
+      // A property block at class level is not a local scope; its set/get heads push their own.
+      copyBlock(block.localScope && !/^(?:@\w+(?:\([^)]*\))?\s+)*(?:static\s+)?var\s+/.test(code));
+      continue;
+    }
+    const decl = DECLARATION.exec(code);
+    if (decl && block.localScope) {
+      if (decl[1] === "const") block.shadowed.add(decl[2]!);
+      else block.names.set(decl[2]!, decl[3]);
+    }
+  }
+  return out;
+}
+
+/** True when the member variable declared at `line` has a `set` or `get`, in any of GDScript's forms. */
+function hasAccessor(lines: LogicalLine[], name: string, line: number): boolean {
+  const i = lines.findIndex((l) => l.line === line);
+  if (i < 0) return true;
+  const decl = new RegExp(String.raw`\bvar\s+${name}\b(.*)$`, "u").exec(lines[i]!.code);
+  if (decl && /(?:^|[:,])\s*(?:set|get)\s*(?:=|\(|:)/.test(decl[1]!)) return true;
+  for (let k = i + 1; k < lines.length && lines[k]!.indent > lines[i]!.indent; k++) {
+    if (/^\s*(?:set|get)\s*(?:\(|:)/.test(lines[k]!.code)) return true;
+  }
+  return false;
+}
+
+/** The operand text without one pair of wrapping parentheses, or "" when the parentheses do not pair up. */
+function unwrapOperand(operand: string): string {
+  const text = operand.trim();
+  const open = text.startsWith("(");
+  const close = text.endsWith(")");
+  if (open !== close) return "";
+  return open ? text.slice(1, -1).trim() : text;
+}
+
+/** A plain name or `self.name` (optionally parenthesised) at the end of `prefix`, or undefined. */
+function operandBefore(prefix: string): string | undefined {
+  let text = prefix.trimEnd();
+  let parenthesised = false;
+  if (text.endsWith(")")) {
+    parenthesised = true;
+    text = text.slice(0, -1).trimEnd();
+  }
+  const m = new RegExp(String.raw`(self\s*\.\s*)?(${IDENT})$`, "u").exec(text);
+  if (!m) return undefined;
+  let before = text.slice(0, m.index).trimEnd();
+  if (parenthesised) {
+    if (!before.endsWith("(")) return undefined;
+    before = before.slice(0, -1).trimEnd();
+  }
+  if (!before) return text.slice(m.index);
+  // The name must be the whole left operand: after an operator it is only part of a larger expression
+  // (`hp + 1 == hp` is a real comparison), so only a statement or expression start may precede it.
+  if (/[([{:;,]$/.test(before)) return text.slice(m.index);
+  if (before.endsWith("=") && !/[=!<>+\-*/%&|^]$/.test(before.slice(0, -1).trimEnd())) return text.slice(m.index);
+  const word = new RegExp(String.raw`(${IDENT})$`, "u").exec(before)?.[1];
+  if (word && ["return", "not", "and", "or", "if", "elif", "while", "match", "await", "in", "is", "as"].includes(word)) return text.slice(m.index);
+  return undefined;
+}
+
+/** A plain name or `self.name` (optionally parenthesised) at the start of `suffix`, or undefined. */
+function operandAfter(suffix: string): string | undefined {
+  let text = suffix.trimStart();
+  let parenthesised = false;
+  if (text.startsWith("(")) {
+    parenthesised = true;
+    text = text.slice(1).trimStart();
+  }
+  const m = new RegExp(String.raw`^(self\s*\.\s*)?(${IDENT})`, "u").exec(text);
+  if (!m) return undefined;
+  let after = text.slice(m[0].length).trimStart();
+  if (parenthesised) {
+    if (!after.startsWith(")")) return undefined;
+    after = after.slice(1).trimStart();
+  }
+  if (!after || /^[)\]},;:]/.test(after) || /^(?:==|!=|<=|>=|<|>)/.test(after)) return text.slice(0, m[0].length);
+  const word = new RegExp(String.raw`^(${IDENT})`, "u").exec(after)?.[1];
+  if (word && ["and", "or", "if", "else", "is", "in", "as"].includes(word)) return text.slice(0, m[0].length);
+  return undefined;
 }
 
 function integerDivisionMessage(value: string, typeOf: (expr: string) => string | undefined): string | undefined {

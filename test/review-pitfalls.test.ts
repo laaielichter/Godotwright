@@ -380,6 +380,103 @@ describe("quality/shader-reads-own-depth", () => {
   });
 });
 
+describe("quality/self-comparison", () => {
+  const rule = "quality/self-comparison";
+
+  it("reports the comparison and the assignment from the issue", () => {
+    const body = "var hp: int = 10\n\n\nfunc same(a: int) -> bool:\n\treturn a == a\n\n\nfunc set_hp(value: int) -> void:\n\thp = hp\n\tprint(value)\n";
+    expect(lines(body, rule)).toEqual([
+      'res://main.gd:8: warning [quality/self-comparison] "a == a" compares "a" with itself. Did you mean to compare it with a different value?',
+      'res://main.gd:12: warning [quality/self-comparison] "hp = hp" assigns "hp" to itself, so nothing changes. Did you mean to assign a different value?',
+    ]);
+  });
+
+  it("reports self, mixed, local, loop and parenthesised forms", () => {
+    const body = [
+      "var hp: int = 10",
+      "",
+      "",
+      "func f() -> void:",
+      "\tself.hp = hp",
+      "\thp = self.hp",
+      "\tvar total := 0",
+      "\ttotal = total",
+      "\tfor i in 3:",
+      "\t\tif i == i:",
+      "\t\t\tprint(i)",
+      "\tif hp == hp: print(hp)",
+      "\tprint((hp) == (hp))",
+      "\tprint(hp == hp and total == total)",
+      "",
+    ].join("\n");
+    expect(lines(body, rule)).toHaveLength(8);
+  });
+
+  it("stays quiet for the NaN test, calls and larger expressions", () => {
+    const body = [
+      "var hp: int = 10",
+      "var ratio: float = 0.5",
+      "",
+      "",
+      "func f(x: float) -> void:",
+      "\tprint(x != x)",
+      "\tprint(x == x)",
+      "\tprint(ratio == ratio)",
+      "\tprint(randf() == randf())",
+      "\tprint(hp == hp())",
+      "\tprint(hp() == hp)",
+      "\tprint(hp == hp + 1)",
+      "\tprint(hp + 1 == hp)",
+      "\thp += hp",
+      "\thp = hp + 1",
+      "",
+    ].join("\n");
+    expect(lines(body, rule)).toEqual([]);
+  });
+
+  it("stays quiet for a property with a set or get, in every form", () => {
+    for (const decl of [
+      "var hp: int = 10:\n\tset(v):\n\t\thp = v\n",
+      "var hp: int = 10:\n\tget:\n\t\treturn hp\n",
+      "var hp: int = 10: set = _set_hp\n\n\nfunc _set_hp(v: int) -> void:\n\thp = v\n",
+      "var hp: int: get = _get_hp\n\n\nfunc _get_hp() -> int:\n\treturn 10\n",
+    ]) {
+      expect(lines(`${decl}\n\nfunc f() -> void:\n\thp = hp\n\tprint(hp == hp)\n\tself.hp = self.hp\n`, rule), decl).toEqual([]);
+    }
+  });
+
+  it("stays quiet inside the setter and getter themselves", () => {
+    const body = "var hp: int = 10:\n\tset(value):\n\t\tvalue = value\n\t\thp = value\n\tget:\n\t\treturn hp == hp\n";
+    expect(lines(body, rule)).toEqual([]);
+  });
+
+  it("stays quiet when the name is not declared in this file", () => {
+    const body = "func f(other) -> void:\n\tmystery = mystery\n\tvisible = visible\n\tother.hp = other.hp\n\tprint(mystery == mystery)\n\tprint(other.hp == other.hp)\n";
+    expect(lines(body, rule)).toEqual([]);
+    const parent = { "base.gd": "class_name Base\nextends Node\n\nvar hp: int = 10\n", "child.gd": "extends Base\n\n\nfunc f() -> void:\n\thp = hp\n\tprint(hp == hp)\n" };
+    expect(lines("", rule, parent)).toEqual([]);
+  });
+
+  it("a parameter or local shadowing a property still fires, and does not leak to a sibling block", () => {
+    const decl = "var hp: int = 10:\n\tset(v):\n\t\thp = v\n\n\n";
+    expect(lines(`${decl}func f(hp: int) -> void:\n\thp = hp\n`, rule)).toHaveLength(1);
+    const sibling = `${decl}func f(c: bool) -> void:\n\tif c:\n\t\tvar hp := 1\n\t\tprint(hp)\n\tif not c:\n\t\thp = hp\n`;
+    expect(lines(sibling, rule)).toEqual([]);
+  });
+
+  it("stays quiet for constants, strings and comments", () => {
+    const body = 'const MAX := 3\nvar hp: int = 10\n\n\nfunc f() -> void:\n\tconst LIMIT := 2\n\tprint(MAX == MAX)\n\tprint(LIMIT == LIMIT)\n\tprint("hp == hp") # hp = hp\n';
+    expect(lines(body, rule)).toEqual([]);
+  });
+
+  it("judges an inner class by its own members, and a lambda by its parameters", () => {
+    const inner = "var hp: int = 10:\n\tset(v):\n\t\thp = v\n\n\nclass Helper:\n\tvar hp: int = 1\n\n\tfunc f() -> void:\n\t\thp = hp\n";
+    expect(lines(inner, rule)).toHaveLength(1);
+    const lambda = "var hp: int = 10:\n\tset(v):\n\t\thp = v\n\n\nfunc f() -> void:\n\tvar g = func(hp: int) -> bool:\n\t\treturn hp == hp\n\tprint(g.call(1))\n";
+    expect(lines(lambda, rule)).toHaveLength(1);
+  });
+});
+
 describe("model rules from lessons", () => {
   const rules = (path: string) => lintModelFile(path).findings.map((f) => f.rule);
 
