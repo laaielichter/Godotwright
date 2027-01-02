@@ -1892,6 +1892,33 @@ describe("runtime pitfalls from real projects", () => {
     // A capture tool renders on purpose.
     expect(run("extends SceneTree\n\n\nfunc _initialize() -> void:\n\tvar v := SubViewport.new()\n\tv.render_target_update_mode = SubViewport.UPDATE_ALWAYS\n\troot.add_child(v)\n", "performance/subviewport-always")).toEqual([]);
   });
+
+  it("api/degrees-where-radians-expected: degree literals in radians APIs", () => {
+    const rule = "api/degrees-where-radians-expected";
+    const bad = [
+      "extends Node",
+      "",
+      "",
+      "func _ready() -> void:",
+      "\trotation = 90",
+      "\tprint(sin(45))",
+      "\tself.rotation.x = 180",
+      "\tvar a := cos(30)",
+      "\trotation = -90",
+      "\trotation_degrees = 90",
+      "\trotation = deg_to_rad(90)",
+      "\trotation = 0",
+      "\trotation = 1",
+      "\trotation = 1.57",
+      "\trotation = PI / 2.0",
+      "\trotation = TAU",
+      "\tsin(0.5)",
+      "\tcustom.rotation = 90",
+    ].join("\n");
+    expect(run(bad, rule)).toEqual([5, 6, 7, 8, 9]);
+    // A custom class with its own `rotation` member: assignment to it is fine, trig still takes radians.
+    expect(run("extends RefCounted\n\nvar rotation: int = 0\n\n\nfunc f() -> void:\n\tself.rotation = 90\n\tprint(sin(45))\n", rule)).toEqual([8]);
+  });
 });
 
 describe("coroutines in lambdas over several lines", () => {
