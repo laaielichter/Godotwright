@@ -141,6 +141,7 @@ export function checkScriptPitfalls(pm: ProjectModel, path: string): Finding[] {
   out.push(...voidReturnValues(pm, path, lines));
   out.push(...integerDivisions(pm, path, lines));
   out.push(...connectCalledHandlers(pm, path, lines));
+  out.push(...degreeLiteralsInRadians(pm, path, lines));
   if (lines.some((ll) => /\.\s*(?:erase|remove_at)\s*\(/.test(ll.code))) {
     for (const model of pm.modelsOf(path)) {
       for (const fn of model.outline.functions) {
@@ -997,6 +998,38 @@ function conditional(body: LogicalLine[], ll: LogicalLine): boolean {
     }
   }
   return false;
+}
+
+/** Whole-number degree literals used where Godot's Node2D/Node3D and trig functions expect radians. */
+const DEGREE_LITERALS = new Set([15, 30, 45, 60, 90, 120, 135, 180, 270, 360]);
+const DEGREE_ASSIGN = /(?<![\w.])\b(?:self\s*\.\s*)?rotation(?:\.[xyz])?\s*(?:=[^=]|\+=|-=)\s*(-?)(\d+)\s*(?=$|[;,)\]])/g;
+const DEGREE_TRIG = /\b(?:sin|cos|tan)\s*\(\s*(-?)(\d+)\s*\)/g;
+
+function degreeLiteralsInRadians(pm: ProjectModel, path: string, lines: LogicalLine[]): Finding[] {
+  const out: Finding[] = [];
+  // A script that declares its own `rotation` member is not using Node's radians property.
+  const ownRotation = pm.modelsOf(path).some((model) =>
+    model.outline.variables.some((v) => v.name === "rotation") || model.outline.constants.some((c) => c.name === "rotation"),
+  );
+  for (const ll of lines) {
+    if (/\b(?:PI|TAU)\b/.test(ll.code)) continue;
+    const hits: RegExpMatchArray[] = [];
+    if (!ownRotation) hits.push(...ll.code.matchAll(DEGREE_ASSIGN));
+    hits.push(...ll.code.matchAll(DEGREE_TRIG));
+    for (const hit of hits) {
+      const n = Number(hit[2]);
+      if (!DEGREE_LITERALS.has(n)) continue;
+      out.push(
+        finding(
+          "api/degrees-where-radians-expected",
+          path,
+          ll.line,
+          `\`${hit[0].trim()}\` uses ${hit[1] ? "-" : ""}${n} where Godot expects radians, so the node turns many times around instead of ${hit[1] ? "-" : ""}${n} degrees. Use \`deg_to_rad(${hit[1] ? "-" : ""}${n})\`, a float radian value, or \`rotation_degrees\` for a Node's rotation.`,
+        ),
+      );
+    }
+  }
+  return out;
 }
 
 /** The same member twice in one class: Godot stops with a parse error. A merge or a patch that adds code twice does this. */

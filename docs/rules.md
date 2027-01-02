@@ -2,7 +2,7 @@
 
 Generated from `src/review/rules.ts`. Regenerate with `npm run build:rules-doc`.
 
-178 rules used by `godotwright review`, including checks for shaders and C# scripts.
+179 rules used by `godotwright review`, including checks for shaders and C# scripts.
 A finding can have a different severity depending on what the rule detects or on the project's
 `review.rules` settings in `godotwright.json`.
 
@@ -23,6 +23,7 @@ to preview available mechanical fixes.
 | `api/csharp-not-partial` | error | C# script class is not partial | Add `partial` to the class: Godot 4's source generators add to every class that derives from a Godot class. |
 | `api/csharp-signal-name` | error | [Signal] delegate without EventHandler | End the delegate's name with EventHandler: `[Signal] public delegate void HealthChangedEventHandler(int value);` declares the signal HealthChanged. |
 | `api/debug-only-monitor` | info | Debug-only monitor read in every build | Read orphan-node and static-memory monitors only when OS.is_debug_build() is true; they are 0 in release exports. |
+| `api/degrees-where-radians-expected` | warning | Whole-number degrees used where Godot expects radians | Use `deg_to_rad(90)`, a float radian value, or `rotation_degrees` for a Node's rotation: `rotation = 90` and `sin(45)` take radians, not degrees. |
 | `api/duplicate-declaration` | error | Declared twice | Remove the second declaration (a merge or a patch often adds the same code twice), or rename one. |
 | `api/duplicate-dictionary-key` | error | Duplicate dictionary key | Remove the repeated entry or give it a different key. |
 | `api/erase-while-iterating` | warning | Removing elements while iterating over the array | Loop over `items.duplicate()`, go backwards by index, or use `items.filter(...)`. |
